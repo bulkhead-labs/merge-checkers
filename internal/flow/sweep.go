@@ -72,7 +72,7 @@ func (w *SweepWorker) Work(ctx context.Context, _ *river.Job[SweepArgs]) error {
 //   - for current recorded decisions, re-enqueues decision.combine when a
 //     release.recorded event after the latest decision.recorded has no
 //     completed or pending combine; and
-//   - for denied PRs with a covered commit that may still show a success, or
+//   - for denied PRs with a covered commit not known to be failing on GitHub, or
 //     whose current decision doesn't record the deny yet, re-enqueues settle or
 //     decision.combine. This phase goes on where the last sweep stopped.
 //
@@ -316,6 +316,8 @@ func (s *Service) recoverDecisionOpen(ctx context.Context, c openRecoveryCandida
 	return tx.Commit(ctx)
 }
 
+// listOpenDecisionRecoverySQL searches decision.recorded for bytes instead of
+// parsing it, so one damaged row can't make the query fail for every org.
 const listOpenDecisionRecoverySQL = `
 SELECT d.org_id, d.decision_id, d.opened_seq, d.snapshot_seq, d.input_hash,
        d.repo, d.pr, d.head_sha, d.base_sha, d.base_ref, d.policy_hash,
@@ -324,7 +326,7 @@ FROM public.decisions d
 JOIN public.events e ON e.org_id = d.org_id AND e.seq = d.opened_seq
 LEFT JOIN public.events dr ON dr.org_id = d.org_id AND dr.seq = d.recorded_seq
 WHERE (d.recorded_seq IS NULL OR (NOT d.complete
-       AND convert_from(dr.body, 'UTF8')::jsonb -> 'payload' ->> 'deny' = 'stops'))
+       AND position('"deny":"stops"'::bytea IN dr.body) > 0))
   AND (SELECT pe.subject FROM public.events pe
        WHERE pe.org_id = d.org_id AND pe.type = 'policy.version'
        ORDER BY pe.seq DESC LIMIT 1) = d.policy_hash

@@ -406,44 +406,43 @@ func LatestDecisionOpened(ctx context.Context, tx pgx.Tx, org, decisionID string
 	return DecisionOpenedAt(ctx, tx, org, row.Seq, decisionID)
 }
 
-// SuccessOnCommit returns the decision whose success the GitHub check on (repo,
-// head, baseRef) may still show. That is the latest settlement when it passed, or
-// a pass the app recorded after it, whose post may have been made without being
-// recorded. It is empty when neither exists. A row that does not verify counts as a possible success: the
-// caller judges the decision again and never trusts this answer as a pass.
-func SuccessOnCommit(ctx context.Context, tx pgx.Tx, org, repo, head, baseRef string) (string, error) {
-	q := queries.New(tx)
-	var settledSeq int64
-	row, err := q.LatestSettledOnCommit(ctx, queries.LatestSettledOnCommitParams{OrgID: org, Column2: repo, HeadSha: head, BaseRef: baseRef})
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-	case err != nil:
-		return "", err
-	default:
-		settledSeq = row.Seq
-		settled, seq, err := LatestSettled(ctx, tx, org, row.DecisionID)
-		if err != nil && !errors.Is(err, ErrInvalid) {
-			return "", err
-		}
-		if err != nil || seq != row.Seq || settled.Passes || settled.Conclusion != "failure" {
-			return row.DecisionID, nil
-		}
+// LastPost is the last thing the signer wrote about the GitHub check on one
+// commit and base branch since the org's first deny. It is zero when there is
+// nothing: the check may then show a success from before.
+type LastPost struct {
+	DecisionID string
+	// Failing is true only for a verified failure that GitHub accepted. Nothing
+	// else proves that the check doesn't show a success.
+	Failing bool
+	// Posting is true when the signer was about to post a success and never
+	// recorded an answer.
+	Posting bool
+}
+
+// LastPostOnCommit returns the LastPost for (repo, head, baseRef).
+//
+// The gate can't know whether a post reached GitHub when its answer was lost or
+// the signer stopped. So this never guesses from decisions or old settlements.
+// Once an org has a deny, the signer writes signer.posting before it posts a
+// success, and it handles one settle at a time per check. A failure recorded
+// after the first deny, with nothing after it, was therefore posted after every
+// success.
+func LastPostOnCommit(ctx context.Context, tx pgx.Tx, org, repo, head, baseRef string) (LastPost, error) {
+	row, err := queries.New(tx).LastPostOnCommit(ctx, queries.LastPostOnCommitParams{OrgID: org, Repo: repo, HeadSha: head, BaseRef: baseRef})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return LastPost{}, nil
 	}
-	decisions, err := q.ListDecisionsOnCommit(ctx, queries.ListDecisionsOnCommitParams{OrgID: org, Column2: repo, HeadSha: head})
 	if err != nil {
-		return "", err
+		return LastPost{}, fmt.Errorf("facts: load the last post on a commit: %w", err)
 	}
-	for _, d := range decisions {
-		if d.BaseRef != baseRef || !d.RecordedSeq.Valid || d.RecordedSeq.Int64 < settledSeq {
-			continue
-		}
-		recorded, err := LoadDecisionRecorded(ctx, tx, org, d.DecisionID, d.RecordedSeq.Int64)
-		if err != nil && !errors.Is(err, ErrInvalid) {
-			return "", err
-		}
-		if err != nil || recorded.Passes {
-			return d.DecisionID, nil
-		}
+	last := LastPost{DecisionID: row.DecisionID, Posting: row.Type == TypeSignerPosting}
+	if last.Posting {
+		return last, nil
 	}
-	return "", nil
+	settled, seq, err := LatestSettled(ctx, tx, org, row.DecisionID)
+	if err != nil && !errors.Is(err, ErrInvalid) {
+		return LastPost{}, err
+	}
+	last.Failing = err == nil && seq == row.Seq && !settled.Passes && settled.Conclusion == "failure"
+	return last, nil
 }

@@ -63,8 +63,8 @@ func (s *Service) RecordDeny(ctx context.Context, tx pgx.Tx, org, actor string, 
 // the others, and complete runs only when every commit is done.
 //
 // When a snapshot of the PR does not verify, the denies on every commit of the
-// repository are unknown, so every commit there that may show a success is
-// looked at.
+// repository are unknown, so every commit there is looked at whose GitHub check
+// is not known to be failing.
 //
 // recovery limits it to work that is still missing, so the periodic sweep adds
 // no jobs once everything is settled. It then also reports the rows that can't
@@ -85,7 +85,7 @@ func (s *Service) applyDenies(ctx context.Context, args DenyApplyArgs, recovery 
 			commits = append(commits, commitRef{Repo: args.Repo, Head: head})
 		}
 		if !known {
-			more, err := commitsShowingSuccess(ctx, tx, args.Org, args.Repo)
+			more, err := commitsNotFailing(ctx, tx, args.Org, args.Repo)
 			if err != nil {
 				return err
 			}
@@ -127,8 +127,9 @@ func (s *Service) applyCommits(ctx context.Context, org string, commits []commit
 }
 
 // applyCommit queues what the denies on one commit still need. Every GitHub
-// check on it that may show a success which the denies take away, or which can't
-// be verified, gets a settle, and the signer turns it into a failure. That never
+// check on it, one per base branch the gate has a decision for, gets a settle
+// unless the log proves that it is failing or that its success still counts
+// (release.JudgeCommitCheck). That never
 // waits for the app to record anything, because it may not be able to. Current
 // decisions are also combined again, so the record says what the check says.
 //
@@ -175,13 +176,15 @@ func (s *Service) applyCommit(ctx context.Context, org string, c commitRef, trig
 			return fmt.Errorf("enqueue combine: %w", err)
 		}
 	}
+	// The first row of a base branch is the decision recorded last. It is the one
+	// to ask for when nobody knows what the check shows.
 	done := map[string]bool{}
 	for _, row := range rows {
 		if done[row.BaseRef] || checkname.ContextFor(row.BaseRef) == "" {
 			continue
 		}
 		done[row.BaseRef] = true
-		check, err := release.JudgeCommitCheck(ctx, tx, org, c.Repo, c.Head, row.BaseRef, "", s.clock(), false)
+		check, err := release.JudgeCommitCheck(ctx, tx, org, c.Repo, c.Head, row.BaseRef, row.DecisionID, s.clock())
 		if err != nil {
 			return err
 		}
@@ -259,54 +262,34 @@ func (s *Service) denyUnrecorded(ctx context.Context, tx pgx.Tx, row queries.Dec
 	return facts.RecordedDeny(d.Deny) != recorded.Deny, nil
 }
 
-// showsSuccessSQL says whether a GitHub check on the commit of decision d may
-// show a success: the latest settlement for its commit and base branch is not a
-// failure, or the app recorded something else than a failure after it. It covers
-// at least what facts.SuccessOnCommit finds. It only searches bytes and checks
-// the row's hash, so a damaged body counts as a possible success and can't make
-// the query fail.
-const showsSuccessSQL = `(
-    EXISTS (
-        SELECT 1 FROM (
-            SELECT ss.body, ss.prev_hash, ss.hash
-            FROM public.decisions o
-            JOIN public.events ss ON ss.org_id = o.org_id AND ss.type = 'signer.settled'
-                AND ss.subject = o.decision_id AND ss.writer = 'mc_signer'
-            WHERE o.org_id = d.org_id AND lower(o.repo) = lower(d.repo)
-              AND o.head_sha = d.head_sha AND o.base_ref = d.base_ref
-            ORDER BY ss.seq DESC LIMIT 1
-        ) last
-        WHERE position('"passes":false'::bytea IN last.body) = 0
-           OR position('"conclusion":"failure"'::bytea IN last.body) = 0
-           OR sha256(last.prev_hash || last.body) <> last.hash
-    )
-    OR (
-        d.recorded_seq >= COALESCE((
-            SELECT max(ss.seq)
-            FROM public.decisions o
-            JOIN public.events ss ON ss.org_id = o.org_id AND ss.type = 'signer.settled'
-                AND ss.subject = o.decision_id AND ss.writer = 'mc_signer'
-            WHERE o.org_id = d.org_id AND lower(o.repo) = lower(d.repo)
-              AND o.head_sha = d.head_sha AND o.base_ref = d.base_ref
-        ), 0)
-        AND NOT EXISTS (
-            SELECT 1 FROM public.events r
-            WHERE r.org_id = d.org_id AND r.seq = d.recorded_seq
-              AND position('"passes":false'::bytea IN r.body) > 0
-              AND sha256(r.prev_hash || r.body) = r.hash
-        )
-    )
-)`
+// notFailingSQL says whether the log does not prove that the GitHub check for the
+// commit and base branch of decision d is failing. It is facts.LastPostOnCommit in
+// SQL: only a failure the signer recorded after the org's first deny, with
+// nothing after it, is proof. It only searches bytes and checks the row's hash,
+// so a damaged body is no proof and can't make the query fail.
+const notFailingSQL = `NOT COALESCE((
+    SELECT ss.type = 'signer.settled'
+       AND position('"passes":false'::bytea IN ss.body) > 0
+       AND position('"conclusion":"failure"'::bytea IN ss.body) > 0
+       AND sha256(ss.prev_hash || ss.body) = ss.hash
+    FROM public.decisions o
+    JOIN public.events ss ON ss.org_id = o.org_id AND ss.type IN ('signer.settled', 'signer.posting')
+        AND ss.subject = o.decision_id AND ss.writer = 'mc_signer'
+    WHERE o.org_id = d.org_id AND lower(o.repo) = lower(d.repo)
+      AND o.head_sha = d.head_sha AND o.base_ref = d.base_ref
+      AND ss.seq > (SELECT min(fd.seq) FROM public.events fd WHERE fd.org_id = d.org_id AND fd.type = 'deny.recorded')
+    ORDER BY ss.seq DESC LIMIT 1
+), false)`
 
-// commitsShowingSuccess lists the commits of repo, or of the whole org when repo
-// is empty, whose GitHub check may show a success.
-func commitsShowingSuccess(ctx context.Context, tx pgx.Tx, org, repo string) ([]commitRef, error) {
+// commitsNotFailing lists the commits of repo, or of the whole org when repo is
+// empty, with a GitHub check that is not known to be failing.
+func commitsNotFailing(ctx context.Context, tx pgx.Tx, org, repo string) ([]commitRef, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT DISTINCT d.repo, d.head_sha FROM public.decisions d
-		WHERE d.org_id = $1 AND ($2::text = '' OR lower(d.repo) = lower($2::text)) AND `+showsSuccessSQL+`
+		WHERE d.org_id = $1 AND ($2::text = '' OR lower(d.repo) = lower($2::text)) AND d.base_ref <> '' AND `+notFailingSQL+`
 		ORDER BY d.repo, d.head_sha`, org, repo)
 	if err != nil {
-		return nil, fmt.Errorf("list commits showing success: %w", err)
+		return nil, fmt.Errorf("list commits not known to be failing: %w", err)
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[commitRef])
 }
@@ -320,7 +303,7 @@ type denySweepRow struct {
 }
 
 // listDeniedPRsSQL pages through the denied PRs and says which need a look: one
-// with a commit that may show a success, with a current decision that is not
+// with a commit whose check is not known to be failing, with a current decision that is not
 // recorded as stopped, or with a row that does not verify. A PR that is denied
 // everywhere needs none, so the sweep's cost follows the work that is left, not
 // the number of denies.
@@ -354,7 +337,7 @@ SELECT p.org_id, p.subject,
         JOIN public.decisions d ON d.org_id = h.org_id AND d.head_sha = h.head
             AND lower(d.repo) = lower(regexp_replace(p.subject, '#[0-9]+$', ''))
         WHERE h.org_id = p.org_id AND h.subject = p.subject AND d.base_ref <> ''
-          AND (` + showsSuccessSQL + `
+          AND (` + notFailingSQL + `
               OR (
                   NOT EXISTS (
                       SELECT 1 FROM public.events r
@@ -439,7 +422,7 @@ func (s *Service) recoverDenies(ctx context.Context, d deniedPR) error {
 	// a success.
 	var commits []commitRef
 	if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) (err error) {
-		commits, err = commitsShowingSuccess(ctx, tx, d.Org, "")
+		commits, err = commitsNotFailing(ctx, tx, d.Org, "")
 		return err
 	}); err != nil {
 		return err

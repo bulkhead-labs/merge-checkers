@@ -465,6 +465,20 @@
     }
   },
   {
+    "type": "signer.posting",
+    "subject": "525ccf01fbbbf88a1756e6b40ee63e4a3dd921af5317c5bf834c4887f4af8ba8",
+    "payload": {
+      "decision_id": "525ccf01fbbbf88a1756e6b40ee63e4a3dd921af5317c5bf834c4887f4af8ba8",
+      "key": {
+        "base": "1111111111111111111111111111111111111111",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "org": "acme",
+        "policy_hash": "518ac3b12f7828384b4949ff1e45c553fdfcf54227d67db4f8d392e3f23bafe9",
+        "repo": "app"
+      }
+    }
+  },
+  {
     "type": "signer.settled",
     "subject": "525ccf01fbbbf88a1756e6b40ee63e4a3dd921af5317c5bf834c4887f4af8ba8",
     "payload": {

@@ -67,6 +67,7 @@ type flowOptions struct {
 	maxRetryDelay     time.Duration
 	sweepPhaseTimeout time.Duration
 	appMaxConns       int32
+	wrapGitHub        func(http.Handler) http.Handler
 }
 
 type flowEnv struct {
@@ -135,7 +136,12 @@ func newEnv(t *testing.T, opts flowOptions) *flowEnv {
 		opts.clock = time.Now
 	}
 	db := pgtest.NewDB(t)
-	fake := ghfaketest.Start(t)
+	var fake *ghfaketest.Env
+	if opts.wrapGitHub != nil {
+		fake = ghfaketest.StartWithHandler(t, ghfake.Config{}, opts.wrapGitHub)
+	} else {
+		fake = ghfaketest.Start(t)
+	}
 	fake.CreateOrg(t, "acme")
 	fake.CreateRepo(t, "acme", "app", true)
 	alice, aliceTok := fake.User(t, "alice")

@@ -205,12 +205,17 @@ function sentenceForEvent(
         warning: false,
       };
     }
+    case "signer.posting":
     case "signer.settled": {
       const key = payload && isObject(payload.key) ? payload.key : null;
       const decisionId = field(payload, "decision_id") ?? textField(event.subject);
       const pr = decisionId ? opened.get(decisionId) : undefined;
       const repo = checkedRepo(field(key, "repo"));
       const label = pr ? `${pr.repo} #${pr.pr}` : repo ? `a pull request in ${repo}` : null;
+      if (event.type === "signer.posting") {
+        const text = "The signer was about to report success to GitHub";
+        return { text: label ? `${text} for ${label}` : text, warning: false };
+      }
       const conclusion = field(payload, "conclusion");
       const result = conclusion === "success" || conclusion === "failure" ? conclusion : null;
       let text: string;

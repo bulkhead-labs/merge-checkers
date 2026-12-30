@@ -135,7 +135,7 @@ func DatabaseUnavailable(err error) bool {
 // CommitCheck is what the denies on a commit do to the success its GitHub check
 // may still show for one base branch.
 type CommitCheck struct {
-	// DecisionID, Key and PR name the decision behind that success.
+	// DecisionID, Key and PR name the decision to post the failure for.
 	DecisionID string
 	Key        engine.Key
 	PR         int64
@@ -146,51 +146,51 @@ type CommitCheck struct {
 	Err error
 }
 
-// JudgeCommitCheck finds the decision whose success the GitHub check on (repo,
-// head, baseRef) may still show, and judges it again from its own policy, checks
-// and releases, the newest snapshot of the same commit and base, and the denies
-// now on the commit. It returns nil when no success can be showing, when no deny stops the commit, and when
-// the decision still passes. Otherwise the check must turn into a failure:
-// either the denies stop it, or something could not be verified (Err).
+// JudgeCommitCheck says whether the GitHub check on (repo, head, baseRef) must
+// turn into a failure. It returns nil when the log proves that the check is
+// failing already, when no deny stops the commit, and when the last success the
+// signer wrote down still passes: judged again from its own policy, checks and
+// releases, the newest snapshot of the same commit and base, and the denies now
+// on the commit. In every other case the check may show a success that the denies
+// take away, or something could not be verified (Err).
 //
-// force says a success may be showing although none is recorded; decisionID is
-// then the decision to judge when the log names none. An error is returned only
-// when the database could not answer.
-func JudgeCommitCheck(ctx context.Context, tx pgx.Tx, org, repo, head, baseRef, decisionID string, now time.Time, force bool) (*CommitCheck, error) {
-	id, err := facts.SuccessOnCommit(ctx, tx, org, repo, head, baseRef)
+// When the signer wrote nothing since the org's first deny, nobody knows which
+// success may be showing, so none is kept. decisionID is then the decision to
+// post the failure for. An error is returned only when the database could not
+// answer.
+func JudgeCommitCheck(ctx context.Context, tx pgx.Tx, org, repo, head, baseRef, decisionID string, now time.Time) (*CommitCheck, error) {
+	last, err := facts.LastPostOnCommit(ctx, tx, org, repo, head, baseRef)
 	if err != nil {
-		return nil, fmt.Errorf("release: load the commit's last settlement: %w", err)
+		return nil, fmt.Errorf("release: %w", err)
 	}
-	if id == "" {
-		if !force {
-			return nil, nil
+	if last.Failing {
+		return nil, nil
+	}
+	check := &CommitCheck{DecisionID: last.DecisionID}
+	if last.DecisionID == "" {
+		check.DecisionID = decisionID
+	}
+	denies, err := LoadDenies(ctx, tx, org, repo, head, math.MaxInt64)
+	if err != nil {
+		if !errors.Is(err, ErrUnverified) {
+			return nil, err
 		}
-		id = decisionID
+		check.Err = err
+	} else if !engine.DeniesStop(denies) {
+		return nil, nil
 	}
-	check := &CommitCheck{DecisionID: id}
-	opened, err := facts.LatestDecisionOpened(ctx, tx, org, id)
+	opened, err := facts.LatestDecisionOpened(ctx, tx, org, check.DecisionID)
 	if err != nil {
 		if DatabaseUnavailable(err) {
 			return nil, err
 		}
-		check.Err = err
+		check.Err = errors.Join(check.Err, err)
 	}
 	check.Key, check.PR = opened.Key, opened.PR
-
-	denies, err := LoadDenies(ctx, tx, org, repo, head, math.MaxInt64)
-	switch {
-	case err != nil && !errors.Is(err, ErrUnverified):
-		return nil, err
-	case err != nil:
-		check.Err = err
-		return check, nil
-	case !engine.DeniesStop(denies):
-		return nil, nil
-	case check.Err != nil:
+	if check.Err != nil {
 		return check, nil
 	}
-
-	d, err := judgeSettled(ctx, tx, check.Key, check.PR, now, denies)
+	check.Decision, err = judgeSettled(ctx, tx, check.Key, check.PR, now, denies)
 	if err != nil {
 		if DatabaseUnavailable(err) {
 			return nil, err
@@ -198,10 +198,9 @@ func JudgeCommitCheck(ctx context.Context, tx pgx.Tx, org, repo, head, baseRef, 
 		check.Err = err
 		return check, nil
 	}
-	if d.Passes() && d.ID == id {
+	if last.DecisionID != "" && check.Decision.Passes() && check.Decision.ID == last.DecisionID {
 		return nil, nil
 	}
-	check.Decision = d
 	return check, nil
 }
 

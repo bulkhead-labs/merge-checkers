@@ -382,39 +382,42 @@ func (q *Queries) InsertVerdict(ctx context.Context, arg InsertVerdictParams) er
 	return err
 }
 
-const latestSettledOnCommit = `-- name: LatestSettledOnCommit :one
-SELECT d.decision_id, ss.seq
+const lastPostOnCommit = `-- name: LastPostOnCommit :one
+SELECT d.decision_id, ss.type, ss.seq
 FROM public.decisions d
-JOIN public.events ss ON ss.org_id = d.org_id AND ss.type = 'signer.settled'
+JOIN public.events ss ON ss.org_id = d.org_id AND ss.type IN ('signer.settled', 'signer.posting')
     AND ss.subject = d.decision_id AND ss.writer = 'mc_signer'
-WHERE d.org_id = $1 AND lower(d.repo) = lower($2::text) AND d.head_sha = $3 AND d.base_ref = $4
+WHERE d.org_id = $1 AND lower(d.repo) = lower($4::text) AND d.head_sha = $2 AND d.base_ref = $3
+  AND ss.seq > (SELECT min(fd.seq) FROM public.events fd WHERE fd.org_id = $1 AND fd.type = 'deny.recorded')
 ORDER BY ss.seq DESC
 LIMIT 1
 `
 
-type LatestSettledOnCommitParams struct {
+type LastPostOnCommitParams struct {
 	OrgID   string
-	Column2 string
 	HeadSha string
 	BaseRef string
+	Repo    string
 }
 
-type LatestSettledOnCommitRow struct {
+type LastPostOnCommitRow struct {
 	DecisionID string
+	Type       string
 	Seq        int64
 }
 
-// The latest signer.settled for one commit and base branch, which is what the
-// GitHub check on that commit shows.
-func (q *Queries) LatestSettledOnCommit(ctx context.Context, arg LatestSettledOnCommitParams) (LatestSettledOnCommitRow, error) {
-	row := q.db.QueryRow(ctx, latestSettledOnCommit,
+// The last thing the signer wrote about the GitHub check on one commit and base
+// branch, a success it was about to post or a post GitHub accepted, since the
+// org's first deny. Without a deny there is no row.
+func (q *Queries) LastPostOnCommit(ctx context.Context, arg LastPostOnCommitParams) (LastPostOnCommitRow, error) {
+	row := q.db.QueryRow(ctx, lastPostOnCommit,
 		arg.OrgID,
-		arg.Column2,
 		arg.HeadSha,
 		arg.BaseRef,
+		arg.Repo,
 	)
-	var i LatestSettledOnCommitRow
-	err := row.Scan(&i.DecisionID, &i.Seq)
+	var i LastPostOnCommitRow
+	err := row.Scan(&i.DecisionID, &i.Type, &i.Seq)
 	return i, err
 }
 

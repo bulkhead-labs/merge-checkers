@@ -165,14 +165,16 @@ WHERE r.org_id = $1
   AND r.check_id = $2::text
   AND e.at >= $3::timestamptz;
 
--- name: LatestSettledOnCommit :one
--- The latest signer.settled for one commit and base branch, which is what the
--- GitHub check on that commit shows.
-SELECT d.decision_id, ss.seq
+-- name: LastPostOnCommit :one
+-- The last thing the signer wrote about the GitHub check on one commit and base
+-- branch, a success it was about to post or a post GitHub accepted, since the
+-- org's first deny. Without a deny there is no row.
+SELECT d.decision_id, ss.type, ss.seq
 FROM public.decisions d
-JOIN public.events ss ON ss.org_id = d.org_id AND ss.type = 'signer.settled'
+JOIN public.events ss ON ss.org_id = d.org_id AND ss.type IN ('signer.settled', 'signer.posting')
     AND ss.subject = d.decision_id AND ss.writer = 'mc_signer'
-WHERE d.org_id = $1 AND lower(d.repo) = lower($2::text) AND d.head_sha = $3 AND d.base_ref = $4
+WHERE d.org_id = $1 AND lower(d.repo) = lower(sqlc.arg(repo)::text) AND d.head_sha = $2 AND d.base_ref = $3
+  AND ss.seq > (SELECT min(fd.seq) FROM public.events fd WHERE fd.org_id = $1 AND fd.type = 'deny.recorded')
 ORDER BY ss.seq DESC
 LIMIT 1;
 

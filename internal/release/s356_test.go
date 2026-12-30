@@ -354,7 +354,8 @@ func TestS356_14_15_InvalidDeniesAreRefusedAndNeverIgnored(t *testing.T) {
 			d.purpose = facts.PurposeProposal
 			d.target = "prp_" + strings.Repeat("a", 32)
 		}},
-		"another deny's id": {deny: func(_ *s356World, d *s356Deny) { d.target = strings.Repeat("b", 64) }},
+		"release purpose, the deny's id": {deny: func(_ *s356World, d *s356Deny) { d.purpose = facts.PurposeRelease }},
+		"another deny's id":              {deny: func(_ *s356World, d *s356Deny) { d.target = strings.Repeat("b", 64) }},
 		"another reason signed": {deny: func(_ *s356World, d *s356Deny) {
 			d.signOver = func(a engine.DenyAction) [32]byte { a.Reason = "fine"; sum, _ := a.Digest(); return sum }
 		}},
@@ -542,4 +543,69 @@ func TestS356_18_ReplayAcceptsDeniesAndKeepsNonceUses(t *testing.T) {
 	if err != nil || len(denies) != 1 || denies[0].ID != id {
 		t.Errorf("denies after replay = %+v, %v", denies, err)
 	}
+}
+
+// A key revoked before a pass was recorded never helps that pass, whatever was
+// signed earlier. One revoked after it doesn't undo it.
+func TestS356_14_RevokedBeforeOrAfterTheRecordedPass(t *testing.T) {
+	w := newS356World(t, nil)
+	cred, action := w.creds[0], testAction(testDecisionID(), testNonce(9), w.clock.now.Unix()+60)
+	w.recordApproval(cred, action, signForAction(t, cred, action, webauthntest.Mutate{}), w.clock.now)
+	revoked := w.append(mustDraft(keys.DraftCredentialRevoked("app", cred.CredentialID)))
+	verify := func(passSeq int64) (v release.Verified, err error) {
+		w.readTx(func(ctx context.Context, tx pgx.Tx) error {
+			records, lerr := facts.ReleaseRecordsForDecision(ctx, tx, w.org, action.Decision)
+			if lerr != nil || len(records) != 1 {
+				t.Fatalf("records = %v, %v", records, lerr)
+			}
+			v, err = release.VerifyCounted(ctx, tx, w.org, action.Decision, records, w.clock.now, passSeq)
+			return nil
+		})
+		return v, err
+	}
+	if v, err := verify(revoked.Seq); err != nil || len(v.Releases) != 1 || len(v.Releases[0].Signatures) != 1 {
+		t.Errorf("a pass before the revocation: %+v, %v, want the release to count", v, err)
+	}
+	for _, passSeq := range []int64{0, revoked.Seq + 1} {
+		if v, err := verify(passSeq); err == nil {
+			t.Errorf("pass at %d: %+v, want an error", passSeq, v)
+		}
+	}
+}
+
+// A credential.asserted entry for another purpose is no proof of a release, even
+// when everything else about it matches.
+func TestS356_15_ReleaseNeedsAnAssertionMadeForARelease(t *testing.T) {
+	w := newS356World(t, nil)
+	cred, action := w.creds[0], testAction(testDecisionID(), testNonce(9), w.clock.now.Unix()+60)
+	signed := signForAction(t, cred, action, webauthntest.Mutate{})
+	count, err := webauthn.SignCountFromAuthenticatorData(signed.assertion.AuthenticatorData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.tx(func(ctx context.Context, tx pgx.Tx) error {
+		_, err := w.keysWriter.RecordAssertion(ctx, tx, w.org, "app", facts.CredentialAsserted{
+			CredentialID: cred.CredentialID, PersonID: cred.PersonID, Nonce: action.Nonce,
+			SignCount: int64(count), Purpose: facts.PurposeDeny, Action: action.Decision,
+		})
+		return err
+	})
+	w.recordReleaseRecord(action, signed.wire, w.clock.now)
+	w.readTx(func(ctx context.Context, tx pgx.Tx) error {
+		records, err := facts.ReleaseRecordsForDecision(ctx, tx, w.org, action.Decision)
+		if err != nil {
+			return err
+		}
+		if v, err := release.Verify(ctx, tx, w.org, action.Decision, records, w.clock.now); err == nil {
+			t.Errorf("verified %+v, want an error", v)
+		}
+		return nil
+	})
+}
+
+func mustDraft(d events.Draft, err error) events.Draft {
+	if err != nil {
+		panic(err)
+	}
+	return d
 }

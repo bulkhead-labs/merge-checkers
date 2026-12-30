@@ -84,6 +84,7 @@ const EXPECTED_SAMPLE_SENTENCES: Record<string, string> = {
   "run.recorded": "Check review ran on app #1 and objected",
   "session.ended": "A session ended",
   "session.started": "ada signed in",
+  "signer.posting": "The signer was about to report success to GitHub for app #1",
   "signer.settled": "The signer reported success to GitHub for app #1",
   "verdict.recorded": "The result of check review on app #1 was recorded: it objected",
 };
@@ -116,6 +117,7 @@ const EXPECTED_EMPTY_SENTENCES: Record<string, string> = {
   "run.recorded": "A run of a check on a pull request was recorded",
   "session.ended": "A session ended",
   "session.started": "A session started",
+  "signer.posting": "The signer was about to report success to GitHub",
   "signer.settled": "The signer reported a result to GitHub",
   "verdict.recorded": "The result of a check on a pull request was recorded",
 };
