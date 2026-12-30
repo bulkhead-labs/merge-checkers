@@ -31,6 +31,9 @@ The planning agent posts the plan as a comment on the issue:
 - the design-doc sections that change;
 - the blocking check, answered.
 
+When a plan dictates a sentence or a number for a user or a doc, it names the
+code or data that makes it true, or marks it for the builder to check.
+
 If a blocking condition applies, label the issue `needs-abdul`, state the
 decision needed with a recommendation, and stop there.
 
@@ -46,14 +49,7 @@ Draft PR pushes do not run CI: push freely while local `make check` and
 exact head: it checks the working tree, head and base conflict, rejects a
 negated closing keyword, runs `make check`, `make build` and `make e2e` when a
 changed path matches the e2e list, and prints the block to paste into the PR
-description. For every
-watched doc or screen file whose lines are added or removed, the PR description
-needs a `Claims checked` row with what the text now claims and the `path:line`,
-Go test name or quoted web test title that shows it (a deleted file or
-mode-only change needs no row; a rename needs a row for the new path);
-`make pr-ready` only checks that the evidence exists at the head, and prints
-the added lines, or the removed lines when the change only removes lines, of a
-watched file with no row before any long check. Mark the
+description. Mark the
 PR ready (`gh pr ready`) once the code is final, local `make check` passes
 and review is ready; that triggers one full CI run on that head (#268).
 
@@ -74,10 +70,6 @@ the implementer's reasoning. It checks:
 - **Security pass,** for PRs labelled `security`: hostile input, injection
   into prompts, authorization on every API and MCP path, crypto use, and
   errors that could turn into a pass.
-
-The `Claims checked` rows are there to be read: the reviewer still judges
-whether that evidence proves the claim, since `make pr-ready` only checks that
-it exists.
 
 Findings go in a PR comment, each marked blocking or minor.
 

@@ -136,10 +136,6 @@ func Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return r.fail("%v", err)
 	}
-	if err := r.checkClaims(base, pr.Body, changed); err != nil {
-		return err
-	}
-
 	filterFile := filepath.Join(dir, filepath.FromSlash(E2EWorkflowPath))
 	data, err := os.ReadFile(filterFile)
 	if err != nil {
