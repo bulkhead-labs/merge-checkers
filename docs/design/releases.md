@@ -7,7 +7,12 @@ A held PR should be released for one exact commit by the people the policy names
 ## How it works today
 
 - **What a release signs:** `sha256(JCS({action, org, repo, pr, head, base,
-  decision, policy_hash, nonce, expires}))`. The release screen puts the exact
+  base_ref, decision, policy_hash, nonce, expires}))`. A person signs it in the
+  key confirmation on the pull request page, or on the request's own page, the
+  link to share; both use the same request and sign the same digest. The
+  confirmation says in a sentence what will happen and keeps the exact fields,
+  text and digest one click away
+  ([web UI](web-ui.md#screens)). The request's own page puts the exact
   signed action fields and Created/Expires in the main column, and a signing
   panel beside them (sticky when the window is wide
   and high enough, below the fields on narrow ones)
