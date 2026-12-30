@@ -209,8 +209,16 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		writeProblem(w, http.StatusBadRequest, apigen.ProblemCodeInvalidCursor, "malformed or out-of-range cursor")
 	case errors.Is(err, api.ErrNotFound):
 		writeProblem(w, http.StatusNotFound, apigen.ProblemCodeNotFound, "not found")
+	case errors.Is(err, api.ErrSyncedKeyNotAllowed):
+		writeProblem(w, http.StatusForbidden, apigen.ProblemCodeForbidden, enrollSyncedPasskeyMessage)
+	case errors.Is(err, api.ErrKeyModelNotAllowed):
+		writeProblem(w, http.StatusForbidden, apigen.ProblemCodeForbidden, addKeyModelRefusedReason)
 	case errors.Is(err, api.ErrForbidden):
 		writeProblem(w, http.StatusForbidden, apigen.ProblemCodeForbidden, "caller is not allowed to perform this operation")
+	case errors.Is(err, api.ErrAddKeyRestart):
+		writeProblem(w, http.StatusConflict, apigen.ProblemCodeInvalidState, addKeyRestartMessage)
+	case errors.Is(err, api.ErrKeyWaiting):
+		writeProblem(w, http.StatusConflict, apigen.ProblemCodeInvalidState, addKeyWaitingMessage)
 	case errors.Is(err, api.ErrInvalidState):
 		writeProblem(w, http.StatusConflict, apigen.ProblemCodeInvalidState, "resource state does not allow this operation")
 	case errors.Is(err, api.ErrConflict):

@@ -131,7 +131,7 @@ func TestS_55_2_SessionReadsStartsPrivilegedRefusalAndBothCredentials(t *testing
 
 	// Fresh-assertion operations are session-only in the table.
 	table := api.OperationScopes()
-	for _, name := range []string{"ApproveReleaseRequest", "ApproveProposal"} {
+	for _, name := range []string{"ApproveReleaseRequest", "ApproveProposal", "ConfirmAddKey"} {
 		op := table[name]
 		if !op.FreshAssertion || !op.SessionOnly() || op.AllowsBearer() {
 			t.Errorf("%s must be session-only with fresh assertion: %+v", name, op)
@@ -145,6 +145,9 @@ func TestS_55_2_SessionReadsStartsPrivilegedRefusalAndBothCredentials(t *testing
 		"EndSession":            {http.MethodDelete, "/v1/session"},
 		"CreateEnrollInvite":    {http.MethodPost, "/v1/enroll/invites"},
 		"RevokeKey":             {http.MethodPost, "/v1/keys/AQID/revoke"},
+		"BeginAddKey":           {http.MethodPost, "/v1/keys/add/begin"},
+		"ConfirmAddKey":         {http.MethodPost, "/v1/keys/add/confirm"},
+		"FinishAddKey":          {http.MethodPost, "/v1/keys/add/finish"},
 		"ApproveReleaseRequest": {http.MethodPost, "/v1/release-requests/" + requestID + "/approve"},
 		"ApproveProposal":       {http.MethodPost, "/v1/proposals/" + proposalID + "/approve"},
 	}
@@ -190,6 +193,9 @@ func TestS_55_2_SessionReadsStartsPrivilegedRefusalAndBothCredentials(t *testing
 			"ListKeys":               {http.MethodGet, "/v1/keys"},
 			"ListPeople":             {http.MethodGet, "/v1/people"},
 			"RevokeKey":              {http.MethodPost, "/v1/keys/AQID/revoke"},
+			"BeginAddKey":            {http.MethodPost, "/v1/keys/add/begin"},
+			"ConfirmAddKey":          {http.MethodPost, "/v1/keys/add/confirm"},
+			"FinishAddKey":           {http.MethodPost, "/v1/keys/add/finish"},
 			"CreateReleaseRequest":   {http.MethodPost, "/v1/release-requests"},
 			"GetReleaseRequest":      {http.MethodGet, "/v1/release-requests/" + requestID},
 			"ApproveReleaseRequest":  {http.MethodPost, "/v1/release-requests/" + requestID + "/approve"},

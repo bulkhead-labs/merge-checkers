@@ -30,6 +30,7 @@ var operationPermissions = map[string]Permission{
 	"createProposal":       PermissionPolicyPropose, // action-specific permission chosen in createProposal
 	"revokeKey":            PermissionPeoplePropose,
 	"createEnrollInvite":   PermissionPeopleInvite,
+	"beginAddKey":          PermissionPeoplePropose, // may open the caller's own key.enroll proposal
 
 	// Public sign-in and enrollment operations: protected by WebAuthn or a
 	// one-time invite token, not by a role.
@@ -49,6 +50,8 @@ var operationPermissions = map[string]Permission{
 	"endSession":            PermissionNone,
 	"approveReleaseRequest": PermissionNone,
 	"approveProposal":       PermissionNone,
+	"confirmAddKey":         PermissionNone,
+	"finishAddKey":          PermissionNone,
 
 	// Reserved for #200 backtests (PRs 2 and 5); handlers land there and must
 	// keep these names and permissions.

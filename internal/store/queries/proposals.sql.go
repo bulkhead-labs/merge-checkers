@@ -391,6 +391,45 @@ func (q *Queries) ListProposalsForOrg(ctx context.Context, orgID string) ([]Prop
 	return items, nil
 }
 
+const listUnusedKeyEnrollApprovals = `-- name: ListUnusedKeyEnrollApprovals :many
+SELECT p.proposal_id
+FROM public.proposals p
+WHERE p.org_id = $1 AND p.action_type = 'key.enroll' AND p.status = 'applied'
+  AND position(convert_to('"person_id":"' || $2::text || '"', 'UTF8') in p.action_body) > 0
+  AND NOT EXISTS (
+      SELECT 1 FROM public.enroll_invites i
+      WHERE i.org_id = p.org_id AND i.proposal_id = p.proposal_id
+  )
+ORDER BY p.applied_seq ASC
+`
+
+type ListUnusedKeyEnrollApprovalsParams struct {
+	OrgID    string
+	PersonID string
+}
+
+// Applied key.enroll proposals that name a person and have not yet produced a
+// key or a link, oldest first. Candidates only: the caller verifies each one.
+func (q *Queries) ListUnusedKeyEnrollApprovals(ctx context.Context, arg ListUnusedKeyEnrollApprovalsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listUnusedKeyEnrollApprovals, arg.OrgID, arg.PersonID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var proposal_id string
+		if err := rows.Scan(&proposal_id); err != nil {
+			return nil, err
+		}
+		items = append(items, proposal_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markProposalApplied = `-- name: MarkProposalApplied :execrows
 UPDATE public.proposals
 SET status = 'applied', applied_seq = $3, applied_at = $4

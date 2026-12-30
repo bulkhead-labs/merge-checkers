@@ -13,6 +13,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 	"github.com/bulkhead-labs/merge-checkers/internal/blob/pgblob"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
+	"github.com/bulkhead-labs/merge-checkers/internal/enroll"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/proposals"
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
@@ -21,8 +22,8 @@ import (
 func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 	iface := reflect.TypeOf((*apigen.ServerInterface)(nil)).Elem()
 	table := api.OperationScopes()
-	if iface.NumMethod() != 30 || len(table) != 30 {
-		t.Fatalf("ServerInterface=%d table=%d, want 30", iface.NumMethod(), len(table))
+	if iface.NumMethod() != 33 || len(table) != 33 {
+		t.Fatalf("ServerInterface=%d table=%d, want 33", iface.NumMethod(), len(table))
 	}
 	for i := 0; i < iface.NumMethod(); i++ {
 		name := iface.Method(i).Name
@@ -36,8 +37,9 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 		"BeginSignIn": true, "FinishSignIn": true, "GetSetupStatus": true, "GetSession": true, "EndSession": true,
 		"BeginEnrollGitHubLink": true, "FinishEnrollGitHubLink": true, "InspectEnrollInvite": true,
 		"CreateEnrollInvite": true, "RedeemEnrollInvite": true, "FinishEnroll": true, "ListKeys": true,
-		"ListPeople":           true,
-		"RevokeKey":            true,
+		"ListPeople":  true,
+		"RevokeKey":   true,
+		"BeginAddKey": true, "ConfirmAddKey": true, "FinishAddKey": true,
 		"CreateReleaseRequest": true, "GetReleaseRequest": true, "ApproveReleaseRequest": true,
 		"CreateProposal": true, "ListProposals": true, "GetProposal": true, "GetProposalPolicy": true, "ApproveProposal": true,
 	}
@@ -49,7 +51,7 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 		"ListProposals": api.ScopeRead, "GetProposal": api.ScopeRead, "GetProposalPolicy": api.ScopeRead,
 		"CreateReleaseRequest": api.ScopePropose, "CreateProposal": api.ScopePropose,
 	}
-	fresh := map[string]bool{"ApproveReleaseRequest": true, "ApproveProposal": true}
+	fresh := map[string]bool{"ApproveReleaseRequest": true, "ApproveProposal": true, "ConfirmAddKey": true}
 	publicOps, sessionOnly, readOrPropose := 0, 0, 0
 	for name, op := range table {
 		if op.ID == "" || op.Method == "" || op.Path == "" {
@@ -101,11 +103,11 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 			t.Errorf("%s must be public or accept session: %+v", name, op)
 		}
 	}
-	if implemented != 30 || stubs != 0 {
-		t.Errorf("implemented=%d stubs=%d, want 30 and 0", implemented, stubs)
+	if implemented != 33 || stubs != 0 {
+		t.Errorf("implemented=%d stubs=%d, want 33 and 0", implemented, stubs)
 	}
-	if len(wantBearer) != 16 || len(fresh) != 2 || publicOps != 8 || sessionOnly != 6 || readOrPropose != 16 {
-		t.Errorf("bearer=%d fresh=%d public=%d sessionOnly=%d readOrPropose=%d, want 16/2/8/6/16",
+	if len(wantBearer) != 16 || len(fresh) != 3 || publicOps != 8 || sessionOnly != 9 || readOrPropose != 16 {
+		t.Errorf("bearer=%d fresh=%d public=%d sessionOnly=%d readOrPropose=%d, want 16/3/8/9/16",
 			len(wantBearer), len(fresh), publicOps, sessionOnly, readOrPropose)
 	}
 
@@ -121,8 +123,8 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 			specByID[op.OperationID] = op
 		}
 	}
-	if len(specByID) != 30 {
-		t.Fatalf("spec operations = %d, want 30", len(specByID))
+	if len(specByID) != 33 {
+		t.Fatalf("spec operations = %d, want 33", len(specByID))
 	}
 	for _, op := range table {
 		spec, ok := specByID[op.ID]
@@ -183,6 +185,7 @@ func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
 	doctorClient, doctorTokens := newTestDoctorDeps(t)
 	svc := api.NewServiceWithOptions(app, api.Options{
 		Now: clock.Now, Blobs: blobStore, DoctorClient: doctorClient, DoctorTokens: doctorTokens,
+		Enroll: enroll.NewService(app, enroll.Options{Now: clock.Now}),
 	})
 	seedPRContentFixture(t, ctx, app, signer, policy, policyHash, contentSeedOpts{
 		Org: "acme", Repo: "app", PR: 2,
@@ -378,6 +381,29 @@ func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
 			sessionErr:  api.ErrNotFound,
 			read: func(ctx context.Context, p api.Principal) error {
 				_, _, err := svc.RevokeKey(ctx, p, "AQID", "")
+				return err
+			},
+		},
+		"BeginAddKey": {
+			sessionOnly: true,
+			read: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.BeginAddKey(ctx, p, "")
+				return err
+			},
+		},
+		"ConfirmAddKey": {
+			sessionOnly: true,
+			sessionErr:  api.ErrInvalidParameter,
+			read: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.ConfirmAddKey(ctx, p, facts.ReleaseAssertion{}, "")
+				return err
+			},
+		},
+		"FinishAddKey": {
+			sessionOnly: true,
+			sessionErr:  api.ErrInvalidState,
+			read: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.FinishAddKey(ctx, p, enroll.RegisterInput{}, "")
 				return err
 			},
 		},

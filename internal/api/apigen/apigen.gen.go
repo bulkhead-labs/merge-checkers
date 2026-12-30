@@ -971,6 +971,39 @@ func (e ListPRsParamsStatus) Valid() bool {
 	}
 }
 
+// AddKeyBeginResponse defines model for AddKeyBeginResponse.
+type AddKeyBeginResponse struct {
+	// Confirm What the person signs with the key they signed in with, to confirm adding one new key.
+	Confirm  *AddKeyConfirmation `json:"confirm,omitempty"`
+	Proposal ProposalSummary     `json:"proposal"`
+}
+
+// AddKeyConfirmResponse defines model for AddKeyConfirmResponse.
+type AddKeyConfirmResponse struct {
+	// ExpiresAt When the window to add the key closes.
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// Options Creation options the UI maps to navigator.credentials.create.
+	Options    WebAuthnCreationOptions `json:"options"`
+	ProposalId string                  `json:"proposal_id"`
+}
+
+// AddKeyConfirmation What the person signs with the key they signed in with, to confirm adding one new key.
+type AddKeyConfirmation struct {
+	// Display Plain text of the exact action being signed.
+	Display   string    `json:"display"`
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// Options Request options the UI maps to navigator.credentials.get.
+	Options WebAuthnRequestOptions `json:"options"`
+}
+
+// AddKeyFinishRequest defines model for AddKeyFinishRequest.
+type AddKeyFinishRequest struct {
+	// Attestation A WebAuthn attestation from registration; binary fields are unpadded base64url.
+	Attestation WebAuthnAttestation `json:"attestation"`
+}
+
 // Approval One recorded approval signature over a release request or proposal.
 type Approval struct {
 	CredentialId string    `json:"credential_id"`
@@ -979,7 +1012,7 @@ type Approval struct {
 	SignedAt     time.Time `json:"signed_at"`
 }
 
-// AssertionApprovalRequest A fresh WebAuthn assertion approving a stored release request or proposal.
+// AssertionApprovalRequest A fresh WebAuthn assertion approving a stored release request or proposal, or confirming a new key.
 type AssertionApprovalRequest struct {
 	// Assertion A WebAuthn assertion; binary fields are unpadded base64url.
 	Assertion WebAuthnAssertion `json:"assertion"`
@@ -2249,6 +2282,24 @@ type StreamEventsParams struct {
 	LastEventID *string `json:"Last-Event-ID,omitempty"`
 }
 
+// BeginAddKeyParams defines parameters for BeginAddKey.
+type BeginAddKeyParams struct {
+	// IdempotencyKey Optional idempotency key (1..128 bytes), validated but not replayed; each call replaces the previous step.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+}
+
+// ConfirmAddKeyParams defines parameters for ConfirmAddKey.
+type ConfirmAddKeyParams struct {
+	// IdempotencyKey Optional idempotency key (1..128 bytes), validated but not replayed; a confirmation works once.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+}
+
+// FinishAddKeyParams defines parameters for FinishAddKey.
+type FinishAddKeyParams struct {
+	// IdempotencyKey Optional idempotency key (1..128 bytes), validated but not replayed; a window adds one key.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+}
+
 // RevokeKeyParams defines parameters for RevokeKey.
 type RevokeKeyParams struct {
 	// IdempotencyKey Optional idempotency key for safe retries; replaying the same key with the same action returns the same proposal, while a different action is 409 conflict.
@@ -2352,6 +2403,12 @@ type RedeemEnrollInviteJSONRequestBody = EnrollRedeemRequest
 
 // FinishEnrollJSONRequestBody defines body for FinishEnroll for application/json ContentType.
 type FinishEnrollJSONRequestBody = EnrollRegisterRequest
+
+// ConfirmAddKeyJSONRequestBody defines body for ConfirmAddKey for application/json ContentType.
+type ConfirmAddKeyJSONRequestBody = AssertionApprovalRequest
+
+// FinishAddKeyJSONRequestBody defines body for FinishAddKey for application/json ContentType.
+type FinishAddKeyJSONRequestBody = AddKeyFinishRequest
 
 // CreateProposalJSONRequestBody defines body for CreateProposal for application/json ContentType.
 type CreateProposalJSONRequestBody = CreateProposalRequest
@@ -3065,6 +3122,99 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /keys (the `ListKeys` operationId).
 	ListKeys(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BeginAddKey Start adding another key to your own account
+	//
+	// Session-only, and always for the signed-in person. Every key after the
+	// first needs an applied `key.enroll` proposal: this finds the person's
+	// applied one that has not given a key or a link yet, then an approved
+	// one still waiting to apply, and otherwise returns the open request or
+	// opens a new one. `confirm` is present only when a signature from the
+	// session's own key is all that is needed now: either over a new
+	// `key.add` action for the applied approval, or, when that signature is
+	// the last approval missing, over the proposal itself. Without `confirm`
+	// someone else must approve at `approve_url` or a waiting time must
+	// pass; call this again to continue. `confirm` runs out after 5 minutes.
+	// Each call replaces the step that was open in this session. When the
+	// session's key is still in its waiting time the answer is 409
+	// invalid_state and nothing is created.
+	//
+	// Corresponds with POST /keys/add/begin (the `BeginAddKey` operationId).
+	BeginAddKey(ctx context.Context, params *BeginAddKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ConfirmAddKeyWithBody Confirm adding a key with a key you already have
+	//
+	// Session-only. The body is the assertion over the challenge from
+	// beginAddKey, made with the key the person signed in with. The
+	// confirmation belongs to this session and is used up by the first
+	// attempt, right or wrong. A valid one opens a window of 5 minutes in
+	// which this session may add one key, and returns the creation options.
+	// When it is also the last approval of the proposal, the approval is
+	// recorded and applied in the same transaction, and nothing is recorded
+	// if it does not apply. No open confirmation (ran out, used, another
+	// browser or person, a server restart, or an approval that was used or
+	// changed) is 409 invalid_state: call beginAddKey again. A wrong key, a
+	// bad signature or a counter regression (which is recorded) is 403.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /keys/add/confirm (the `ConfirmAddKey` operationId).
+	ConfirmAddKeyWithBody(ctx context.Context, params *ConfirmAddKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ConfirmAddKey Confirm adding a key with a key you already have
+	//
+	// Session-only. The body is the assertion over the challenge from
+	// beginAddKey, made with the key the person signed in with. The
+	// confirmation belongs to this session and is used up by the first
+	// attempt, right or wrong. A valid one opens a window of 5 minutes in
+	// which this session may add one key, and returns the creation options.
+	// When it is also the last approval of the proposal, the approval is
+	// recorded and applied in the same transaction, and nothing is recorded
+	// if it does not apply. No open confirmation (ran out, used, another
+	// browser or person, a server restart, or an approval that was used or
+	// changed) is 409 invalid_state: call beginAddKey again. A wrong key, a
+	// bad signature or a counter regression (which is recorded) is 403.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /keys/add/confirm (the `ConfirmAddKey` operationId).
+	ConfirmAddKey(ctx context.Context, params *ConfirmAddKeyParams, body ConfirmAddKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// FinishAddKeyWithBody Add the new key
+	//
+	// Session-only. Verifies the WebAuthn attestation for the challenge from
+	// confirmAddKey, enrolls the key for the signed-in person and uses up
+	// the approval, all in one transaction. The policy in force now decides
+	// when the key becomes usable (`usable_after`) and whether synced
+	// passkeys and this key model are allowed. A key the policy refuses is
+	// 403 with a fixed reason and leaves the window open, so another key can
+	// be tried until it runs out. No open window is 409 invalid_state: call
+	// beginAddKey again. A credential that is already enrolled is 409
+	// conflict. If the answer is lost, read listKeys to see whether the key
+	// was added.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /keys/add/finish (the `FinishAddKey` operationId).
+	FinishAddKeyWithBody(ctx context.Context, params *FinishAddKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// FinishAddKey Add the new key
+	//
+	// Session-only. Verifies the WebAuthn attestation for the challenge from
+	// confirmAddKey, enrolls the key for the signed-in person and uses up
+	// the approval, all in one transaction. The policy in force now decides
+	// when the key becomes usable (`usable_after`) and whether synced
+	// passkeys and this key model are allowed. A key the policy refuses is
+	// 403 with a fixed reason and leaves the window open, so another key can
+	// be tried until it runs out. No open window is 409 invalid_state: call
+	// beginAddKey again. A credential that is already enrolled is 409
+	// conflict. If the answer is lost, read listKeys to see whether the key
+	// was added.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /keys/add/finish (the `FinishAddKey` operationId).
+	FinishAddKey(ctx context.Context, params *FinishAddKeyParams, body FinishAddKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RevokeKey Request revocation of an enrolled key
 	//
@@ -3816,6 +3966,149 @@ func (c *Client) StreamEvents(ctx context.Context, params *StreamEventsParams, r
 // Corresponds with GET /keys (the `ListKeys` operationId).
 func (c *Client) ListKeys(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListKeysRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BeginAddKey Start adding another key to your own account
+//
+// Session-only, and always for the signed-in person. Every key after the
+// first needs an applied `key.enroll` proposal: this finds the person's
+// applied one that has not given a key or a link yet, then an approved
+// one still waiting to apply, and otherwise returns the open request or
+// opens a new one. `confirm` is present only when a signature from the
+// session's own key is all that is needed now: either over a new
+// `key.add` action for the applied approval, or, when that signature is
+// the last approval missing, over the proposal itself. Without `confirm`
+// someone else must approve at `approve_url` or a waiting time must
+// pass; call this again to continue. `confirm` runs out after 5 minutes.
+// Each call replaces the step that was open in this session. When the
+// session's key is still in its waiting time the answer is 409
+// invalid_state and nothing is created.
+//
+// Corresponds with POST /keys/add/begin (the `BeginAddKey` operationId).
+func (c *Client) BeginAddKey(ctx context.Context, params *BeginAddKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBeginAddKeyRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ConfirmAddKeyWithBody Confirm adding a key with a key you already have
+//
+// Session-only. The body is the assertion over the challenge from
+// beginAddKey, made with the key the person signed in with. The
+// confirmation belongs to this session and is used up by the first
+// attempt, right or wrong. A valid one opens a window of 5 minutes in
+// which this session may add one key, and returns the creation options.
+// When it is also the last approval of the proposal, the approval is
+// recorded and applied in the same transaction, and nothing is recorded
+// if it does not apply. No open confirmation (ran out, used, another
+// browser or person, a server restart, or an approval that was used or
+// changed) is 409 invalid_state: call beginAddKey again. A wrong key, a
+// bad signature or a counter regression (which is recorded) is 403.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /keys/add/confirm (the `ConfirmAddKey` operationId).
+func (c *Client) ConfirmAddKeyWithBody(ctx context.Context, params *ConfirmAddKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewConfirmAddKeyRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ConfirmAddKey Confirm adding a key with a key you already have
+//
+// Session-only. The body is the assertion over the challenge from
+// beginAddKey, made with the key the person signed in with. The
+// confirmation belongs to this session and is used up by the first
+// attempt, right or wrong. A valid one opens a window of 5 minutes in
+// which this session may add one key, and returns the creation options.
+// When it is also the last approval of the proposal, the approval is
+// recorded and applied in the same transaction, and nothing is recorded
+// if it does not apply. No open confirmation (ran out, used, another
+// browser or person, a server restart, or an approval that was used or
+// changed) is 409 invalid_state: call beginAddKey again. A wrong key, a
+// bad signature or a counter regression (which is recorded) is 403.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /keys/add/confirm (the `ConfirmAddKey` operationId).
+func (c *Client) ConfirmAddKey(ctx context.Context, params *ConfirmAddKeyParams, body ConfirmAddKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewConfirmAddKeyRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FinishAddKeyWithBody Add the new key
+//
+// Session-only. Verifies the WebAuthn attestation for the challenge from
+// confirmAddKey, enrolls the key for the signed-in person and uses up
+// the approval, all in one transaction. The policy in force now decides
+// when the key becomes usable (`usable_after`) and whether synced
+// passkeys and this key model are allowed. A key the policy refuses is
+// 403 with a fixed reason and leaves the window open, so another key can
+// be tried until it runs out. No open window is 409 invalid_state: call
+// beginAddKey again. A credential that is already enrolled is 409
+// conflict. If the answer is lost, read listKeys to see whether the key
+// was added.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /keys/add/finish (the `FinishAddKey` operationId).
+func (c *Client) FinishAddKeyWithBody(ctx context.Context, params *FinishAddKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFinishAddKeyRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FinishAddKey Add the new key
+//
+// Session-only. Verifies the WebAuthn attestation for the challenge from
+// confirmAddKey, enrolls the key for the signed-in person and uses up
+// the approval, all in one transaction. The policy in force now decides
+// when the key becomes usable (`usable_after`) and whether synced
+// passkeys and this key model are allowed. A key the policy refuses is
+// 403 with a fixed reason and leaves the window open, so another key can
+// be tried until it runs out. No open window is 409 invalid_state: call
+// beginAddKey again. A credential that is already enrolled is 409
+// conflict. If the answer is lost, read listKeys to see whether the key
+// was added.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /keys/add/finish (the `FinishAddKey` operationId).
+func (c *Client) FinishAddKey(ctx context.Context, params *FinishAddKeyParams, body FinishAddKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFinishAddKeyRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -4964,6 +5257,158 @@ func NewListKeysRequest(server string) (*http.Request, error) {
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewBeginAddKeyRequest constructs an http.Request for the BeginAddKey method
+func NewBeginAddKeyRequest(server string, params *BeginAddKeyParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/keys/add/begin"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewConfirmAddKeyRequest calls the generic ConfirmAddKey builder with application/json body
+func NewConfirmAddKeyRequest(server string, params *ConfirmAddKeyParams, body ConfirmAddKeyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewConfirmAddKeyRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewConfirmAddKeyRequestWithBody constructs an http.Request for the ConfirmAddKey method, with any body, and a specified content type
+func NewConfirmAddKeyRequestWithBody(server string, params *ConfirmAddKeyParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/keys/add/confirm"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewFinishAddKeyRequest calls the generic FinishAddKey builder with application/json body
+func NewFinishAddKeyRequest(server string, params *FinishAddKeyParams, body FinishAddKeyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewFinishAddKeyRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewFinishAddKeyRequestWithBody constructs an http.Request for the FinishAddKey method, with any body, and a specified content type
+func NewFinishAddKeyRequestWithBody(server string, params *FinishAddKeyParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/keys/add/finish"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
 	}
 
 	return req, nil
@@ -6178,6 +6623,101 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /keys (the `ListKeys` operationId).
 	ListKeysWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListKeysResponse, error)
 
+	// BeginAddKeyWithResponse Start adding another key to your own account
+	//
+	// Session-only, and always for the signed-in person. Every key after the
+	// first needs an applied `key.enroll` proposal: this finds the person's
+	// applied one that has not given a key or a link yet, then an approved
+	// one still waiting to apply, and otherwise returns the open request or
+	// opens a new one. `confirm` is present only when a signature from the
+	// session's own key is all that is needed now: either over a new
+	// `key.add` action for the applied approval, or, when that signature is
+	// the last approval missing, over the proposal itself. Without `confirm`
+	// someone else must approve at `approve_url` or a waiting time must
+	// pass; call this again to continue. `confirm` runs out after 5 minutes.
+	// Each call replaces the step that was open in this session. When the
+	// session's key is still in its waiting time the answer is 409
+	// invalid_state and nothing is created.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /keys/add/begin (the `BeginAddKey` operationId).
+	BeginAddKeyWithResponse(ctx context.Context, params *BeginAddKeyParams, reqEditors ...RequestEditorFn) (*BeginAddKeyResponse, error)
+
+	// ConfirmAddKeyWithBodyWithResponse Confirm adding a key with a key you already have
+	//
+	// Session-only. The body is the assertion over the challenge from
+	// beginAddKey, made with the key the person signed in with. The
+	// confirmation belongs to this session and is used up by the first
+	// attempt, right or wrong. A valid one opens a window of 5 minutes in
+	// which this session may add one key, and returns the creation options.
+	// When it is also the last approval of the proposal, the approval is
+	// recorded and applied in the same transaction, and nothing is recorded
+	// if it does not apply. No open confirmation (ran out, used, another
+	// browser or person, a server restart, or an approval that was used or
+	// changed) is 409 invalid_state: call beginAddKey again. A wrong key, a
+	// bad signature or a counter regression (which is recorded) is 403.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /keys/add/confirm (the `ConfirmAddKey` operationId).
+	ConfirmAddKeyWithBodyWithResponse(ctx context.Context, params *ConfirmAddKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ConfirmAddKeyResponse, error)
+
+	// ConfirmAddKeyWithResponse Confirm adding a key with a key you already have
+	//
+	// Session-only. The body is the assertion over the challenge from
+	// beginAddKey, made with the key the person signed in with. The
+	// confirmation belongs to this session and is used up by the first
+	// attempt, right or wrong. A valid one opens a window of 5 minutes in
+	// which this session may add one key, and returns the creation options.
+	// When it is also the last approval of the proposal, the approval is
+	// recorded and applied in the same transaction, and nothing is recorded
+	// if it does not apply. No open confirmation (ran out, used, another
+	// browser or person, a server restart, or an approval that was used or
+	// changed) is 409 invalid_state: call beginAddKey again. A wrong key, a
+	// bad signature or a counter regression (which is recorded) is 403.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /keys/add/confirm (the `ConfirmAddKey` operationId).
+	ConfirmAddKeyWithResponse(ctx context.Context, params *ConfirmAddKeyParams, body ConfirmAddKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*ConfirmAddKeyResponse, error)
+
+	// FinishAddKeyWithBodyWithResponse Add the new key
+	//
+	// Session-only. Verifies the WebAuthn attestation for the challenge from
+	// confirmAddKey, enrolls the key for the signed-in person and uses up
+	// the approval, all in one transaction. The policy in force now decides
+	// when the key becomes usable (`usable_after`) and whether synced
+	// passkeys and this key model are allowed. A key the policy refuses is
+	// 403 with a fixed reason and leaves the window open, so another key can
+	// be tried until it runs out. No open window is 409 invalid_state: call
+	// beginAddKey again. A credential that is already enrolled is 409
+	// conflict. If the answer is lost, read listKeys to see whether the key
+	// was added.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /keys/add/finish (the `FinishAddKey` operationId).
+	FinishAddKeyWithBodyWithResponse(ctx context.Context, params *FinishAddKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FinishAddKeyResponse, error)
+
+	// FinishAddKeyWithResponse Add the new key
+	//
+	// Session-only. Verifies the WebAuthn attestation for the challenge from
+	// confirmAddKey, enrolls the key for the signed-in person and uses up
+	// the approval, all in one transaction. The policy in force now decides
+	// when the key becomes usable (`usable_after`) and whether synced
+	// passkeys and this key model are allowed. A key the policy refuses is
+	// 403 with a fixed reason and leaves the window open, so another key can
+	// be tried until it runs out. No open window is 409 invalid_state: call
+	// beginAddKey again. A credential that is already enrolled is 409
+	// conflict. If the answer is lost, read listKeys to see whether the key
+	// was added.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /keys/add/finish (the `FinishAddKey` operationId).
+	FinishAddKeyWithResponse(ctx context.Context, params *FinishAddKeyParams, body FinishAddKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*FinishAddKeyResponse, error)
+
 	// RevokeKeyWithResponse Request revocation of an enrolled key
 	//
 	// Session-only. Creates a `key.revoke` proposal for the credential
@@ -7065,6 +7605,150 @@ func (r ListKeysResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListKeysResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type BeginAddKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AddKeyBeginResponse
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r BeginAddKeyResponse) GetJSON200() *AddKeyBeginResponse {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r BeginAddKeyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r BeginAddKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r BeginAddKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r BeginAddKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r BeginAddKeyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ConfirmAddKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AddKeyConfirmResponse
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ConfirmAddKeyResponse) GetJSON200() *AddKeyConfirmResponse {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ConfirmAddKeyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ConfirmAddKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ConfirmAddKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ConfirmAddKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ConfirmAddKeyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type FinishAddKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *EnrollRegisterResponse
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r FinishAddKeyResponse) GetJSON201() *EnrollRegisterResponse {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r FinishAddKeyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r FinishAddKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r FinishAddKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r FinishAddKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r FinishAddKeyResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -8354,6 +9038,131 @@ func (c *ClientWithResponses) ListKeysWithResponse(ctx context.Context, reqEdito
 	return ParseListKeysResponse(rsp)
 }
 
+// BeginAddKeyWithResponse Start adding another key to your own account
+//
+// Session-only, and always for the signed-in person. Every key after the
+// first needs an applied `key.enroll` proposal: this finds the person's
+// applied one that has not given a key or a link yet, then an approved
+// one still waiting to apply, and otherwise returns the open request or
+// opens a new one. `confirm` is present only when a signature from the
+// session's own key is all that is needed now: either over a new
+// `key.add` action for the applied approval, or, when that signature is
+// the last approval missing, over the proposal itself. Without `confirm`
+// someone else must approve at `approve_url` or a waiting time must
+// pass; call this again to continue. `confirm` runs out after 5 minutes.
+// Each call replaces the step that was open in this session. When the
+// session's key is still in its waiting time the answer is 409
+// invalid_state and nothing is created.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /keys/add/begin (the `BeginAddKey` operationId).
+func (c *ClientWithResponses) BeginAddKeyWithResponse(ctx context.Context, params *BeginAddKeyParams, reqEditors ...RequestEditorFn) (*BeginAddKeyResponse, error) {
+	rsp, err := c.BeginAddKey(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBeginAddKeyResponse(rsp)
+}
+
+// ConfirmAddKeyWithBodyWithResponse Confirm adding a key with a key you already have
+//
+// Session-only. The body is the assertion over the challenge from
+// beginAddKey, made with the key the person signed in with. The
+// confirmation belongs to this session and is used up by the first
+// attempt, right or wrong. A valid one opens a window of 5 minutes in
+// which this session may add one key, and returns the creation options.
+// When it is also the last approval of the proposal, the approval is
+// recorded and applied in the same transaction, and nothing is recorded
+// if it does not apply. No open confirmation (ran out, used, another
+// browser or person, a server restart, or an approval that was used or
+// changed) is 409 invalid_state: call beginAddKey again. A wrong key, a
+// bad signature or a counter regression (which is recorded) is 403.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /keys/add/confirm (the `ConfirmAddKey` operationId).
+func (c *ClientWithResponses) ConfirmAddKeyWithBodyWithResponse(ctx context.Context, params *ConfirmAddKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ConfirmAddKeyResponse, error) {
+	rsp, err := c.ConfirmAddKeyWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseConfirmAddKeyResponse(rsp)
+}
+
+// ConfirmAddKeyWithResponse Confirm adding a key with a key you already have
+//
+// Session-only. The body is the assertion over the challenge from
+// beginAddKey, made with the key the person signed in with. The
+// confirmation belongs to this session and is used up by the first
+// attempt, right or wrong. A valid one opens a window of 5 minutes in
+// which this session may add one key, and returns the creation options.
+// When it is also the last approval of the proposal, the approval is
+// recorded and applied in the same transaction, and nothing is recorded
+// if it does not apply. No open confirmation (ran out, used, another
+// browser or person, a server restart, or an approval that was used or
+// changed) is 409 invalid_state: call beginAddKey again. A wrong key, a
+// bad signature or a counter regression (which is recorded) is 403.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /keys/add/confirm (the `ConfirmAddKey` operationId).
+func (c *ClientWithResponses) ConfirmAddKeyWithResponse(ctx context.Context, params *ConfirmAddKeyParams, body ConfirmAddKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*ConfirmAddKeyResponse, error) {
+	rsp, err := c.ConfirmAddKey(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseConfirmAddKeyResponse(rsp)
+}
+
+// FinishAddKeyWithBodyWithResponse Add the new key
+//
+// Session-only. Verifies the WebAuthn attestation for the challenge from
+// confirmAddKey, enrolls the key for the signed-in person and uses up
+// the approval, all in one transaction. The policy in force now decides
+// when the key becomes usable (`usable_after`) and whether synced
+// passkeys and this key model are allowed. A key the policy refuses is
+// 403 with a fixed reason and leaves the window open, so another key can
+// be tried until it runs out. No open window is 409 invalid_state: call
+// beginAddKey again. A credential that is already enrolled is 409
+// conflict. If the answer is lost, read listKeys to see whether the key
+// was added.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /keys/add/finish (the `FinishAddKey` operationId).
+func (c *ClientWithResponses) FinishAddKeyWithBodyWithResponse(ctx context.Context, params *FinishAddKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FinishAddKeyResponse, error) {
+	rsp, err := c.FinishAddKeyWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFinishAddKeyResponse(rsp)
+}
+
+// FinishAddKeyWithResponse Add the new key
+//
+// Session-only. Verifies the WebAuthn attestation for the challenge from
+// confirmAddKey, enrolls the key for the signed-in person and uses up
+// the approval, all in one transaction. The policy in force now decides
+// when the key becomes usable (`usable_after`) and whether synced
+// passkeys and this key model are allowed. A key the policy refuses is
+// 403 with a fixed reason and leaves the window open, so another key can
+// be tried until it runs out. No open window is 409 invalid_state: call
+// beginAddKey again. A credential that is already enrolled is 409
+// conflict. If the answer is lost, read listKeys to see whether the key
+// was added.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /keys/add/finish (the `FinishAddKey` operationId).
+func (c *ClientWithResponses) FinishAddKeyWithResponse(ctx context.Context, params *FinishAddKeyParams, body FinishAddKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*FinishAddKeyResponse, error) {
+	rsp, err := c.FinishAddKey(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFinishAddKeyResponse(rsp)
+}
+
 // RevokeKeyWithResponse Request revocation of an enrolled key
 //
 // Session-only. Creates a `key.revoke` proposal for the credential
@@ -9201,6 +10010,105 @@ func ParseListKeysResponse(rsp *http.Response) (*ListKeysResponse, error) {
 	return response, nil
 }
 
+// ParseBeginAddKeyResponse parses an HTTP response from a BeginAddKeyWithResponse call
+func ParseBeginAddKeyResponse(rsp *http.Response) (*BeginAddKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &BeginAddKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AddKeyBeginResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseConfirmAddKeyResponse parses an HTTP response from a ConfirmAddKeyWithResponse call
+func ParseConfirmAddKeyResponse(rsp *http.Response) (*ConfirmAddKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ConfirmAddKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AddKeyConfirmResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseFinishAddKeyResponse parses an HTTP response from a FinishAddKeyWithResponse call
+func ParseFinishAddKeyResponse(rsp *http.Response) (*FinishAddKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &FinishAddKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest EnrollRegisterResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseRevokeKeyResponse parses an HTTP response from a RevokeKeyWithResponse call
 func ParseRevokeKeyResponse(rsp *http.Response) (*RevokeKeyResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -9850,6 +10758,15 @@ type ServerInterface interface {
 	// ListKeys List enrolled keys
 	// (GET /keys)
 	ListKeys(w http.ResponseWriter, r *http.Request)
+	// BeginAddKey Start adding another key to your own account
+	// (POST /keys/add/begin)
+	BeginAddKey(w http.ResponseWriter, r *http.Request, params BeginAddKeyParams)
+	// ConfirmAddKey Confirm adding a key with a key you already have
+	// (POST /keys/add/confirm)
+	ConfirmAddKey(w http.ResponseWriter, r *http.Request, params ConfirmAddKeyParams)
+	// FinishAddKey Add the new key
+	// (POST /keys/add/finish)
+	FinishAddKey(w http.ResponseWriter, r *http.Request, params FinishAddKeyParams)
 	// RevokeKey Request revocation of an enrolled key
 	// (POST /keys/{credential_id}/revoke)
 	RevokeKey(w http.ResponseWriter, r *http.Request, credentialId string, params RevokeKeyParams)
@@ -10387,6 +11304,129 @@ func (siw *ServerInterfaceWrapper) ListKeys(w http.ResponseWriter, r *http.Reque
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListKeys(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BeginAddKey operation middleware
+func (siw *ServerInterfaceWrapper) BeginAddKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params BeginAddKeyParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BeginAddKey(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ConfirmAddKey operation middleware
+func (siw *ServerInterfaceWrapper) ConfirmAddKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ConfirmAddKeyParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ConfirmAddKey(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// FinishAddKey operation middleware
+func (siw *ServerInterfaceWrapper) FinishAddKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params FinishAddKeyParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FinishAddKey(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -11221,6 +12261,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/enroll/register", wrapper.FinishEnroll)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/people", wrapper.ListPeople)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/keys", wrapper.ListKeys)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/keys/add/begin", wrapper.BeginAddKey)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/keys/add/confirm", wrapper.ConfirmAddKey)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/keys/add/finish", wrapper.FinishAddKey)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/keys/{credential_id}/revoke", wrapper.RevokeKey)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/release-requests", wrapper.CreateReleaseRequest)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/release-requests/{request_id}", wrapper.GetReleaseRequest)

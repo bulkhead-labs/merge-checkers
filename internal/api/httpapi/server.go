@@ -182,13 +182,15 @@ func NewServer(pool *pgxpool.Pool, opts Options) *Server {
 			blobs = store
 		}
 	}
+	enrollService := enroll.NewService(pool, enroll.Options{Now: opts.Now, OAuth: opts.OAuth, InviteTTL: opts.InviteTTL, ChallengeTTL: opts.EnrollChallengeTTL, OAuthCookieTTL: opts.OAuthCookieTTL, ProofCookieTTL: opts.ProofCookieTTL, MDS3: opts.MDS3})
 	return &Server{
 		service: api.NewServiceWithOptions(pool, api.Options{
 			Now: opts.Now, Producer: opts.Producer, Blobs: blobs,
 			DoctorClient: opts.DoctorClient, DoctorTokens: opts.DoctorTokens, DoctorAppID: opts.DoctorAppID,
+			Enroll: enrollService,
 		}),
 		signIn:        api.NewSignInService(pool, api.SignInOptions{Now: opts.Now, SessionTTL: opts.SessionTTL, ChallengeTTL: opts.SignInChallengeTTL}),
-		enroll:        enroll.NewService(pool, enroll.Options{Now: opts.Now, OAuth: opts.OAuth, InviteTTL: opts.InviteTTL, ChallengeTTL: opts.EnrollChallengeTTL, OAuthCookieTTL: opts.OAuthCookieTTL, ProofCookieTTL: opts.ProofCookieTTL, MDS3: opts.MDS3}),
+		enroll:        enrollService,
 		authenticator: api.NewAuthenticatorWithClock(pool, opts.Now),
 		csrf:          http.NewCrossOriginProtection(),
 		opts:          opts,

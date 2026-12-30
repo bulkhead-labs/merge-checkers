@@ -73,6 +73,9 @@ var (
 	// registration is refused early because the current policy does not allow
 	// synced passkeys.
 	ErrSyncedPasskeyNotAllowed = fmt.Errorf("%w: synced passkey is not allowed by the current policy", ErrForbidden)
+	// ErrKeyModelNotAllowed wraps ErrForbidden when the current policy's AAGUID
+	// allowlist, or the attestation it asks for, refuses the new key.
+	ErrKeyModelNotAllowed = fmt.Errorf("%w: key model is not allowed by the current policy", ErrForbidden)
 	// ErrInviteUnavailable wraps ErrUnauthenticated for an expired, used or
 	// unknown enrollment invite; callers present one identical message.
 	ErrInviteUnavailable = fmt.Errorf("%w: enrollment invite is expired, used or unknown", ErrUnauthenticated)

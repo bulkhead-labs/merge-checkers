@@ -304,7 +304,26 @@ func (s *Service) createProposal(ctx context.Context, p Principal, in proposals.
 	if err := lockOrgHead(ctx, tx, p.Org); err != nil {
 		return apigen.Proposal{}, false, err
 	}
-	now := s.now().UTC().Truncate(time.Microsecond)
+	view, created, err := createProposalTx(ctx, tx, p, in, idempotencyKey, s.now().UTC().Truncate(time.Microsecond))
+	if err != nil {
+		return apigen.Proposal{}, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return apigen.Proposal{}, false, fmt.Errorf("api: commit proposal create: %w", err)
+	}
+	return view, created, nil
+}
+
+// createProposalTx is the creation itself, inside the caller's transaction: it
+// returns the open proposal for the same action, or supersedes a stale or
+// expired one and appends a new proposal.created. It also supersedes an
+// approved proposal that is past its expiry, so a caller that must keep such a
+// proposal looks for it first.
+//
+// The caller must have authorized p, normalized in, taken the org head lock in
+// tx and read now after the lock. It commits on success and rolls back on
+// error.
+func createProposalTx(ctx context.Context, tx pgx.Tx, p Principal, in proposals.ActionRequest, idempotencyKey string, now time.Time) (apigen.Proposal, bool, error) {
 	q := queries.New(tx)
 	basePolicy, baseHash, err := facts.LatestPolicy(ctx, tx, p.Org)
 	if err != nil {
@@ -333,9 +352,6 @@ func (s *Service) createProposal(ctx context.Context, p Principal, in proposals.
 			view, verr := proposalView(v, now)
 			if verr != nil {
 				return apigen.Proposal{}, false, verr
-			}
-			if err := tx.Commit(ctx); err != nil {
-				return apigen.Proposal{}, false, fmt.Errorf("api: commit proposal idempotency read: %w", err)
 			}
 			return view, false, nil
 		case errors.Is(err, pgx.ErrNoRows):
@@ -445,9 +461,6 @@ func (s *Service) createProposal(ctx context.Context, p Principal, in proposals.
 		if verr != nil {
 			return apigen.Proposal{}, false, verr
 		}
-		if err := tx.Commit(ctx); err != nil {
-			return apigen.Proposal{}, false, fmt.Errorf("api: commit duplicate proposal lookup: %w", err)
-		}
 		return view, false, nil
 	}
 
@@ -510,9 +523,6 @@ func (s *Service) createProposal(ctx context.Context, p Principal, in proposals.
 	view, err := proposalView(v, now)
 	if err != nil {
 		return apigen.Proposal{}, false, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return apigen.Proposal{}, false, fmt.Errorf("api: commit proposal create: %w", err)
 	}
 	return view, true, nil
 }
@@ -662,9 +672,13 @@ func (s *Service) ApproveProposal(ctx context.Context, p Principal, proposalID s
 // proposal when this approval meets the quorum and applies_at has passed. The
 // returned proposal shows whether it applied.
 //
-// The caller must have authorized the session, taken the org head lock in tx,
-// decoded assertion into decoded and read now after the lock. It commits on
-// success and rolls back on error, with one exception: an error matching
+// The caller must have taken the org head lock in tx, then checked the session
+// (a check from before the lock misses a revoke that committed while waiting),
+// decoded decoded from this same assertion and read now after the lock. A nil
+// error means the approval was recorded, not that the proposal applied: a
+// caller that needs that checks the returned status, and one that acts on the
+// proposal checks its action and person. The caller commits on success and
+// rolls back on error, with one exception: an error matching
 // keys.ErrCounterRegression (also ErrForbidden) means
 // credential.counter_regression is the only thing written in this function,
 // and the caller must commit so that it stays on record.

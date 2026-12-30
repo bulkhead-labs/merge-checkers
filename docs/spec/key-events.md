@@ -128,8 +128,10 @@ refused. The strict decoders are exported from `internal/facts`
   For purpose `proposal` (#58), `action` is the proposal id and `nonce` is
   the proposal action's nonce; proposal approval verification matches the
   single timeline entry with purpose `proposal`, that action and nonce for
-  its counter baseline. For purpose `enroll` (#54), `action` is the target
-  person id; for `revoke` the target credential id; for `deny` the deny id
+  its counter baseline. For purpose `enroll`, `action` is the id of the
+  applied `key.enroll` proposal when someone confirms a new key for their own
+  account (`key.add`, below), and the target person id for an
+  assertion-authorized invite (#54); for `revoke` the target credential id; for `deny` the deny id
   (the hex digest of the signed deny action), with the action's nonce.
 - `sign_count` is an integer `0..2^32-1` that satisfies the verifier's counter
   rule against the stored counter: stored `0` accepts `0` as "no counter";
@@ -368,6 +370,20 @@ and leaves the tables empty after rollback.
   the same transaction as the invite creation. One valid assertion from an
   active, usable credential of the person, or distinct admin people meeting
   the admin quorum, satisfies the approval; two keys of one admin count once.
+- Adding another key to your own account (#359, [`api.md`](api.md#keys)) adds
+  no event type or payload field. With an applied `key.enroll` proposal the
+  person signs `sha256(JCS(action))` of
+  `{action:"key.add", org, person_id, proposal_id, session_id, nonce, expires}`
+  with the key of their session. `nonce` is 32 random bytes in base64url and
+  `expires` is 5 minutes ahead in Unix seconds. The accepted signature is
+  written as `credential.asserted` with `purpose: "enroll"`, `action` = the
+  proposal id and `nonce` = the action nonce. When the person's approval is the
+  last one missing they sign the proposal instead, and the events are those of
+  `approveProposal`: `credential.asserted` (purpose `proposal`),
+  `proposal.approved` and `proposal.applied`. The new key is a normal
+  `credential.enrolled` and never gets the first-key rule. A regressed counter
+  writes `credential.counter_regression` with the same purpose and action, and
+  opens nothing.
 - A valid signature with a regressed counter on an enrollment approval writes
   `credential.counter_regression` (purpose `enroll`, action = person id) and
   refuses the invite without changing the counter, inserting a nonce or
@@ -424,7 +440,8 @@ and leaves the tables empty after rollback.
   `enroll_invites.proposal_id` (`^prp_[0-9a-f]{32}$` only for `kind =
   'enroll'`) with a unique partial index `(org_id, proposal_id) WHERE
   proposal_id IS NOT NULL`, so one proposal authorizes exactly one invite
-  (an expired link needs a new `key.enroll` approval); bootstrap and
+  (an expired link needs a new `key.enroll` approval), or one key added by
+  `finishAddKey`, which inserts an already consumed row; bootstrap and
   assertion-authorized invites keep `proposal_id` NULL and the existing grants
   stay unchanged. Every proposal-bound invite re-verifies the applied proposal
   with `LoadVerified` when used; `finishEnrollGitHubLink` re-derives the

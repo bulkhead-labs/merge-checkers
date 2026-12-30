@@ -461,6 +461,97 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/keys/add/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start adding another key to your own account
+         * @description Session-only, and always for the signed-in person. Every key after the
+         *     first needs an applied `key.enroll` proposal: this finds the person's
+         *     applied one that has not given a key or a link yet, then an approved
+         *     one still waiting to apply, and otherwise returns the open request or
+         *     opens a new one. `confirm` is present only when a signature from the
+         *     session's own key is all that is needed now: either over a new
+         *     `key.add` action for the applied approval, or, when that signature is
+         *     the last approval missing, over the proposal itself. Without `confirm`
+         *     someone else must approve at `approve_url` or a waiting time must
+         *     pass; call this again to continue. `confirm` runs out after 5 minutes.
+         *     Each call replaces the step that was open in this session. When the
+         *     session's key is still in its waiting time the answer is 409
+         *     invalid_state and nothing is created.
+         */
+        post: operations["beginAddKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/keys/add/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm adding a key with a key you already have
+         * @description Session-only. The body is the assertion over the challenge from
+         *     beginAddKey, made with the key the person signed in with. The
+         *     confirmation belongs to this session and is used up by the first
+         *     attempt, right or wrong. A valid one opens a window of 5 minutes in
+         *     which this session may add one key, and returns the creation options.
+         *     When it is also the last approval of the proposal, the approval is
+         *     recorded and applied in the same transaction, and nothing is recorded
+         *     if it does not apply. No open confirmation (ran out, used, another
+         *     browser or person, a server restart, or an approval that was used or
+         *     changed) is 409 invalid_state: call beginAddKey again. A wrong key, a
+         *     bad signature or a counter regression (which is recorded) is 403.
+         */
+        post: operations["confirmAddKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/keys/add/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add the new key
+         * @description Session-only. Verifies the WebAuthn attestation for the challenge from
+         *     confirmAddKey, enrolls the key for the signed-in person and uses up
+         *     the approval, all in one transaction. The policy in force now decides
+         *     when the key becomes usable (`usable_after`) and whether synced
+         *     passkeys and this key model are allowed. A key the policy refuses is
+         *     403 with a fixed reason and leaves the window open, so another key can
+         *     be tried until it runs out. No open window is 409 invalid_state: call
+         *     beginAddKey again. A credential that is already enrolled is 409
+         *     conflict. If the answer is lost, read listKeys to see whether the key
+         *     was added.
+         */
+        post: operations["finishAddKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/keys/{credential_id}/revoke": {
         parameters: {
             query?: never;
@@ -1231,10 +1322,34 @@ export interface components {
             person: components["schemas"]["Person"];
             credential: components["schemas"]["CredentialSummary"];
         };
+        /** @description What the person signs with the key they signed in with, to confirm adding one new key. */
+        AddKeyConfirmation: {
+            /** @description Plain text of the exact action being signed. */
+            display: string;
+            /** Format: date-time */
+            expires_at: string;
+            options: components["schemas"]["WebAuthnRequestOptions"];
+        };
+        AddKeyBeginResponse: {
+            proposal: components["schemas"]["ProposalSummary"];
+            confirm?: components["schemas"]["AddKeyConfirmation"];
+        };
+        AddKeyConfirmResponse: {
+            proposal_id: string;
+            /**
+             * Format: date-time
+             * @description When the window to add the key closes.
+             */
+            expires_at: string;
+            options: components["schemas"]["WebAuthnCreationOptions"];
+        };
+        AddKeyFinishRequest: {
+            attestation: components["schemas"]["WebAuthnAttestation"];
+        };
         KeyList: {
             items: components["schemas"]["CredentialSummary"][];
         };
-        /** @description A fresh WebAuthn assertion approving a stored release request or proposal. */
+        /** @description A fresh WebAuthn assertion approving a stored release request or proposal, or confirming a new key. */
         AssertionApprovalRequest: {
             assertion: components["schemas"]["WebAuthnAssertion"];
         };
@@ -2320,6 +2435,110 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KeyList"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    beginAddKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key (1..128 bytes), validated but not replayed; each call replaces the previous step. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request or approval and, when possible now, the confirmation to sign. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddKeyBeginResponse"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    confirmAddKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key (1..128 bytes), validated but not replayed; a confirmation works once. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssertionApprovalRequest"];
+            };
+        };
+        responses: {
+            /** @description The open window and the WebAuthn creation options. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddKeyConfirmResponse"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    finishAddKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key (1..128 bytes), validated but not replayed; a window adds one key. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddKeyFinishRequest"];
+            };
+        };
+        responses: {
+            /** @description The person and the new credential. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnrollRegisterResponse"];
                 };
             };
             /** @description A problem+json error response. */

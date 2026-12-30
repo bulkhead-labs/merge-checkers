@@ -109,7 +109,13 @@ Policy, people and keys should change only through a proposal that admins read i
   revoked ones, signed or linked login; failed conditions and a person.add
   without first_key are `409 invalid_state`), using the shared
   `enroll.MintInviteTx`, single-use `enroll_invites.proposal_id` binding,
-  validated-not-replayed `Idempotency-Key` and no extra events; and `revokeKey`
+  validated-not-replayed `Idempotency-Key` and no extra events. An applied
+  `key.enroll` allows one link or one key added by the signed-in person
+  themself, whichever comes first (see
+  [enrollment](enrollment.md#add-another-key)). `beginAddKey` opens that request
+  through the same creation code, and `confirmAddKey` records the last missing
+  approval through the same approval code as `approveProposal`; it keeps nothing
+  unless the request applies. `revokeKey`
   is a session-only wrapper around proposal creation for
   `{type: "key.revoke", credential_id}` (`201` new / `200` open duplicate,
   idempotency/stale rules as `createProposal`, no direct or bearer revoke);

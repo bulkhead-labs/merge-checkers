@@ -80,3 +80,16 @@ SELECT proposal_id
 FROM public.proposals
 WHERE org_id = $1 AND action_type = 'person.add' AND status = 'applied'
 ORDER BY applied_seq ASC;
+
+-- name: ListUnusedKeyEnrollApprovals :many
+-- Applied key.enroll proposals that name a person and have not yet produced a
+-- key or a link, oldest first. Candidates only: the caller verifies each one.
+SELECT p.proposal_id
+FROM public.proposals p
+WHERE p.org_id = $1 AND p.action_type = 'key.enroll' AND p.status = 'applied'
+  AND position(convert_to('"person_id":"' || sqlc.arg(person_id)::text || '"', 'UTF8') in p.action_body) > 0
+  AND NOT EXISTS (
+      SELECT 1 FROM public.enroll_invites i
+      WHERE i.org_id = p.org_id AND i.proposal_id = p.proposal_id
+  )
+ORDER BY p.applied_seq ASC;

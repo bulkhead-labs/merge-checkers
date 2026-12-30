@@ -17,10 +17,16 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
 
-func mapMintInviteError(err error) error {
+func mapEnrollError(err error) error {
 	switch {
 	case errors.Is(err, enroll.ErrInvalidParameter):
 		return ErrInvalidParameter
+	case errors.Is(err, enroll.ErrUnauthenticated):
+		return ErrUnauthenticated
+	case errors.Is(err, enroll.ErrSyncedPasskeyNotAllowed):
+		return ErrSyncedKeyNotAllowed
+	case errors.Is(err, enroll.ErrKeyModelNotAllowed):
+		return ErrKeyModelNotAllowed
 	case errors.Is(err, enroll.ErrForbidden):
 		return ErrForbidden
 	case errors.Is(err, enroll.ErrConflict):
@@ -34,7 +40,7 @@ func mapMintInviteError(err error) error {
 	case errors.Is(err, enroll.ErrInternal):
 		return ErrInternal
 	default:
-		return fmt.Errorf("api: create enrollment invite: %w", err)
+		return fmt.Errorf("api: enrollment: %w", err)
 	}
 }
 
@@ -199,7 +205,7 @@ func (s *Service) CreateEnrollInvite(ctx context.Context, p Principal, proposalI
 		InviteTTL:           enroll.DefaultInviteTTL,
 	})
 	if err != nil {
-		return apigen.EnrollmentInvite{}, false, mapMintInviteError(err)
+		return apigen.EnrollmentInvite{}, false, mapEnrollError(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return apigen.EnrollmentInvite{}, false, fmt.Errorf("api: commit enroll invite: %w", err)

@@ -202,22 +202,9 @@ func (s *Service) FinishEnroll(ctx context.Context, in RegisterInput) (apigen.En
 	if !validInviteToken(in.InviteToken) || !challengeIDPattern.MatchString(in.ChallengeID) {
 		return apigen.EnrollRegisterResponse{}, ErrInvalidParameter
 	}
-	credID, err := facts.DecodeCanonicalBase64URL(in.CredentialID, 1, 1023)
+	credID, err := registrationCredentialID(in)
 	if err != nil {
-		return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: credential_id", ErrInvalidParameter)
-	}
-	if _, err := facts.DecodeCanonicalBase64URL(in.ClientDataJSON, 1, 8192); err != nil {
-		return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: client_data_json", ErrInvalidParameter)
-	}
-	if _, err := facts.DecodeCanonicalBase64URL(in.AttestationObject, 1, 64*1024); err != nil {
-		return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: attestation_object", ErrInvalidParameter)
-	}
-	for _, tr := range in.Transports {
-		switch tr {
-		case "usb", "nfc", "ble", "cable", "hybrid", "smart-card", "internal":
-		default:
-			return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: transports", ErrInvalidParameter)
-		}
+		return apigen.EnrollRegisterResponse{}, err
 	}
 	at := s.clock()
 
@@ -403,11 +390,39 @@ func (s *Service) FinishEnroll(ctx context.Context, in RegisterInput) (apigen.En
 	if err := tx.Commit(ctx); err != nil {
 		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: commit register: %w", err)
 	}
+	return registerResponse(inv.PersonID, added, link, in.CredentialID, verified, at, usableAfter), nil
+}
+
+// registrationCredentialID checks the encoding of a registration's fields and
+// returns its decoded credential id.
+func registrationCredentialID(in RegisterInput) ([]byte, error) {
+	credID, err := facts.DecodeCanonicalBase64URL(in.CredentialID, 1, 1023)
+	if err != nil {
+		return nil, fmt.Errorf("%w: credential_id", ErrInvalidParameter)
+	}
+	if _, err := facts.DecodeCanonicalBase64URL(in.ClientDataJSON, 1, 8192); err != nil {
+		return nil, fmt.Errorf("%w: client_data_json", ErrInvalidParameter)
+	}
+	if _, err := facts.DecodeCanonicalBase64URL(in.AttestationObject, 1, 64*1024); err != nil {
+		return nil, fmt.Errorf("%w: attestation_object", ErrInvalidParameter)
+	}
+	for _, tr := range in.Transports {
+		switch tr {
+		case "usb", "nfc", "ble", "cable", "hybrid", "smart-card", "internal":
+		default:
+			return nil, fmt.Errorf("%w: transports", ErrInvalidParameter)
+		}
+	}
+	return credID, nil
+}
+
+// registerResponse is the answer for a key enrolled at at.
+func registerResponse(personID string, added facts.PersonAdded, link *facts.PersonGitHubLinked, credentialID string, verified verifiedRegistration, at time.Time, usableAfter int64) apigen.EnrollRegisterResponse {
 	return apigen.EnrollRegisterResponse{
-		Person: personView(inv.PersonID, added, link),
+		Person: personView(personID, added, link),
 		Credential: apigen.CredentialSummary{
-			CredentialId:   in.CredentialID,
-			Person:         personSummary(inv.PersonID, added, link),
+			CredentialId:   credentialID,
+			Person:         personSummary(personID, added, link),
 			Algorithm:      apigen.ES256,
 			Aaguid:         verified.AAGUID,
 			BackupEligible: verified.BackupEligible,
@@ -417,7 +432,7 @@ func (s *Service) FinishEnroll(ctx context.Context, in RegisterInput) (apigen.En
 			Status:         apigen.Active,
 			RevokedAt:      nil,
 		},
-	}, nil
+	}
 }
 
 // enrollKeyTx is the registration step inside the caller's transaction: it
@@ -426,9 +441,11 @@ func (s *Service) FinishEnroll(ctx context.Context, in RegisterInput) (apigen.En
 // credential.enrolled. It returns when the key becomes usable, and first when
 // it is the first key ever enrolled in the org, which has no delay.
 //
-// The caller must hold the org head lock in tx, must have proven that personID
-// may add this key, must use up whatever allowed it in the same tx, and commits
-// or rolls back. A caller that never enrolls a first key must refuse first.
+// The caller must hold the org head lock in tx, must have proven after taking it
+// that personID may add this key (a session is checked again after the lock),
+// must pass the credentialID that verified was made from, must use up whatever
+// allowed it in the same tx, and commits or rolls back. A caller that never
+// enrolls a first key must refuse first.
 func (s *Service) enrollKeyTx(ctx context.Context, tx pgx.Tx, log *events.Log, at time.Time, org, personID, credentialID string, verified verifiedRegistration) (usableAfter int64, first bool, err error) {
 	qw := queries.New(tx)
 	if _, err := qw.GetCredential(ctx, queries.GetCredentialParams{OrgID: org, CredentialID: credentialID}); err == nil {
@@ -493,13 +510,13 @@ func (s *Service) checkEnrollAttestation(at time.Time, allowlist []string, verif
 		}
 	}
 	if !allowed {
-		return fmt.Errorf("%w: AAGUID %s is not in the policy allowlist", ErrForbidden, verified.AAGUID)
+		return fmt.Errorf("%w: AAGUID %s is not in the policy allowlist", ErrKeyModelNotAllowed, verified.AAGUID)
 	}
 	if s.mds3 == nil {
-		return fmt.Errorf("%w: metadata verification is required for an allowlisted AAGUID", ErrForbidden)
+		return fmt.Errorf("%w: metadata verification is required for an allowlisted AAGUID", ErrKeyModelNotAllowed)
 	}
 	if _, err := s.mds3.VerifyRegistration(at, verified.AAGUID, verified.Attestation, verified.AuthData, verified.ClientDataJSON); err != nil {
-		return fmt.Errorf("%w: attestation or metadata refused: %v", ErrForbidden, err)
+		return fmt.Errorf("%w: attestation or metadata refused: %v", ErrKeyModelNotAllowed, err)
 	}
 	return nil
 }

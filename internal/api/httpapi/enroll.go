@@ -317,6 +317,37 @@ func (s *Server) CreateEnrollInvite(w http.ResponseWriter, r *http.Request, para
 	writeJSON(w, http.StatusCreated, resp)
 }
 
+// decodeAttestation strictly decodes a WebAuthnAttestation object. The service
+// checks the encoding of each field.
+func decodeAttestation(raw json.RawMessage) (enroll.RegisterInput, bool) {
+	fields, err := parseStrictJSONObject(raw)
+	if err != nil {
+		return enroll.RegisterInput{}, false
+	}
+	for k := range fields {
+		switch k {
+		case "credential_id", "client_data_json", "attestation_object", "transports":
+		default:
+			return enroll.RegisterInput{}, false
+		}
+	}
+	var in enroll.RegisterInput
+	var ok1, ok2, ok3 bool
+	in.CredentialID, ok1 = rawJSONString(fields["credential_id"])
+	in.ClientDataJSON, ok2 = rawJSONString(fields["client_data_json"])
+	in.AttestationObject, ok3 = rawJSONString(fields["attestation_object"])
+	if !ok1 || !ok2 || !ok3 {
+		return enroll.RegisterInput{}, false
+	}
+	if rawTr, ok := fields["transports"]; ok {
+		trimmed := bytes.TrimSpace(rawTr)
+		if len(trimmed) == 0 || trimmed[0] != '[' || json.Unmarshal(trimmed, &in.Transports) != nil {
+			return enroll.RegisterInput{}, false
+		}
+	}
+	return in, true
+}
+
 // FinishEnroll serves POST /v1/enroll/register.
 func (s *Server) FinishEnroll(w http.ResponseWriter, r *http.Request, params apigen.FinishEnrollParams) {
 	body, err := decodeEnrollBody(r, []string{"invite_token", "challenge_id", "attestation"}, nil)
@@ -330,48 +361,14 @@ func (s *Server) FinishEnroll(w http.ResponseWriter, r *http.Request, params api
 		invalidParameter(w)
 		return
 	}
-	attRaw, err := parseStrictJSONObject(body["attestation"])
-	if err != nil {
+	in, ok := decodeAttestation(body["attestation"])
+	if !ok {
 		invalidParameter(w)
 		return
 	}
-	allowed := map[string]bool{
-		"credential_id":      true,
-		"client_data_json":   true,
-		"attestation_object": true,
-		"transports":         true,
-	}
-	for k := range attRaw {
-		if !allowed[k] {
-			invalidParameter(w)
-			return
-		}
-	}
-	credID, ok1 := rawJSONString(attRaw["credential_id"])
-	clientData, ok2 := rawJSONString(attRaw["client_data_json"])
-	attObj, ok3 := rawJSONString(attRaw["attestation_object"])
-	if !ok1 || !ok2 || !ok3 {
-		invalidParameter(w)
-		return
-	}
-	var transports []string
-	if rawTr, ok := attRaw["transports"]; ok {
-		trimmed := bytes.TrimSpace(rawTr)
-		if len(trimmed) == 0 || trimmed[0] != '[' || json.Unmarshal(trimmed, &transports) != nil {
-			invalidParameter(w)
-			return
-		}
-	}
-	proof, _ := readProofCookie(r)
-	resp, err := s.enroll.FinishEnroll(r.Context(), enroll.RegisterInput{
-		InviteToken:       token,
-		ChallengeID:       challengeID,
-		CredentialID:      credID,
-		ClientDataJSON:    clientData,
-		AttestationObject: attObj,
-		Transports:        transports,
-		ProofCookie:       proof,
-	})
+	in.InviteToken, in.ChallengeID = token, challengeID
+	in.ProofCookie, _ = readProofCookie(r)
+	resp, err := s.enroll.FinishEnroll(r.Context(), in)
 	if err != nil {
 		if errors.Is(err, enroll.ErrEnrollmentProof) {
 			clearProofCookie(w)
