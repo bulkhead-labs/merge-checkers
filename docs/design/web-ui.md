@@ -507,8 +507,7 @@ claim too.
   The order in the page is the same at every width.
 - `web/src/s419_random_steps.test.tsx` checks after random steps that nothing here
   or in the key confirmation contradicts a newer answer that the page has. The cases
-  that still do are named in `KNOWN_FAULTS` (`web/src/testing/releaseLines.ts`): #406
-  and #432.
+  that still do are named in `KNOWN_FAULTS` (`web/src/testing/releaseLines.ts`).
 
 **Diff** (`DiffView`, `pr-diff`)
 
