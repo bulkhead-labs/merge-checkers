@@ -502,7 +502,7 @@ func TestS_284_1_EveryLaterStepNeedsNonSkipVerdict(t *testing.T) {
 			}
 		default:
 			nonPRCond := verdictCond + " && github.event_name != 'pull_request'"
-			if ifExpr != verdictCond && ifExpr != nonPRCond && !strings.Contains(ifExpr, "358-webkit-fragment-race") {
+			if ifExpr != verdictCond && ifExpr != nonPRCond {
 				t.Errorf("step %d if = %q, want only %q (or %q for main-only extra browser steps)", i, ifExpr, verdictCond, nonPRCond)
 			}
 		}
