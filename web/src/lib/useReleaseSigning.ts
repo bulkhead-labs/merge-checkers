@@ -21,6 +21,30 @@ export interface ReleaseSigningFailure {
   reloaded?: ReloadResult;
 }
 
+/**
+ * What a reread of the request found. "changed": it would sign something else.
+ * "dropped": the answer came too late to count. The old view stays for all but
+ * "shown".
+ */
+export type RequestReadResult = "shown" | "changed" | "dropped" | "failed" | "chain_invalid";
+
+/**
+ * How one signing attempt ended. It says so even when reset() or show() came
+ * first, so a page can still tell the person. "none": there is nothing to tell,
+ * because no prompt opened or the person has to sign in again.
+ */
+export type SignOutcome =
+  | { kind: "recorded"; request: ReleaseRequest }
+  | { kind: "failed"; message: string }
+  | { kind: "none" };
+
+/** One key prompt and the signature it sends. */
+interface SigningAttempt {
+  controller: AbortController;
+  /** The signature is on its way, so aborting can't take it back. */
+  sent: boolean;
+}
+
 export interface UseReleaseSigningOptions {
   client: ApiClient;
   webauthn: WebAuthnClient;
@@ -28,9 +52,15 @@ export interface UseReleaseSigningOptions {
   onUnauthorized: () => void;
   /**
    * Runs for every live refetch the gate lets through. `readRequest` rereads
-   * the request; it is null when there is none on screen.
+   * the request; it is null when there is none on screen. The page's own reads
+   * may apply only while `isCurrent()`.
    */
-  refetch: (readRequest: (() => Promise<void>) | null) => Promise<void>;
+  refetch: (
+    readRequest: (() => Promise<RequestReadResult>) | null,
+    isCurrent: () => boolean,
+  ) => Promise<void>;
+  /** Asked at the click; false refuses to sign before any key prompt. */
+  canSign?: (request: ReleaseRequest) => boolean;
 }
 
 export interface ReleaseSigning {
@@ -43,9 +73,15 @@ export interface ReleaseSigning {
   signed: boolean;
   /** A read found that the request would now sign something else. */
   changed: boolean;
+  /** Puts a request on screen as a new start: nothing from before carries over. */
   show: (request: ReleaseRequest) => void;
+  /**
+   * Takes the request off screen. Late answers about it no longer change
+   * anything here. An open key prompt is closed and nothing is sent; a signature
+   * already sent still arrives, and sign() still resolves with its result.
+   */
   reset: () => void;
-  sign: () => Promise<void>;
+  sign: () => Promise<SignOutcome>;
 }
 
 /**
@@ -59,53 +95,116 @@ export function useReleaseSigning({
   storage,
   onUnauthorized,
   refetch,
+  canSign,
 }: UseReleaseSigningOptions): ReleaseSigning {
   const [request, setRequest] = useState<ReleaseRequest | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<ReleaseSigningFailure | null>(null);
   const [signed, setSigned] = useState(false);
-  const [changed, setChanged] = useState(false);
+  const [changed, setChangedState] = useState(false);
+  // sign() and late answers read these, never what was last rendered.
   const requestRef = useRef<ReleaseRequest | null>(null);
+  const changedRef = useRef(false);
+  const attemptRef = useRef<SigningAttempt | null>(null);
+  /** Raised when another request, or none, goes on screen. */
+  const epochRef = useRef(0);
   const liveClient = useMemo(() => client.withTimeout(LIVE_REQUEST_TIMEOUT_MS), [client]);
   const refetchRef = useRef<(token: number) => Promise<void>>(async () => undefined);
 
+  const canSignRef = useRef(canSign);
+  canSignRef.current = canSign;
+
   const gate = useMemo(() => createRefreshGate((token) => refetchRef.current(token)), []);
 
-  const show = useCallback((next: ReleaseRequest) => {
+  const setChanged = useCallback((next: boolean) => {
+    changedRef.current = next;
+    setChangedState(next);
+  }, []);
+
+  /** Shows a newer answer about the request on screen; it signs the same thing. */
+  const apply = useCallback((next: ReleaseRequest) => {
     requestRef.current = next;
     setRequest(next);
   }, []);
 
   const reset = useCallback(() => {
+    epochRef.current += 1;
     requestRef.current = null;
     setRequest(null);
     setChanged(false);
     setFailure(null);
     setSigned(false);
-  }, []);
+    const attempt = attemptRef.current;
+    if (attempt) {
+      // Don't wait for the prompt or the answer: either may never settle.
+      attemptRef.current = null;
+      if (!attempt.sent) {
+        attempt.controller.abort();
+      }
+      setBusy(false);
+      gate.unlock();
+    }
+    // With no attempt the gate stays as it is: the page's own reads use it too.
+  }, [gate, setChanged]);
 
-  const refetchRequest = async (current: ReleaseRequest, token: number): Promise<void> => {
+  const show = useCallback(
+    (next: ReleaseRequest) => {
+      reset();
+      apply(next);
+    },
+    [reset, apply],
+  );
+
+  // Leaving the page ends the attempt too. The gate stays locked, so a page that
+  // is gone refetches nothing.
+  useEffect(
+    () => () => {
+      const attempt = attemptRef.current;
+      attemptRef.current = null;
+      if (attempt && !attempt.sent) {
+        attempt.controller.abort();
+      }
+    },
+    [],
+  );
+
+  const refetchRequest = async (
+    current: ReleaseRequest,
+    isCurrent: () => boolean,
+    epoch: number,
+  ): Promise<RequestReadResult> => {
+    const dropped = () => !isCurrent() || epoch !== epochRef.current;
+    if (dropped()) {
+      return "dropped";
+    }
     try {
       const next = await loadReleaseRequest(current.release_request_id, { client: liveClient });
-      if (!gate.isCurrent(token)) {
-        return;
+      if (dropped()) {
+        return "dropped";
       }
       if (!sameSigning(current, next)) {
         // Never swap what is being signed; keep the old view and block Sign.
         setChanged(true);
-        return;
+        return "changed";
       }
-      show(next);
+      apply(next);
+      return "shown";
     } catch (err) {
-      if (err instanceof FlowError && err.status === 401 && gate.isCurrent(token)) {
+      // Keep the old data on a quiet refresh failure.
+      if (err instanceof FlowError && err.status === 401 && isCurrent()) {
         onUnauthorized();
       }
-      // Keep the old data on a quiet refresh failure.
+      if (dropped()) {
+        return "dropped";
+      }
+      return err instanceof FlowError && err.code === "chain_invalid" ? "chain_invalid" : "failed";
     }
   };
   refetchRef.current = (token) => {
     const current = requestRef.current;
-    return refetch(current ? () => refetchRequest(current, token) : null);
+    const epoch = epochRef.current;
+    const isCurrent = () => gate.isCurrent(token);
+    return refetch(current ? () => refetchRequest(current, isCurrent, epoch) : null, isCurrent);
   };
 
   // Expiry sends no event, so refetch once just after expires_at.
@@ -124,59 +223,100 @@ export function useReleaseSigning({
     return () => clearTimeout(timer);
   }, [request, gate]);
 
-  /** Reloads after a failed signature and says what is on screen now. */
-  const reloadAfterFailure = async (current: ReleaseRequest): Promise<ReloadResult> => {
+  /**
+   * Reloads after a failed signature and says what is on screen now, or null when
+   * the attempt was ended meanwhile. It runs under the lock, so it has the time
+   * limit of a live refetch.
+   */
+  const reloadAfterFailure = async (
+    current: ReleaseRequest,
+    isCurrent: () => boolean,
+  ): Promise<ReloadResult | null> => {
     try {
-      const fresh = await loadReleaseRequest(current.release_request_id, { client });
+      const fresh = await loadReleaseRequest(current.release_request_id, { client: liveClient });
+      if (!isCurrent()) {
+        return null;
+      }
       if (!sameSigning(current, fresh)) {
         setChanged(true);
         return "changed";
       }
-      show(fresh);
+      apply(fresh);
       return "shown";
     } catch (reloadErr) {
       if (reloadErr instanceof FlowError && reloadErr.status === 401) {
         onUnauthorized();
       }
-      return "failed";
+      return isCurrent() ? "failed" : null;
     }
   };
 
-  const sign = async (): Promise<void> => {
-    if (!request || busy || changed || gate.isLocked()) {
-      return;
+  const loadViewerReason = async (current: ReleaseRequest): Promise<string | null> => {
+    try {
+      const fresh = await loadExplain(liveClient, {
+        owner: current.action.org,
+        repo: current.action.repo,
+        number: current.action.pr,
+      });
+      return fresh.decision_id === current.action.decision ? viewerReasonText(fresh.viewer) : null;
+    } catch {
+      // A failed explain never changes the refusal itself.
+      return null;
     }
-    const current = request;
+  };
+
+  const sign = async (): Promise<SignOutcome> => {
+    const current = requestRef.current;
+    if (
+      !current ||
+      attemptRef.current ||
+      changedRef.current ||
+      gate.isLocked() ||
+      current.status !== "open" ||
+      current.quorum.satisfied ||
+      (canSignRef.current && !canSignRef.current(current))
+    ) {
+      return { kind: "none" };
+    }
+    const attempt: SigningAttempt = { controller: new AbortController(), sent: false };
+    attemptRef.current = attempt;
+    // After every await: an attempt that was ended may touch neither the state
+    // nor the gate, which can belong to another request by now.
+    const isCurrent = () => attemptRef.current === attempt;
+    const fail = (message: string): SignOutcome => {
+      if (isCurrent()) {
+        setFailure({ message });
+      }
+      return { kind: "failed", message };
+    };
     gate.lock();
     setBusy(true);
     setFailure(null);
     setSigned(false);
     try {
-      const updated = await approveReleaseRequestFlow(current, { client, webauthn, storage });
-      show(updated);
-      setSigned(true);
+      const updated = await approveReleaseRequestFlow(current, {
+        client,
+        webauthn,
+        storage,
+        signal: attempt.controller.signal,
+        onSending: () => {
+          attempt.sent = true;
+        },
+      });
+      if (isCurrent()) {
+        apply(updated);
+        setSigned(true);
+      }
+      return { kind: "recorded", request: updated };
     } catch (err) {
       const failed = signingFailure(err);
       if (failed.kind === "unauthorized") {
+        // The session is over, whatever is on screen by now.
         onUnauthorized();
-        return;
+        return { kind: "none" };
       }
       if (failed.kind === "refused") {
-        let viewerReason: string | null = null;
-        try {
-          const fresh = await loadExplain(client, {
-            owner: current.action.org,
-            repo: current.action.repo,
-            number: current.action.pr,
-          });
-          if (fresh.decision_id === current.action.decision) {
-            viewerReason = viewerReasonText(fresh.viewer);
-          }
-        } catch {
-          // A failed explain never changes the refusal itself.
-        }
-        setFailure({ message: releaseRefusalMessage(viewerReason) });
-        return;
+        return fail(releaseRefusalMessage(isCurrent() ? await loadViewerReason(current) : null));
       }
       if (
         failed.kind === "conflict" ||
@@ -187,14 +327,20 @@ export function useReleaseSigning({
           failed.kind === "unconfirmed"
             ? failed.message
             : `This release request changed. ${failed.message}`;
-        setFailure({ message });
-        setFailure({ message, reloaded: await reloadAfterFailure(current) });
-        return;
+        const outcome = fail(message);
+        const reloaded = isCurrent() ? await reloadAfterFailure(current, isCurrent) : null;
+        if (reloaded) {
+          setFailure({ message, reloaded });
+        }
+        return outcome;
       }
-      setFailure({ message: failed.message });
+      return fail(failed.message);
     } finally {
-      setBusy(false);
-      gate.unlock();
+      if (isCurrent()) {
+        attemptRef.current = null;
+        setBusy(false);
+        gate.unlock();
+      }
     }
   };
 
