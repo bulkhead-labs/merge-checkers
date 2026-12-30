@@ -144,7 +144,7 @@ key** and approve with your key.
 added later. After signing it says "Proposal applied." and the terminal prints
 `Step 4 complete: alice signed the starter rules (policy …) for
 acme/storefront.` Click **Next: require the check on GitHub** under the
-summary (or open **Setup** below the menu). The **Require the check on
+summary (or open **Setup**, next to **My keys**). The **Require the check on
 GitHub** card shows "The check is required on GitHub and pinned to this
 App." It also shows "Command to run on the server"
 (`mc enforce --org acme acme/storefront`); in the playground the ruleset is
@@ -468,7 +468,7 @@ but say them plainly if someone asks.
   finishes, the old "Released" can stay on screen.
 - **The GitHub check has no link back to the gate.** On a real install, a
   developer sees the failed check with no click-through yet.
-- **The policy editor is one long form** with raw ids and seconds. Keyboard,
+- **Edit rules is one long form** with raw ids and seconds. Keyboard,
   phone-width, light/dark and empty-state checks have not been done on every
   screen, and some screen wording can be wrong or late.
 - **`mc play` is Linux only.** One run lasts at most 24 hours; after that,

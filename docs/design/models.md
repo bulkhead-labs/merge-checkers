@@ -36,7 +36,7 @@ Nothing runs the probe automatically or checks the policy against it.
   `run.recorded` fields; rules leave provider/model empty and cost/tokens zero.
 - **Determinism** comes from the decision key, not temperature: a commit's
   decision is computed once and never rerun.
-- **Where code goes:** the posture page shows provider and endpoint host
+- **Where code goes:** the Status page shows provider and endpoint host
   per check.
 - **Self-hosted inference on the team's network** is allowed over HTTPS,
   including private RFC1918 addresses.

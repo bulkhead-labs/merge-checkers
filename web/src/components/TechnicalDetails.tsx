@@ -8,9 +8,9 @@ export interface TechnicalDetailsProps {
 }
 
 /**
- * The one place for hashes, ids and raw fields. It always starts closed and
- * its summary never changes, so an error, a warning or anything a person must
- * read before signing goes outside it.
+ * A closed section for hashes, ids and raw fields. It always starts closed and
+ * its summary never changes, so it can't say that something inside needs
+ * attention: anything a person must read before signing goes outside it.
  */
 export function TechnicalDetails({ children, testId = TEST_IDS.technicalDetails }: TechnicalDetailsProps) {
   return (

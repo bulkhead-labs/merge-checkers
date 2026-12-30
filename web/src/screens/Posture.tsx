@@ -622,8 +622,8 @@ export function PostureScreen({
       ) : null}
       {view.kind === "empty" ? (
         <div className="empty-state" data-testid={TEST_IDS.postureEmpty}>
-          No policy version has been recorded yet for this organization, so there is no status to
-          show. <Link to="/setup">Open Setup</Link> to see what&apos;s left to do.
+          No rules have been recorded for this organization yet, so there is no status to show.{" "}
+          <Link to="/setup">Open Setup</Link> to see what&apos;s left to do.
         </div>
       ) : null}
       {view.kind === "loaded" ? (

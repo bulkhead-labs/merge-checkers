@@ -1,6 +1,6 @@
 /**
- * S-363: one menu with plain names on every signed-in page, and hashes, ids
- * and raw fields under one closed "Technical details". It drives the real App
+ * S-363: one menu with plain names on the signed-in pages, and the hashes, ids
+ * and raw fields that moved under a closed "Technical details". It drives the real App
  * with the good answers of readFactRows.ts.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

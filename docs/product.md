@@ -68,7 +68,7 @@ What it cannot stop, said plainly:
 | Evidence hash on every vote | Every verdict's evidence is hashed into the event log |
 | Tests as the contract | The seeded eval set: known-bad PRs that must be held |
 | A signer refuses anything outside policy | A signer process holds the App key and posts only decisions it can recompute |
-| Diversity is checked, not claimed | The posture page shows which vendors and models each check runs on |
+| Diversity is checked, not claimed | The Status page shows which vendors and models each check runs on |
 
 ## The nouns
 
@@ -334,10 +334,11 @@ repo public instead is the person's own choice, and it can't be undone.
 | Activity log | The event log in plain words, with raw JSON and its hash chain checked |
 
 The menu has Home, Pull requests, Rules and People, then a "Gate" group with
-Status and Activity log. My keys and, for admins, Setup are links under the
-signed-in person. Hashes, ids and raw fields sit in a section called
-"Technical details" that starts closed. What a person signs, and every warning
-and error, always stays in view.
+Status and Activity log. My keys and, for admins, Setup are links next to the
+signed-in person's name. Most hashes, ids and raw fields sit in a section called
+"Technical details" that starts closed. On the two pages where a person signs,
+the exact fields, the text, the digest and the warnings are outside it. On PR
+detail it also holds what each check run recorded, including its error text.
 
 The UI follows the operating system's light/dark setting, uses the Bulkhead
 brand typography and colours, and shows a Local label when opened on

@@ -3,7 +3,7 @@ import { FieldList } from "./FieldList";
 import { keyLabel } from "./KeyType";
 import { TechnicalDetails } from "./TechnicalDetails";
 
-/** The raw fields of one person's keys, one entry per key, named as in the list above it. */
+/** The raw fields of one person's keys, one entry per key, named by type and time added. */
 export function KeyTechnicalDetails({ keys }: { keys: CredentialSummary[] }) {
   return (
     <TechnicalDetails>

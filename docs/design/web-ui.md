@@ -71,19 +71,22 @@ ones. The menu has Home (`/`), Pull requests (`/holds`, also current on
 `/policy/edit` and `/proposals/*`) and People (`/people`), then a group
 labelled "Gate" with Status (`/posture`) and Activity log (`/audit`). It has
 no count badges. Each item has a decorative icon (`NavIcon`, inline SVG,
-`aria-hidden`) on wide screens only. Below the menu are the org line when the
-session carries one, the signed-in person, and an "Account" nav of plain links:
-My keys and, for admins, Setup, then the Sign out button. They are always
-visible and need no menu to open. The shell also shows a Local label on
-`localhost`. Below 960 px the bar wraps, every item stays in view with its
-whole focus ring at 390 px, and "Gate" stays as a small label before its two
+`aria-hidden`) on wide screens only. For a signed-in person the shell also has
+the org line when the session carries one, their login, and an "Account" nav of
+plain links: My keys and, for admins, Setup, then the Sign out button. None of
+them needs a menu to open. They sit at the bottom of the rail, or above the menu
+in the narrow top bar. The shell also shows a Local label on
+`localhost`. Below 960 px the bar wraps, every link stays in view with its
+whole focus ring at 390x844, and "Gate" stays as a small label before its two
 links. The narrow shell grid
 uses `minmax(0, 1fr)` so table pages scroll inside their wrapper instead of
-overflowing the page. While a page shows an invite link that can't be shown
-again, the menu and the account links ask before leaving. A plain shell variant
-hides the menu for Create organization and for `/setup` until the rules list a
-repo (also when they can't be read), keeping the account links,
-`signed-in-user` and `sign-out-button`.
+overflowing the page. While an invite link is being created, the menu, the
+account links and Sign out are disabled ("Control locks" below). Once the link
+is on screen they work again, and leaving the page drops the link without
+asking. A plain shell variant hides the menu for Create organization, for the
+GitHub callback of a setup code, and for `/setup` until the rules list a repo
+(also when the first read of them fails). A signed-in person keeps the account
+links, `signed-in-user` and `sign-out-button` there.
 Hand-written components with no new dependencies live in
 `web/src/components/`: Button, StatusBadge (always icon, word and colour tone;
 released adds a key icon), Card, PageHeader, Callout, EmptyState, Skeleton,
@@ -97,13 +100,14 @@ transform. Vitest computes the contrast of every semantic token pair in both
 themes, checks the font/OFL assets, layout/focus/case rules and component
 markup, and a browser check asserts the fonts load as `font/woff2` with
 no CSP violation, the OFL texts are served, signed field names render
-lower-case, the 208 px rail, the screen-fit check below, the menu on every page,
-and the policy editor error summary stacks. The shared screen-fit check
+lower-case, the 208 px rail, the screen-fit check below, the menu's names,
+and the Edit rules error summary stacks. The shared screen-fit check
 (`e2e/web/tests/support/overflow.ts`, `expectScreenFits`) waits for loaded
 content (fonts, layout frames, no visible loading view) and fails when the page
 scrolls sideways or a fixed or sticky element escapes the window (R1), a
 container that cannot scroll clips its content (R2; text in a closed section
-is not drawn, so the sweep checks those screens again with it open), a
+is not drawn, so the sweep checks Rules, Edit rules, Status, My keys and People
+again with Technical details open), a
 scrolling container is too short for one line of text or collapsed to its
 border (R3), or visible content with text collapsed to no size (R4). Each
 failure names the screen, the viewport, the element and the rule. Content
@@ -207,13 +211,17 @@ screen at 1280x720 and 390x844 and reads `web/src/routes.ts`,
 `web/src/testids.ts` and `web/src/screens/*.tsx` so a new route or screen
 fails `make e2e` until it is swept at both widths.
 
-**Technical details.** Hashes, ids, AAGUIDs, algorithms and sign counts go in one
-section per screen, or one per person on People, called "Technical details"
-(`components/TechnicalDetails.tsx`). It always starts closed and its summary
-never changes. Never inside it: a safety warning, an error, or anything a
-person must read before signing. The signing pages keep the exact signed
-fields, the signed text and the digest outside it, and Activity log keeps event
-numbers and Raw JSON on each row. The read-facts check (below) can't see text
+**Technical details.** Rules, Edit rules, Status, My keys, People (one per opened
+person), PR detail, the signing pages and the success cards of Enroll and Create
+organization have a section called "Technical details"
+(`components/TechnicalDetails.tsx`) for hashes, ids and raw fields. It always
+starts closed and its summary never changes, so nothing outside it says that
+something inside needs attention. On the signing pages the exact signed fields,
+the signed text, the digest and the warnings are outside it. On PR detail it
+also holds things that are shown nowhere else: the recorded error and raw output
+of each check run, and a note on output that may be from another decision.
+Activity log has no such section: event numbers are in view and each row has its
+own closed Raw JSON. The read-facts check (below) can't see text
 in a closed section, so a value that shows a read answered needs a visible
 claim too.
 
@@ -318,7 +326,7 @@ claim too.
   AI line beside it; otherwise the block opens with its rows, so a failed
   events or policy refresh opens the block instead of saying Healthy.
 - Recent activity: up to eight rows from the same 100 events, newest first,
-  each with its time, and Open audit log to `/audit`. `decision.recorded`
+  each with its time, and Open activity log to `/audit`. `decision.recorded`
   takes its words from `outcome` and `passes` first: "was released" when
   `passes` is true on a held or pending decision, "passed its checks" for
   `approved`, "is waiting for a release" for `pending`, "was held" for
@@ -531,7 +539,7 @@ returns)
   rows stay, but "No open invite link" becomes "Invite link not loaded" without
   its buttons, and the last-key warning says that a new link depends on admins.
 - Opening a person's keys shows each key's type, state and date. Technical
-  details there has each key's credential id under the key's type and date.
+  details there has the same raw fields as on My keys, for that person's keys.
 - Actions show only for a person with the Admin role. Members see the same list
   without them. Hiding them protects nothing; the server checks every request.
   An Admin whom the rules leave out of the admin list is marked "Can't approve
@@ -619,13 +627,15 @@ returns)
   and base URLs as plain text, thresholds with effective ranges, defaults for
   omitted governance/release fields, proposals list with cursor Load more
   linking to `/proposals/{id}`, loading/empty/error states, stable testids).
-  Admins and approvers show by name (a count until the names load), and
-  allowed key models as "Any" or a count. Technical details after the release
+  Admins and approvers show by name: only a count while no names have loaded,
+  and "Unknown person (per_aaaa…)" for an id that isn't among the loaded names.
+  Allowed key models show as "Any" or a count. Technical details after the release
   rules has the fingerprint, the version, the exact admin and approver ids and
   the AAGUID allowlist.
   A plain-words summary section (`policy-summary`, `policy/summary.ts`
   `policySummary(policy, names)`) comes first, above the
-  detail sections, which stay in their order and are never folded.
+  detail sections, which stay in their order and, except Technical details, are
+  never folded.
   `validatePolicyDocument` runs inside a try: a throw or any issue shows only
   the warning callout "This page can't put these rules in plain words. Read
   the details below.". Otherwise each line is text and code segments rendered
@@ -810,9 +820,9 @@ returns)
   (`loadPolicy`): gated repositories with the not-gated note, checks
   with mode, kind, weight, class weights, model ref, vendor and endpoint host
   and LLM prompts as plain `<pre>` text; thresholds; class paths; raw release
-  quorum/rules and governance values, with people by name from `listPeople` (a
-  count until the names load) and omitted fields as "Not set", never
-  client-invented defaults; and sorted model/vendor cards with provider,
+  quorum/rules and governance values, with people by name from `listPeople` (as
+  on Rules), an empty approver list as "None", no key model list as "Any", and
+  other omitted fields as "Not set", never client-invented defaults; and sorted model/vendor cards with provider,
   model, endpoint host (safe fallback), key name only, price/limits/capability
   and the checks using each model. Technical details at the bottom has the
   fingerprint, the version, the exact admin and approver ids and the AAGUID
@@ -929,18 +939,19 @@ returns)
   source scan also forbids `console` output in UI source.
 - **Control locks and policy round trips:** on `/proposals/{proposal_id}`, while an
   enrollment invite request is in flight (`inviteState.kind === "busy"`),
-  Refresh, the page's sign-out link/control, every app-shell primary nav link
-  and the header Sign out button are disabled, and their handlers, app-shell
+  Refresh, the page's sign-out link/control, every app-shell menu and account
+  link and the shell's Sign out button are disabled, and their handlers, app-shell
   `go`/sign-out and browser back/forward (`popstate`) guard against a route
   change or reset that would unmount the page and drop the one-time 201
   response (retry is 409). `ProposalPage` reports the in-flight state to `App`
   through `onInviteBusyChange` (with an unmount cleanup), `App` locks
   `AppShell` controls (disabled/`aria-disabled`/title explanation) and ignores
-  route/sign-out changes while locked, with a minimal `.app-nav
-  a[aria-disabled="true"]` disabled style in `web/src/styles.css`, and controls
+  route/sign-out changes while locked, with an
+  `a[aria-disabled="true"]` style for `.app-nav` and `.account-links` in
+  `web/src/styles/shell.css`, and controls
   re-enable after the invite
   settles (created/idle/error) or the page unmounts without affecting other
-  pages. The policy editor
+  pages. Edit rules
   preserves loaded explicit representations through `policyToForm`/`buildPolicy`
   so valid policies with an explicit check `kind: "rule"`, an empty
   `governance: {}`, present empty-array `class_paths` entries (e.g.
@@ -957,7 +968,7 @@ returns)
   `engine.ValidateLLMCheck`'s endpoint-limit check (still bounded by the
   endpoint's `limits.max_output_tokens` ≤ 1,000,000).
 - The remembered credential hint is cleared only after `DELETE /v1/session` succeeds; a `401` counts as signed out.
-- The policy editor's submit button stays disabled while the form equals the loaded policy.
+- The submit button on Edit rules stays disabled while the form equals the loaded policy.
 
 ### Signing in the browser
 
@@ -1115,7 +1126,7 @@ When a page can't load:
 
 - Removing people and changing roles (#236), and a server check that refuses to
   revoke a key the gate can't do without (#198).
-- Grouped policy editor sections and the accessibility pass on the other screens (#325).
+- Grouped sections on Edit rules and the accessibility pass on the other screens (#325).
 - A count badge on the menu items (#374).
 - Host doctor findings and jurisdiction facts on Status, and Status checks of branches other than the default one (#127).
 - Showing price, limits and capability of added or removed models in the policy diff (#254).
