@@ -619,8 +619,8 @@ returns)
   and base URLs as plain text, thresholds with effective ranges, defaults for
   omitted governance/release fields, proposals list with cursor Load more
   linking to `/proposals/{id}`, loading/empty/error states, stable testids).
-  Admins and approvers show by name (a count until the names load), and key
-  models as "Any key model" or a count. Technical details after the release
+  Admins and approvers show by name (a count until the names load), and
+  allowed key models as "Any" or a count. Technical details after the release
   rules has the fingerprint, the version, the exact admin and approver ids and
   the AAGUID allowlist.
   A plain-words summary section (`policy-summary`, `policy/summary.ts`
