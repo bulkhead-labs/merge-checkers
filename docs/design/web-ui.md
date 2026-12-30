@@ -162,8 +162,8 @@ or not, on both `/create-organization` and `/enroll` (N5); a later `hashchange`
 on `/enroll` starts a valid new invite or shows the invalid-link state; and one
 shared redaction helper hides codes with or without
 dashes in any case (N7)). The GitHub callback's `code` and `state` leave the
-address bar before anything else happens, whatever the outcome. "This link has
-expired, was already used or isn't valid" is only for a value the server
+address bar before the page sends them to the gate, whatever the outcome. "This
+link has expired, was already used or isn't valid" is only for a value the server
 refused or a malformed link; what the browser itself lost or can't do has its
 own text, decided without asking the server, so it says nothing about whether a
 code is valid: back from GitHub with nothing stored says this browser no longer
