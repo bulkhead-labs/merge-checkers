@@ -21,6 +21,13 @@ async function mockSetupStatus(page: Page, status: number, body: unknown): Promi
 
 async function setStoredInvite(page: Page, value: string): Promise<void> {
   await page.goto(appOrigin() + "/create-organization", { waitUntil: "domcontentloaded" });
+  // Wait until the screen has rendered and handled the setup answer before
+  // writing storage. The mount effect reads a stored code and inspects it, so a
+  // write before mount would race that effect; and the fragment changes that
+  // follow a call only differ from the address already on screen, so they stay
+  // in the same document, which the screen subscribes to only after mount, as a
+  // person pasting a link into the address bar would (#358).
+  await expect(page.getByText(CLAIMED)).toBeVisible({ timeout: 15_000 });
   await page.evaluate(([key, v]) => sessionStorage.setItem(key!, v!), [INVITE_SLOT, value]);
 }
 
@@ -81,12 +88,6 @@ test("S-259-11 unknown setup status and stored invites", async ({ browser }) => 
       const page = await context.newPage();
       await mockSetupStatus(page, 200, { setup_required: false });
       await setStoredInvite(page, OLD_INVITE);
-      // The fragment below only differs from the address already on screen, so
-      // it stays in the same document. The screen reads a fragment when it
-      // mounts and subscribes to later fragment changes only after mount, so
-      // wait until it has rendered and handled the setup answer first, as a
-      // person pasting a link into the address bar would (#358).
-      await expect(page.getByText(CLAIMED)).toBeVisible({ timeout: 15_000 });
       for (const fragment of ["#code=short", "#token=short"]) {
         await page.goto(origin + "/create-organization" + fragment, {
           waitUntil: "domcontentloaded",
