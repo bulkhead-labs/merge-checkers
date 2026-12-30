@@ -1,0 +1,1 @@
+{"attempts":1,"capability_tier":1,"error":"","model":"org/open-weight-v1","outcome":"pass","provider":"openai-compatible","raw_text":"{\"verdict\":\"pass\",\"findings\":[]}","reasoning_text":"","schema":"verdict-v1","v":1,"verdict":{"findings":[],"verdict":"pass"}}

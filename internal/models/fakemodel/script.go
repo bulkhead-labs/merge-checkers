@@ -63,6 +63,7 @@ type ResponseSpec struct {
 	Content          string     `json:"content,omitempty"`
 	Verdict          string     `json:"verdict,omitempty"`
 	Findings         []Finding  `json:"findings,omitempty"`
+	Summary          string     `json:"summary,omitempty"`
 	Think            string     `json:"think,omitempty"`
 	ReasoningContent string     `json:"reasoning_content,omitempty"`
 	Usage            *UsageSpec `json:"usage,omitempty"`
@@ -217,6 +218,9 @@ func normalizeSpec(sp ResponseSpec) (ResponseSpec, error) {
 	if !utf8.ValidString(sp.Content) || !utf8.ValidString(sp.Think) || !utf8.ValidString(sp.ReasoningContent) {
 		return ResponseSpec{}, fmt.Errorf("content must be valid UTF-8")
 	}
+	if len(sp.Summary) > 8192 || strings.ContainsRune(sp.Summary, 0) || !utf8.ValidString(sp.Summary) {
+		return ResponseSpec{}, fmt.Errorf("summary must be valid UTF-8 without NUL, at most 8192 bytes")
+	}
 	if err := validateFindings(sp.Findings); err != nil {
 		return ResponseSpec{}, err
 	}
@@ -293,6 +297,9 @@ func normalizeSpec(sp ResponseSpec) (ResponseSpec, error) {
 	}
 	if sp.Findings != nil && sp.Verdict == "" {
 		return ResponseSpec{}, fmt.Errorf("findings require verdict")
+	}
+	if sp.Summary != "" && sp.Verdict == "" {
+		return ResponseSpec{}, fmt.Errorf("summary requires verdict")
 	}
 	if sp.Verdict != "" {
 		switch sp.Verdict {
@@ -375,8 +382,9 @@ func validateModelID(id string) error {
 	return nil
 }
 
-// RenderVerdict renders the canonical verdict JSON for a scripted verdict.
-func RenderVerdict(verdict string, findings []Finding) (string, error) {
+// RenderVerdict renders the canonical verdict JSON for a scripted verdict. An
+// empty summary is left out.
+func RenderVerdict(verdict string, findings []Finding, summary string) (string, error) {
 	if findings == nil {
 		findings = []Finding{}
 	}
@@ -388,7 +396,8 @@ func RenderVerdict(verdict string, findings []Finding) (string, error) {
 	out := struct {
 		Verdict  string       `json:"verdict"`
 		Findings []findingOut `json:"findings"`
-	}{Verdict: verdict}
+		Summary  string       `json:"summary,omitempty"`
+	}{Verdict: verdict, Summary: summary}
 	for _, f := range findings {
 		out.Findings = append(out.Findings, findingOut{Path: f.Path, Line: f.Line, Message: f.Message})
 	}

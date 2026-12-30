@@ -121,8 +121,8 @@ func (s *Service) loadPRText(ctx context.Context, org string, manifest prinput.M
 }
 
 // GetPRContent returns the latest verified PR input's untrusted title/body,
-// diff and the latest decision's check run output and decoded path-rule
-// findings. Every fact and blob is verified and digest-checked inside one
+// diff and the latest decision's check run output, decoded findings and AI
+// check summary. Every fact and blob is verified and digest-checked inside one
 // REPEATABLE READ, READ ONLY transaction; any mismatch fails closed with
 // ErrChainInvalid. Missing PR input is ErrNotFound.
 func (s *Service) GetPRContent(ctx context.Context, p Principal, params GetPRParams) (apigen.PRContent, error) {
@@ -294,6 +294,7 @@ func (s *Service) GetPRContent(ctx context.Context, p Principal, params GetPRPar
 			output, truncated := sanitizeAndCapUTF8(string(outputRaw), MaxPRRunOutput)
 			findings := make([]apigen.PRContentFinding, 0)
 			findingsTruncated := false
+			var summary *string
 			if decoded, ok := prinput.DecodePathruleOutput(outputRaw); ok {
 				if len(decoded) > MaxPRRunFindings {
 					findingsTruncated = true
@@ -314,9 +315,12 @@ func (s *Service) GetPRContent(ctx context.Context, p Principal, params GetPRPar
 				}
 			} else if rec, err := llmcheck.DecodeOutputRecord(outputRaw); err == nil &&
 				rec.Verdict != nil && llmOutcomeMatches(rec.Outcome, rf.Outcome) {
-				// Display only: an AI check's findings, matched to its model
-				// verdict. Anything that does not decode exactly keeps the
-				// empty list and raw output, never an error.
+				// Display only: an AI check's findings and summary, matched to
+				// its model verdict. Anything that does not decode exactly keeps
+				// the empty list, no summary and raw output, never an error.
+				if rec.Verdict.Summary != "" {
+					summary = &rec.Verdict.Summary
+				}
 				decoded := rec.Verdict.Findings
 				if len(decoded) > MaxPRRunFindings {
 					findingsTruncated = true
@@ -339,6 +343,7 @@ func (s *Service) GetPRContent(ctx context.Context, p Principal, params GetPRPar
 				Truncated:         truncated,
 				Findings:          findings,
 				FindingsTruncated: findingsTruncated,
+				Summary:           summary,
 			})
 		}
 	}

@@ -1097,6 +1097,8 @@ export interface components {
             truncated: boolean;
             findings: components["schemas"]["PRContentFinding"][];
             findings_truncated: boolean;
+            /** @description An AI check's short explanation of the change. Untrusted text steered by whoever wrote the pull request; show it as plain text. It decides nothing. Omitted when there is none. */
+            summary?: string;
         };
         /** @description Verified PR detail content for the release screen; all text is untrusted. */
         PRContent: {

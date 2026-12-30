@@ -638,7 +638,7 @@ func specContent(spec ResponseSpec) (string, error) {
 		return spec.Content, nil
 	}
 	if spec.Verdict != "" {
-		return RenderVerdict(spec.Verdict, spec.Findings)
+		return RenderVerdict(spec.Verdict, spec.Findings, spec.Summary)
 	}
 	return "", fmt.Errorf("script has no content")
 }

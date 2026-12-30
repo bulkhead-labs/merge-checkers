@@ -1492,7 +1492,10 @@ type PRContentRun struct {
 	FindingsTruncated bool               `json:"findings_truncated"`
 	Output            string             `json:"output"`
 	RunId             string             `json:"run_id"`
-	Truncated         bool               `json:"truncated"`
+
+	// Summary An AI check's short explanation of the change. Untrusted text steered by whoever wrote the pull request; show it as plain text. It decides nothing. Omitted when there is none.
+	Summary   *string `json:"summary,omitempty"`
+	Truncated bool    `json:"truncated"`
 }
 
 // PRDetail defines model for PRDetail.
