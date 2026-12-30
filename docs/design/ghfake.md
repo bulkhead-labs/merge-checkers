@@ -180,7 +180,7 @@ disk.
   ghfake's own request and response types are written against a pinned,
   committed slice of GitHub's published OpenAPI description, and responses are
   validated against it in `make check`; go-github is the client in every test,
-  so the client the gate uses reads every response. Multi-person scenarios run on ghfake only, since the test org has no persona accounts.
+  so the client the gate uses reads every response. Multi-person scenarios run on ghfake only.
 
 - **Ships to users:** `mc demo` runs the whole gate against ghfake, so anyone
   with a Linux checkout, Go and git can try it in two minutes with no GitHub App (see
@@ -203,4 +203,4 @@ disk.
 
 ## Not built yet
 
-- Each night, the same scenarios on the real test organization, replayed against ghfake and compared. Parity is the share of scenario steps that match, and every mismatch is a bug in the fake (#131, #153).
+- Each night, the same scenarios on a live test organization, replayed against ghfake and compared. Parity is the share of scenario steps that match, and every mismatch is a bug in the fake (#131, #153).

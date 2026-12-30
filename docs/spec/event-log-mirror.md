@@ -1099,8 +1099,8 @@ overlay `deploy/compose/compose.mirror.yaml`, checked-in policies under
   read-only identity and the `mc_events` table DDL above.
 
 Verification flow (implemented by the optional full e2e; local
-`mc-heavy make e2e-mirror` and optional manual-dispatch Actions run; not the
-required `make check`):
+`make e2e-mirror`, run as one heavy job at a time, and optional
+manual-dispatch Actions run; not the required `make check`):
 
 1. Start the local gate stack and the optional `mirror-e2e` compose profile;
    generate a real held workflow PR and clean merged PR and let `mc mirror`

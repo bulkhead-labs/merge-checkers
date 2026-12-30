@@ -124,7 +124,7 @@ play: build
 race:
 	@c="$$(go env | sed -n 's/^C''C=//p' | tr -d "'")"; \
 	if [ -z "$$c" ] || ! command -v "$$c" >/dev/null 2>&1; then \
-		echo "make race needs a C compiler and is CI-only (the build VM has none)"; \
+		echo "make race needs a C compiler and is CI-only"; \
 		exit 1; \
 	fi
 	@CGO_ENABLED=1 go test -race ./...
@@ -142,7 +142,7 @@ help:
 	@echo "  web-e2e-check  typecheck the Playwright e2e tests with tsc --noEmit (no browser)"
 	@echo "  e2e    build the UI and run the real-stack e2e tests locally through mc dev (includes M1 and M2 browser Playwright); set MC_E2E_BROWSER=chromium|firefox|webkit|brave"
 	@echo "  e2e-browser  build the UI and run only the browser e2e tests selected for MC_E2E_BROWSER (brave also needs MC_E2E_BRAVE_PATH=/abs/path/to/brave)"
-	@echo "  e2e-mirror  optional real Silo + ClickHouse mirror pipeline e2e (container runtime required; run via mc-heavy make e2e-mirror)"
+	@echo "  e2e-mirror  optional real Silo + ClickHouse mirror pipeline e2e (container runtime required; run one heavy job at a time)"
 	@echo "  pr-ready  check a PR is ready for review on its head, run checks and path-filtered e2e, print the paste block (PR=<n>)"
 	@echo "  race   run tests with the race detector (CI-only; needs a C compiler)"
 	@echo "  fmt    rewrite Go files with gofmt"

@@ -397,15 +397,15 @@ is never used to train anything without its consent.
   providers, weights and thresholds. Approve or deny with passkeys or keys.
   Config in the database, changed with keys. Setup, People and the doctor
   report. It runs on the team's own machine against the fake GitHub and has no
-  supported deployment; it does not gate real repositories yet.
+  supported deployment; it is not production ready and does not gate real
+  repositories yet.
   Described above but not in v0.1: rules for CODEOWNERS, lockfiles and deploy
   config (only `.github/workflows` is protected today), the bot and
   sole-approver rules, the minimum wait, every alert except mirror lag, the
   release rate per check, feeding earlier findings on a pull request into later
   runs, and recovering when every key is lost.
 - **v0.2: run it for real.** Gate real GitHub repositories, webhook and Slack
-  alerts, Compose deploy on one VM, and open-sourcing once it gates Bulkhead's
-  own repos and holds every seeded PR. Also lockdown toggles (author hold,
+  alerts, Compose deploy on one VM. Also lockdown toggles (author hold,
   merge freeze), re-review requests and behaviour signals.
 - **v0.3: managed tier.** Signed governance record, SSO, orgs and teams, one
   isolated cell per customer with its own App and keys in KMS or an HSM.

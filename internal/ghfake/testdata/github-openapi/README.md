@@ -15,6 +15,7 @@ listing route (`orgs/list-app-installations`) added by #238. It is committed so
 ## Provenance
 
 - Source repository: [github/rest-api-description](https://github.com/github/rest-api-description), MIT licence.
+- Upstream licence: [`LICENSE.md`](LICENSE.md), copied verbatim from the source repository at the pinned commit.
 - Source file: `descriptions-next/api.github.com/api.github.com.json` (OpenAPI 3.1.0; its info version is `1.1.4`).
 - Source commit: `d8b85842374ccd9fcb57bcaddae461ed98274794` (2026-12-18).
 - Source file sha256: `483e5c5275b0c0481c6ff739ecca8688eba4201b2d7f657c1ffe0bd01a6c8215`.

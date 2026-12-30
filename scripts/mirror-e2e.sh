@@ -3,10 +3,9 @@
 # object lock/versioning/WORM + pinned ClickHouse loading Parquet via s3().
 #
 # Not part of `make check` or `make e2e`; Docker is required. Run one heavy
-# job at a time, preferably under the shared lock:
+# job at a time (on a shared machine, hold a lock while it runs):
 #
-#   mc-heavy make e2e-mirror   # or:
-#   flock ~/.local/state/mc-heavy.lock -c 'make e2e-mirror'
+#   make e2e-mirror
 #
 # Temp data uses /var/tmp (never /tmp); per-run state and the compose project
 # are removed on exit (including on forced interruption/timeout); only
@@ -32,13 +31,11 @@ fi
 
 avail="$(free -m | awk '/^Mem:/ {print $7}')"
 if [ "${avail:-0}" -lt 2048 ]; then
-  echo "mirror-e2e: refusing to start: MemAvailable ${avail:-0} MiB < 2048 MiB; clean up or wait per shared-VM rules" >&2
+  echo "mirror-e2e: refusing to start: MemAvailable ${avail:-0} MiB < 2048 MiB; free memory or stop stale stacks first" >&2
   exit 1
 fi
 
-# The script does not take the heavy lock itself so it does not deadlock when
-# started through mc-heavy/flock. Remind the caller of the shared-VM rule.
-echo "mirror-e2e: heavy job; run under 'mc-heavy make e2e-mirror' (one heavy job at a time, TMPDIR=/var/tmp)"
+echo "mirror-e2e: heavy job; run one heavy job at a time (TMPDIR=/var/tmp)"
 export TMPDIR=/var/tmp
 mkdir -p "$TMPDIR" .mc/e2e-artifacts .mc/mirror-e2e
 
