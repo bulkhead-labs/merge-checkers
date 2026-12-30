@@ -18,6 +18,26 @@ const DIALOG = [...LOADED, "start", "start: answered"];
 const SIGNED = [...DIALOG, "sign", "touch the key", "signature: answered"];
 const SIGNED_ELSEWHERE = [...DIALOG, "the reader signs in another tab", "getPR 2: now", "explainHold 2: now"];
 
+const DENIED_DIALOG = ["someone denies it, no event", ...DIALOG];
+/** Closes the dialog before the page has read any of it. */
+const releasedThenPushed = (read: number) => [
+  "someone else signs, no event",
+  "push, no event",
+  "close",
+  `getPR ${read}: now`,
+  `explainHold ${read}: now`,
+  `getPRContent ${read}: now`,
+];
+/** The page reads the signature, and then not who can sign. */
+const SIGNED_THEN_UNKNOWN = [
+  "the reader signs in another tab, no event",
+  "getPR 2: now",
+  "explainHold 2: now",
+  "an event",
+  "getPR 3: now",
+  "explainHold 3: 500",
+];
+
 describe("random steps on the pull request page and the key confirmation", () => {
   it.each(SEEDS)("S-419-5 says nothing that a newer answer contradicts: seed %i", async (seed) => {
     const { problem } = await runWalk(seed, coverage);
@@ -178,6 +198,132 @@ describe("random steps on the pull request page and the key confirmation", () =>
           "explainHold 2: now",
           "the request expires",
           "start: answered",
+        ],
+      },
+    ],
+    [
+      "#432 fault 6",
+      "This is already released. There's nothing left to sign.",
+      {
+        signersNeeded: 1,
+        script: [
+          ...DIALOG,
+          "someone else signs",
+          "getReleaseRequest 1: now",
+          "the gate records the result",
+          "getPR 2: now",
+          "explainHold 2: now",
+          "someone denies it",
+          "getReleaseRequest 2: now",
+        ],
+      },
+    ],
+    [
+      "#432 fault 7",
+      "Nothing was signed.",
+      { signersNeeded: 1, script: [...DENIED_DIALOG, "sign", ...releasedThenPushed(2)] },
+    ],
+    [
+      "#432 fault 7",
+      "Nothing was released. You're not allowed to release this.",
+      {
+        signersNeeded: 1,
+        script: [
+          ...DENIED_DIALOG,
+          "sign",
+          "touch the key",
+          "signature: 403",
+          "explainHold, for the reason: now",
+          "getReleaseRequest 1: now",
+          ...releasedThenPushed(3),
+        ],
+      },
+    ],
+    [
+      "#432 fault 8",
+      "Nothing was signed.",
+      { script: [...DIALOG, "sign", "cancel the key prompt", ...SIGNED_THEN_UNKNOWN] },
+    ],
+    [
+      "#432 fault 8",
+      "Nothing was released. You're not allowed to release this.",
+      {
+        script: [
+          ...DIALOG,
+          "sign",
+          "touch the key",
+          "signature: 403",
+          "explainHold, for the reason: now",
+          "getReleaseRequest 1: 500",
+          ...SIGNED_THEN_UNKNOWN,
+        ],
+      },
+    ],
+    [
+      "#432 fault 8",
+      "We couldn't load the latest state. Close this and use Refresh before you try again.",
+      {
+        // The signature counted and its answer was lost.
+        script: [
+          ...DIALOG,
+          "sign",
+          "touch the key",
+          "signature: handled, answer late",
+          "signature: the late answer is lost",
+          "getReleaseRequest 1: 500",
+          "getPR 2: now",
+          "explainHold 2: now",
+          "an event",
+          "getPR 3: now",
+          "explainHold 3: 500",
+        ],
+      },
+    ],
+    [
+      "#432 fault 8",
+      "We couldn't confirm that your signature arrived.",
+      {
+        script: [
+          ...DIALOG,
+          "sign",
+          "touch the key",
+          "signature: handled, answer late",
+          "close",
+          "getPR 2: now",
+          "explainHold 2: now",
+          "an event",
+          "getPR 3: now",
+          "explainHold 3: 500",
+          "signature: the late answer is lost",
+        ],
+      },
+    ],
+    [
+      "#432 fault 8",
+      "Your signature was sent. Waiting for the gate's answer.",
+      {
+        script: [
+          ...SIGNED_ELSEWHERE,
+          "getReleaseRequest 1: 500",
+          "an event",
+          "getPR 3: now",
+          "explainHold 3: 500",
+          "sign",
+          "touch the key",
+          "close",
+        ],
+      },
+    ],
+    [
+      "#432 fault 8",
+      "This request expired before enough people signed it.",
+      {
+        script: [
+          ...DIALOG,
+          "the request expires",
+          "getReleaseRequest 1: now",
+          ...SIGNED_THEN_UNKNOWN,
+          "close",
         ],
       },
     ],

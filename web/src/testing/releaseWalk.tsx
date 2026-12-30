@@ -574,9 +574,11 @@ export class ReleaseWalk {
         const expire = async () => {
           // The gate records what has counted long before that.
           truth.record();
-          // Not at once: a read that times out ends before the next one begins.
-          for (let left = REQUEST_TTL + 2000, ms = 1000; left > 0; left -= ms, ms = Math.min(left, 60_000)) {
-            await this.gate.act(() => void vi.advanceTimersByTime(ms));
+          let over = false;
+          setTimeout(() => void (over = true), REQUEST_TTL + 2000);
+          // One timer at a time, so that a read that times out and the next one stay in order.
+          while (!over) {
+            await this.gate.act(() => void vi.advanceTimersToNextTimer());
             await this.notice();
           }
         };

@@ -153,6 +153,7 @@ const ENDED = "that request was replaced or ran out";
 const DENIED = "someone has denied it since";
 const AGAIN = "the reader can sign";
 const NEVER = "the page has never been told so";
+const UNDONE = "nothing that the page has been told says so now";
 
 interface Exception {
   in: Array<Context["place"]>;
@@ -162,6 +163,17 @@ interface Exception {
   /** Whether `over`, the answer that makes the sentence false, is this fault and no other. */
   covers(c: Context, over: Fact): boolean;
 }
+
+/** The line about an attempt that sent no signature, or whose signature was refused. */
+const NOTHING_HAPPENED = [
+  "Nothing was signed.",
+  "The key prompt was cancelled or timed out. Try again when you're ready.",
+  "Nothing was released. You're not allowed to release this.",
+];
+
+/** An older answer to the page showed the signature; the latest says nothing about the reader. */
+const forgotten = ({ page }: Context, over: Fact): boolean =>
+  over.kind === "hint" && over.read < page.pr.read && !page.hint?.viewer;
 
 /** The request of the open confirmation, or of the one just closed. */
 const subject = (c: Context): RequestFact | null => c.dialog?.request ?? c.closed;
@@ -200,9 +212,9 @@ export const KNOWN_FAULTS = {
     lines: ["Release with your key", "{count} of {needed} people have signed.", "{count} of {needed} people have signed: {people}"],
     why: SIGNED,
     covers: (c, over) =>
-      over.kind === "hint" &&
-      (c.page.pr.released ||
-        (over.read < c.page.pr.read && (!c.page.hint?.viewer || c.page.pr.n !== c.dialog!.request.n))),
+      forgotten(c, over) ||
+      (over.kind === "hint" &&
+        (c.page.pr.released || (over.read < c.page.pr.read && c.page.pr.n !== c.dialog!.request.n))),
   },
   /**
    * The request still reads as open with the signature on it; the page has read that
@@ -245,6 +257,43 @@ export const KNOWN_FAULTS = {
     why: AGAIN,
     covers: (c, over) =>
       over.kind === "request" && over.id === subject(c)?.id && c.page.hint !== null && signs(c.page.hint),
+  },
+  /**
+   * A deny undid the release, and only the request reads so yet: replaced, and no
+   * longer complete. The dialog trusts the page's own older read, which shows the release.
+   */
+  "#432 fault 6": {
+    in: ["dialog"],
+    lines: ["This is already released. There's nothing left to sign."],
+    why: UNDONE,
+    covers: ({ page: { pr } }, over) =>
+      over.kind === "request" &&
+      over.status === "superseded" &&
+      !over.complete &&
+      pr.released &&
+      pr.current &&
+      pr.n === over.n &&
+      pr.asOf < over.asOf,
+  },
+  /** The page's own read shows the release, and also a newer commit that is denied, which hides it. */
+  "#432 fault 7": {
+    in: ["panel"],
+    lines: NOTHING_HAPPENED,
+    why: RELEASED,
+    covers: ({ page: { pr } }, over) => over === pr && !pr.current && pr.stopped && !pr.denied,
+  },
+  /** As fault 1, for the lines about an attempt: explainHold failed, or gives no hint while the release is recorded. */
+  "#432 fault 8": {
+    in: ["panel", "dialog"],
+    lines: [
+      ...NOTHING_HAPPENED,
+      "Your signature was sent. Waiting for the gate's answer.",
+      "We couldn't confirm that your signature arrived.",
+      "We couldn't load the latest state. Close this and use Refresh before you try again.",
+      "This request expired before enough people signed it.",
+    ],
+    why: SIGNED,
+    covers: forgotten,
   },
 } satisfies Record<string, Exception>;
 export type KnownFault = keyof typeof KNOWN_FAULTS;
@@ -332,8 +381,11 @@ function aboutAttempt(
   // A signature doesn't matter any more once the pull request has moved on.
   signed = movedFact(c) ? null : signedFact(c),
 ): Reason {
-  if (released || signed) {
-    return released ? told(released, RELEASED) : told(signed!, SIGNED);
+  if (released && !isKnown(c, released, RELEASED)) {
+    return told(released, RELEASED);
+  }
+  if (signed && !isKnown(c, signed, SIGNED)) {
+    return told(signed, SIGNED);
   }
   return c.attempt && c.attempt.n !== c.page.pr.n ? told(c.page.pr, "there is a new decision") : null;
 }
@@ -559,8 +611,16 @@ export const SENTENCES: Sentence[] = [
         (fact) => fact.kind === "request" && fact.id === c.dialog!.request.id && fact.read > (c.attempt?.failed ?? 0),
       );
       const { pr } = c.page;
-      const over = pr.current && pr.n === c.dialog!.request.n ? (releasedFact(c) ?? signedFact(c)) : null;
-      return since ? told(since, "what the request is now") : over ? told(over, "it was released or signed") : null;
+      const about = pr.current && pr.n === c.dialog!.request.n;
+      const released = about ? releasedFact(c) : null;
+      const signed = about ? signedFact(c) : null;
+      return since
+        ? told(since, "what the request is now")
+        : released
+          ? told(released, RELEASED)
+          : signed && !isKnown(c, signed, SIGNED)
+            ? told(signed, SIGNED)
+            : null;
     },
   },
 
@@ -570,8 +630,13 @@ export const SENTENCES: Sentence[] = [
     in: "both",
     falseWhen: (c) => {
       const expired = known(c).find((fact) => fact.kind === "request" && fact.status === "expired");
-      const over = releasedFact(c) ?? (c.place === "panel" ? signedFact(c) : null);
-      return over ? told(over, "it was released, or signed again") : unless(expired, NEVER);
+      const released = releasedFact(c);
+      const signed = c.place === "panel" ? signedFact(c) : null;
+      return released
+        ? told(released, RELEASED)
+        : signed && !isKnown(c, signed, SIGNED)
+          ? told(signed, SIGNED)
+          : unless(expired, NEVER);
     },
   },
   {
@@ -600,7 +665,7 @@ export const SENTENCES: Sentence[] = [
     text: "This is already released. There's nothing left to sign.",
     // The panel says "Released…" itself as soon as the page has read it.
     in: "dialog",
-    falseWhen: (c) => unless(releasedFact(c), "nothing that the page has been told says so now"),
+    falseWhen: (c) => unless(releasedFact(c) || isKnown(c, blocked(c), UNDONE), UNDONE),
   },
   {
     text: "Someone denied this pull request, so this can't be signed any more.",
