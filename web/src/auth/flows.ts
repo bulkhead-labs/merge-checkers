@@ -434,7 +434,7 @@ export async function signOut(deps: FlowDeps): Promise<void> {
 
 export async function freshAssertionForDigest(
   digest: string,
-  deps: FlowDeps,
+  deps: FlowDeps & { signal?: AbortSignal },
   rpId?: string,
 ): Promise<WebAuthnAssertion> {
   const resolvedRpId =
@@ -447,6 +447,7 @@ export async function freshAssertionForDigest(
       digest,
       rpId: resolvedRpId,
       credentialId: rememberedCredentialId(deps.storage ?? defaultStorage()),
+      ...(deps.signal ? { signal: deps.signal } : {}),
     });
   } catch (error) {
     throw toFlowError(error, "Passkey approval was cancelled or refused.");
@@ -994,6 +995,13 @@ export async function loadReleaseRequest(
   }
 }
 
+export interface ReleaseApprovalDeps extends FlowDeps {
+  /** Ends the attempt while nothing was sent; it can't take back a sent signature. */
+  signal?: AbortSignal;
+  /** Runs right before the signature is sent. After it, aborting does nothing. */
+  onSending?: () => void;
+}
+
 /**
  * Requests a fresh WebAuthn assertion over the request digest (UV required,
  * session credential hint when remembered, otherwise discoverable) and posts
@@ -1001,11 +1009,17 @@ export async function loadReleaseRequest(
  */
 export async function approveReleaseRequestFlow(
   request: ReleaseRequest,
-  deps: FlowDeps,
+  deps: ReleaseApprovalDeps,
   rpId?: string,
 ): Promise<ReleaseRequest> {
   try {
     const assertion = await freshAssertionForDigest(request.digest, deps, rpId);
+    // A key can be touched just as the prompt is cancelled. Nothing may be
+    // awaited between this check and the POST.
+    if (deps.signal?.aborted) {
+      throw new WebAuthnError("cancelled", "The passkey request was aborted.");
+    }
+    deps.onSending?.();
     return await deps.client.post("/release-requests/{request_id}/approve", {
       params: { request_id: request.release_request_id },
       body: { assertion },

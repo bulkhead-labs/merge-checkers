@@ -137,6 +137,8 @@ export interface FreshAssertionOptions {
   /** The session credential id, when remembered; omitted = discoverable. */
   credentialId?: string;
   timeoutMs?: number;
+  /** Closes the key prompt when aborted; the call then fails as cancelled. */
+  signal?: AbortSignal;
 }
 
 export function buildFreshAssertionOptions(
@@ -226,8 +228,9 @@ export async function getFreshAssertion(
 ): Promise<WebAuthnAssertion> {
   const context = requireContext(ctx);
   const publicKey = buildFreshAssertionOptions(options);
+  const { signal } = options;
   try {
-    const credential = await context.credentials.get({ publicKey });
+    const credential = await context.credentials.get({ publicKey, ...(signal ? { signal } : {}) });
     return mapAssertion(credential);
   } catch (error) {
     throw mapError(error);

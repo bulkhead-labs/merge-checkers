@@ -265,6 +265,24 @@ describe("S-59-1 WebAuthn browser wrapper assertions and attestations", () => {
     expect(call?.publicKey?.userVerification).toBe("required");
   });
 
+  it("S-364-N3 hands the abort signal to the key prompt and reports an abort as cancelled", async () => {
+    const controller = new AbortController();
+    const ctx = fakeContext({
+      get: ({ signal }) =>
+        new Promise((_, reject) => {
+          signal?.addEventListener("abort", () => reject(signal.reason));
+        }),
+    });
+    const prompt = getFreshAssertion(
+      { digest: DIGEST, rpId: "gate.example.com", signal: controller.signal },
+      ctx,
+    );
+    const get = ctx.credentials.get as unknown as ReturnType<typeof vi.fn>;
+    expect(get.mock.calls[0]?.[0]?.signal).toBe(controller.signal);
+    controller.abort();
+    await expect(prompt).rejects.toMatchObject({ name: "WebAuthnError", code: "cancelled" });
+  });
+
   it("maps refused, aborted, already-registered and unavailable errors to friendly messages", async () => {
     const cases: Array<[string, string, string]> = [
       ["NotAllowedError", "cancelled", "cancelled"],

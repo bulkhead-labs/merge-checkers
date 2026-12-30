@@ -487,6 +487,9 @@ claim too.
 - States: open, released ("Release complete:"), expired ("This request expired.
   Nothing was released." with a link back to the PR) and superseded. Expiry
   sends no event, so the page refetches just after `expires_at`.
+- Leaving while the key prompt is open closes the prompt and sends nothing, also
+  when the key is touched just then. A signature already sent can't be taken
+  back.
 
 **Approve a change** (`/proposals/{proposal_id}`, the `approve_url` the API
 returns)
@@ -1054,8 +1057,10 @@ hook, `lib/useEvents.ts`, over the existing event stream.
   Refresh." when it is off, and Refresh always works.
 - **Quiet:** a live refetch never shows a loading state, and a failed one keeps
   the old data. A request of a live refetch without a full answer after 60 s
-  counts as failed, so it can't hold up later ones. Signing, other
-  actions and people's names have no such limit.
+  counts as failed, so it can't hold up later ones. The two reads after a
+  failed release signature, the reload and the reason for a refusal, have the
+  same limit, because live updates wait for them. Signing, other actions and
+  people's names have no such limit.
 - **Failed or unanswered reads:** what a read would have said is unknown until
   it answers. A sentence that calls something empty, healthy, usable or done
   shows only when the last first load or Refresh behind it succeeded. The page

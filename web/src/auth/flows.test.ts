@@ -983,6 +983,53 @@ describe("S-59-1 release screens data flows", () => {
     ).rejects.toMatchObject({ name: "FlowError", message: expect.stringContaining("cancelled") });
     expect(neverFetch).not.toHaveBeenCalled();
   });
+
+  describe("S-364-N3 ending a release attempt", () => {
+    const setup = (freshAssertion: () => Promise<WebAuthnAssertion>) => {
+      const steps: string[] = [];
+      const controller = new AbortController();
+      const post = vi.fn(async (_url: string, _init?: RequestInit) => {
+        steps.push("post");
+        return jsonResponse(releaseRequestFixture({ status: "released" }));
+      });
+      const webauthn = fakeWebAuthn({ freshAssertion: vi.fn(freshAssertion) });
+      const approve = () =>
+        approveReleaseRequestFlow(
+          releaseRequestFixture(),
+          {
+            client: new ApiClient({ fetch: post as unknown as typeof fetch }),
+            webauthn,
+            storage: new MemoryStorage(),
+            signal: controller.signal,
+            onSending: () => steps.push("sending"),
+          },
+          "gate.example.com",
+        );
+      return { steps, controller, post, webauthn, approve };
+    };
+
+    it("sends nothing when the key was touched just as the attempt was aborted", async () => {
+      const attempt = setup(async () => {
+        attempt.controller.abort();
+        return ASSERTION;
+      });
+      await expect(attempt.approve()).rejects.toMatchObject({
+        name: "FlowError",
+        code: "webauthn_cancelled",
+      });
+      expect(attempt.steps).toEqual([]);
+    });
+
+    it("says it is sending right before the POST, which the signal can't stop", async () => {
+      const attempt = setup(async () => ASSERTION);
+      await attempt.approve();
+      expect(attempt.webauthn.freshAssertion).toHaveBeenCalledWith(
+        expect.objectContaining({ signal: attempt.controller.signal }),
+      );
+      expect(attempt.steps).toEqual(["sending", "post"]);
+      expect(attempt.post.mock.calls[0]?.[1]?.signal).toBeUndefined();
+    });
+  });
 });
 
 function proposalFixture(overrides: Partial<Proposal> = {}): Proposal {

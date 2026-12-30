@@ -1,5 +1,5 @@
 import { miniDocument, miniWindow, type MiniElement } from "./miniDom";
-import { act } from "react";
+import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import App from "../App";
 import { ApiClient, type Session, type WebAuthnAssertion } from "../api/client";
@@ -64,7 +64,15 @@ const EMPTY_ANSWERS: Record<string, unknown> = {
  */
 export class FakeGate {
   pending: PendingRequest[] = [];
-  prompts: Array<{ digest: string; touchKey(): Promise<void>; cancel(): Promise<void> }> = [];
+  prompts: Array<{
+    digest: string;
+    /** The page closed this prompt itself. */
+    readonly aborted: boolean;
+    touchKey(): Promise<void>;
+    cancel(): Promise<void>;
+  }> = [];
+  /** Prompts stay open when the page aborts them, so the key can still be touched. */
+  ignoreAbort = false;
   /** Makes /people wait in `pending` like any other request. */
   holdPeople = false;
   /** Makes /events wait in `pending` instead of answering at once. */
@@ -131,37 +139,49 @@ export class FakeGate {
 
   private readonly webauthn = {
     signIn: () => Promise.resolve({ signed: "sign-in" } as unknown as WebAuthnAssertion),
-    freshAssertion: ({ digest }: { digest: string }) =>
+    freshAssertion: ({ digest, signal }: { digest: string; signal?: AbortSignal }) =>
       new Promise<WebAuthnAssertion>((resolve, reject) => {
         const settle = (finish: () => void) =>
           act(async () => {
             finish();
             await flush();
           });
+        signal?.addEventListener("abort", () => {
+          if (!this.ignoreAbort) {
+            reject(new WebAuthnError("cancelled", "aborted"));
+          }
+        });
         this.prompts.push({
           digest,
+          get aborted() {
+            return signal?.aborted ?? false;
+          },
           touchKey: () => settle(() => resolve({ signed: digest } as unknown as WebAuthnAssertion)),
           cancel: () => settle(() => reject(new WebAuthnError("cancelled", "cancelled"))),
         });
       }),
   } as unknown as WebAuthnClient;
 
+  private readonly client = new ApiClient({ fetch: this.fetch as typeof fetch });
+
+  /** Mounts one component on its own, without the App around it. */
+  async mount(
+    render: (deps: { client: ApiClient; webauthn: WebAuthnClient }) => ReactElement,
+  ): Promise<void> {
+    this.root = createRoot(this.container as unknown as Element);
+    await act(async () => {
+      this.root!.render(render({ client: this.client, webauthn: this.webauthn }));
+      await flush();
+    });
+  }
+
   async open(path: string, options: { session?: Session | null } = {}): Promise<void> {
     miniWindow.open(path);
     const storage: StorageLike = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined };
     const session = options.session === undefined ? SESSION : options.session;
-    this.root = createRoot(this.container as unknown as Element);
-    await act(async () => {
-      this.root!.render(
-        <App
-          client={new ApiClient({ fetch: this.fetch as typeof fetch })}
-          webauthn={this.webauthn}
-          storage={storage}
-          initialSession={session}
-        />,
-      );
-      await flush();
-    });
+    await this.mount(({ client, webauthn }) => (
+      <App client={client} webauthn={webauthn} storage={storage} initialSession={session} />
+    ));
   }
 
   async close(): Promise<void> {
