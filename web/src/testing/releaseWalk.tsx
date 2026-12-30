@@ -212,7 +212,11 @@ export class ReleaseWalk {
         heard.set(read.batch, wanted);
       }
     }
-    this.findNew([...heard.keys()].filter((batch) => batch.hint && batch.detail && !failed(batch.detail)));
+    this.findNew(
+      [...heard.keys()].filter(
+        (batch) => batch.hint && batch.detail && !failed(batch.detail) && batch.content === undefined,
+      ),
+    );
     for (const [batch, wanted] of heard) {
       this.finish(batch, wanted);
     }

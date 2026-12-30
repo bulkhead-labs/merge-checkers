@@ -481,6 +481,8 @@ function signatureWaits(c: Context): Reason {
   if (!signed) {
     return NEVER;
   }
+  // A release that a known fault lets the line outlive: what came before it adds nothing.
+  const named = facts.filter((fact) => fact.kind !== "request" && fact.released && isKnown(c, fact, RELEASED));
   // A line may be as new as the last answer that showed the signature.
   const line = Math.max(...signatures.map((fact) => fact.read));
   for (const fact of facts) {
@@ -493,7 +495,7 @@ function signatureWaits(c: Context): Reason {
     // so an answer with one more is always the newer one.
     const newer =
       fact.asOf > signed.asOf && (deny || signed === shown || c.place === "dialog" || fact.asked >= line);
-    if (newer && what && !isKnown(c, fact, what)) {
+    if (newer && what && !named.some((one) => one.asOf > fact.asOf) && !isKnown(c, fact, what)) {
       return told(fact, what);
     }
   }
