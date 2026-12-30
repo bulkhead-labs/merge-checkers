@@ -42,7 +42,7 @@ export function lastKeyText(warning: LastKeyWarning, owner: string | null): stri
     case "only-active":
       return `This is ${whose} only active key. Without it ${who} can't ${cannot}.`;
     case "unknown":
-      return `The rules didn't load, so this page can't tell whether ${whose} other keys can release or approve. If none of them can, ${who} can't without this one.`;
+      return `This page doesn't have the release rules, so it can't tell whether ${whose} other keys can release or approve. If none of them can, ${who} can't without this one.`;
   }
 }
 

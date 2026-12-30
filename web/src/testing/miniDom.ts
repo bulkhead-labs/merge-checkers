@@ -313,6 +313,42 @@ export function findAll(root: MiniNode, match: (element: MiniElement) => boolean
   return descendants(root).filter(match);
 }
 
+/** Tags that sit inside a line of text; every other element starts a new line. */
+const INLINE_TAGS = new Set(["A", "ABBR", "B", "BUTTON", "CODE", "EM", "I", "LABEL", "SMALL", "SPAN", "STRONG", "TIME"]);
+
+/**
+ * Text a person can see, one line per block. It leaves out the body of a
+ * closed <details>, a closed <dialog> and hidden elements. Styles don't exist
+ * here, so text hidden only by CSS still counts as visible.
+ */
+export function visibleText(node: MiniNode, options: { buttons?: boolean } = {}): string {
+  const read = (from: MiniNode): string => {
+    if (from.nodeType === 3) {
+      return from.nodeValue ?? "";
+    }
+    if (from instanceof MiniElement) {
+      if (from.hasAttribute("hidden") || (from.tagName === "DIALOG" && !from.hasAttribute("open"))) {
+        return "";
+      }
+      if (from.tagName === "BUTTON" && options.buttons === false) {
+        return "\n";
+      }
+    }
+    const closed =
+      from instanceof MiniElement && from.tagName === "DETAILS" && !from.hasAttribute("open");
+    const text = from.childNodes
+      .filter((child) => !closed || (child instanceof MiniElement && child.tagName === "SUMMARY"))
+      .map(read)
+      .join("");
+    return from instanceof MiniElement && !INLINE_TAGS.has(from.tagName) ? `\n${text}\n` : text;
+  };
+  return read(node)
+    .split("\n")
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter((line) => line !== "")
+    .join("\n");
+}
+
 export function byTestId(root: MiniNode, testId: string): MiniElement | null {
   return findAll(root, (el) => el.getAttribute("data-testid") === testId)[0] ?? null;
 }

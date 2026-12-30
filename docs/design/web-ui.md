@@ -262,8 +262,9 @@ fails `make e2e` until it is swept at both widths.
   answered, Setup is one closed line that names the checked time and any
   optional item left; it is open otherwise, so a failed or loading optional
   read is never named as left. A failed policy refresh keeps the last-known
-  checklist open with "Couldn't check (last known: N of 5 done.)". The
-  `mc enforce` command stays on Setup; Overview links there.
+  checklist open with "Couldn't check (last known: N of 5 done.)". When the
+  policy has never loaded there is no count, only "Couldn't check" or "Your
+  role can't see this.". The `mc enforce` command stays on Setup; Overview links there.
 - Gate health: **GitHub App and signer** from doctor MC-D-010
   (`evaluateRepoDoctor`): "The signer answered and the App can read
   ORG/REPO" with the time checked; a finding is red with its evidence and
@@ -277,7 +278,10 @@ fails `make e2e` until it is swept at both widths.
   failed runs with an empty provider still match): "Last AI check finished
   YYYY-MM-DD HH:MM UTC" (or "at an unknown time"), amber "The last AI check
   couldn't finish" with the code and the run's time, grey "No AI check ran in
-  the last 100 events", or grey "No AI checks in the rules". A failed events
+  the last 100 events", or grey "No AI checks in the rules". Without the rules a
+  run with an empty provider may be a failed AI run, so unless a newer run names
+  its provider the row says "Checking…" while the policy loads and "Couldn't
+  check" after it failed. A failed events
   read or refresh, or a failed policy read or refresh (without a fresh
   provider match), makes the AI row "Couldn't check" with the error as detail
   and never shows the old AI line. **Event log** has no row unless any read
@@ -394,7 +398,9 @@ fails `make e2e` until it is swept at both widths.
   names the first state that matches: none, released, approved, deciding,
   stale, invalid, then the `explainHold` viewer hint (can_sign, already_signed,
   key_waiting, key_type_refused, not_on_release_list, worked_on_pr,
-  authors_unknown) or unknown.
+  authors_unknown) or unknown. "A person with a key can release it." shows only
+  when `explainHold` answered for this decision; otherwise the panel and the
+  summary say "Couldn't check who can release it. Use Refresh."
 - The hint never locks signing; the server decides. Someone who can't sign can
   still open a request for someone else, except when the authors are unknown.
 - A released PR says who released it by login, using the summary only when it
@@ -496,6 +502,14 @@ returns)
   open invite link" and "No usable key". `lib/keystate.ts` decides what a key
   can do from the facts on the page: usable, waiting, refused by the release
   rules, or revoked. These are hints. The gate decides when a key is used.
+- When the keys or the release rules didn't load, the status says "Keys not
+  loaded" or, for someone with an active key, "Rules not loaded", because the
+  rules may refuse that key. A notice says which actions wait for them, and
+  every action is off, Review and sign in an open form included, and an open
+  Revoke question closes. A failed first load or Refresh does this; a failed
+  live update keeps the last answer. When the People list fails on Refresh, its
+  rows stay, but "No open invite link" becomes "Invite link not loaded" without
+  its buttons, and the last-key warning says that a new link depends on admins.
 - Opening a person's keys shows each key's type, state, date and credential id.
 - Actions show only for a person with the Admin role. Members see the same list
   without them. Hiding them protects nothing; the server checks every request.
@@ -506,7 +520,9 @@ returns)
   anything.
 - **Add person** takes a GitHub username and Member or Admin. It checks the
   username like the server and that nobody on the list has it, then starts
-  `person.add`. A refetch never changes an open form.
+  `person.add`. A refetch never changes what was typed in an open form. While the
+  rules aren't loaded the form says that it can't tell when there is an invite
+  link, because the rules may ask for a second signed change first.
 - **Get invite link** opens the `person.add` change that brought the person in,
   where the first link is made. It shows while they have not linked GitHub and
   no link is open, unless the rules ask for two approval rounds. **New invite
@@ -524,17 +540,24 @@ returns)
 
 - The signed-in person's keys with their state. "Add another key" starts
   `key.enroll` for them; the page tells members that an admin must approve,
-  says how long new keys wait (the hint says "Checking the release rules…"
-  until the policy read settles), and suggests two keys while fewer than two
-  are usable.
+  says how long new keys wait, and suggests two keys while fewer than two are
+  usable. The hint says "Checking the release rules…" until the policy read
+  settles, and "Couldn't check the release rules." when it failed.
+- "Usable now" shows only once the keys and the rules answered, because the
+  rules may refuse the key. After a failed key list the old rows stay, but until
+  a retry succeeds nothing says whether a key is usable, waiting or refused, the
+  hint doesn't suggest two keys, Revoke is off and an open Revoke question
+  closes. A failed key list and a failed Revoke or Add have separate errors.
 - Revoke asks first (`RevokeKeyDialog`) when there is a last-key warning.
 
 **Last-key warning** (My keys, People and the approval page; `lastKeyWarning` in
 `lib/keystate.ts`)
 
 - It shows for the last usable key, for the only active key, for a waiting key
-  when the release rules refuse the others, and when the rules didn't load and
-  the person has other active keys. A waiting or refused key is never called
+  when the release rules refuse the others, and when the page doesn't have the
+  rules (still loading or failed) and the person has other active keys. On My
+  keys, a question asked only for that last reason closes when the rules arrive
+  and leave nothing to warn about. A waiting or refused key is never called
   usable. There is no warning when another usable key stays, or for a refused
   key when another active key stays.
 - It says what the person can't do without the key. They can still sign in with
@@ -616,7 +639,7 @@ returns)
   omitted-vs-explicit-0 quorum and delays) and release rules (required,
   approvers in order, allow flags, aaguids and optional request TTL). Admins and
   approvers are ticked by GitHub login (`PersonPicker`), with each person's role
-  and "no usable key yet". The admin picker lists people with the Admin role and
+  and "no usable key yet", which is left out while the keys aren't loaded. The admin picker lists people with the Admin role and
   says that ticking nobody lets every Admin approve. An id that is not on the
   People list stays visible and is kept. The exact ids stay in a closed "Person
   ids" section, and are the only fields when the People list fails. Client
@@ -673,7 +696,8 @@ returns)
   with GitHub · Create your key · Connect a repo and sign the starter rules ·
   Require the check on GitHub; steps 1–3 done once signed in, 4 when the
   current policy lists a repo, 5 only when MC-D-002 and MC-D-003 are `ok` for
-  the first gated repo). Step 4 takes a repo name with the org fixed (pasting
+  the first gated repo). The list shows only once the policy answered, because
+  only the policy says which step is next. Step 4 takes a repo name with the org fixed (pasting
   `ORG/name` works), runs `runDoctor`, allows Continue only when MC-D-010 is
   `ok` (missing or unknown shows "Couldn't check", never OK; MC-D-010 finding
   blocks Continue with "We can't find that repo, or the App isn't installed on
@@ -831,7 +855,15 @@ returns)
   failure alert saying the gate's event log failed its check, not to release
   anything until an admin has looked at it, that the requested events aren't
   shown, and to run `mc audit verify`, and never appends bad rows; rows
-  already loaded stay. Loading, empty, error and 401 states are handled (a
+  already loaded stay. That alert stays until the button whose read failed
+  (Refresh, Load older or Check for new events) gets a good answer: the server
+  checks only the events it returns, so another button's answer proves nothing
+  about them. After a Refresh, Load older can ask for newer events than the
+  ones that failed; its good answer then ends the alert, and the read that
+  reaches the failed events brings it back. A plain error never removes it. A
+  plain error stays until its own
+  button or Refresh succeeds, and meanwhile no chain status and no empty text
+  shows. Loading, empty, error and 401 states are handled (a
   401 signs out), and all event fields and payloads render as React text
   nodes only (no data-built links). Stable testids are `audit`,
   `audit-loading`, `audit-table`, `audit-row`, `audit-raw-json`,
@@ -981,6 +1013,19 @@ hook, `lib/useEvents.ts`, over the existing event stream.
   the old data. A request of a live refetch without a full answer after 60 s
   counts as failed, so it can't hold up later ones. Signing, other
   actions and people's names have no such limit.
+- **Failed or unanswered reads:** what a read would have said is unknown until
+  it answers. A sentence that calls something empty, healthy, usable or done
+  shows only when the last first load or Refresh behind it succeeded. The page
+  says that it is loading or what went wrong, and that error stays until a retry
+  succeeds, not until one starts. Rows already loaded may stay beside the
+  error. Reads that only add names are silent when they fail.
+  `web/src/s331_read_facts.test.tsx` checks this for every signed-in screen:
+  each read has no answer, fails (500, 403, no connection, `chain_invalid`) on
+  the first load and on Refresh, and is asked again. The sentences and the
+  exceptions are in `web/src/testing/readFactRows.ts`. A sentence listed under
+  one read is a problem under every other read of that screen too, and so is any
+  line that waited for an answer and outlives its failure, until the row says
+  that it may stand without that read.
 - **Overlaps:** only the newest request may change a page. An event that
   arrives during a load, or during Load more, causes a refetch after it.
 - **Lists** reload the pages already shown, up to 4; Load more brings back the

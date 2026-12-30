@@ -278,6 +278,8 @@ describe("S-259-11a Overview checklist", () => {
     expect(step4.tone).toBe("warning");
     expect(step.state).toBe("upcoming");
     expect(view.doneCount).toBe(3);
+    // Three steps are known, but it may be five: no count.
+    expect(view.summary).toBe("Couldn't check");
   });
 
   it("handles the optional second person item in every state", () => {
@@ -853,6 +855,8 @@ describe("S-259-11d Overview health and activity", () => {
     };
   }
 
+  const eventsOf = (read: HealthInput["events"]) => (read.kind === "ok" ? read.events : []);
+
   function runEvent(seq: number, payload: Record<string, unknown>): HealthInput["events"] {
     return {
       kind: "ok",
@@ -873,6 +877,29 @@ describe("S-259-11d Overview health and activity", () => {
       ],
     };
   }
+
+  it("S-331-4 says nothing about the last AI check that only the rules can tell", () => {
+    const loading = { kind: "loading" } as const;
+    const failed = { kind: "error", message: "Down." } as const;
+    const pass = runEvent(8, { check: "review", outcome: "pass", provider: "openai-compatible" });
+    // A failed AI run has no provider, so without the rules it looks like a rule check.
+    const lost = runEvent(9, { check: "review", outcome: "error", provider: "", error: "run_lost" });
+    const both: HealthInput["events"] = {
+      kind: "ok",
+      events: [...eventsOf(pass), ...eventsOf(lost)],
+    };
+    const text = (policy: HealthInput["policy"], events: HealthInput["events"]) =>
+      gateHealth(healthInput({ policy, events })).rows[1]!.text;
+    expect(text(loading, { kind: "ok", events: [] })).toBe("Checking…");
+    expect(text(loading, lost)).toBe("Checking…");
+    for (const events of [lost, both]) {
+      expect(text(loading, events)).toBe("Checking…");
+      expect(text(failed, events)).toBe("Couldn't check");
+    }
+    // The newest run names its provider, so it is an AI check whatever the rules say.
+    expect(text(loading, pass)).toContain("Last AI check finished");
+    expect(text(healthInput().policy, both)).toContain("couldn't finish (run_lost)");
+  });
 
   it("shows the App and signer row in every doctor state", () => {
     const ok = gateHealth(healthInput());

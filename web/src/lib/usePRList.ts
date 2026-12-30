@@ -19,6 +19,7 @@ export interface PRList {
   nextCursor: string | null;
   loading: boolean;
   loadingMore: boolean;
+  /** The last failed read; it stays until a retry of that read succeeds. */
   error: string | null;
   policy: PolicyKinds | null;
   liveStatus: LiveFeedStatus;
@@ -47,6 +48,7 @@ export function usePRList({ client, loadPage, loadPages, onUnauthorized }: PRLis
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [moreError, setMoreError] = useState<string | null>(null);
   const [policy, setPolicy] = useState<PolicyKinds | null>(null);
   const pagesRef = useRef(1);
   const seqRef = useRef(0);
@@ -79,7 +81,6 @@ export function usePRList({ client, loadPage, loadPages, onUnauthorized }: PRLis
     busyRef.current = true;
     setLoading(true);
     setLoadingMore(false);
-    setError(null);
     try {
       const [page, view] = await Promise.all([loadPage(client), readPolicy(client)]);
       if (seq !== seqRef.current) {
@@ -88,6 +89,8 @@ export function usePRList({ client, loadPage, loadPages, onUnauthorized }: PRLis
       pagesRef.current = 1;
       setItems(page.items);
       setNextCursor(page.nextCursor);
+      setError(null);
+      setMoreError(null);
       if (view !== undefined) {
         setPolicy(policyKinds(view));
       }
@@ -129,6 +132,7 @@ export function usePRList({ client, loadPage, loadPages, onUnauthorized }: PRLis
       setItems(page.items);
       setNextCursor(page.nextCursor);
       setError(null);
+      setMoreError(null);
       if (view !== undefined) {
         setPolicy(policyKinds(view));
       }
@@ -153,7 +157,6 @@ export function usePRList({ client, loadPage, loadPages, onUnauthorized }: PRLis
     const seq = ++seqRef.current;
     busyRef.current = true;
     setLoadingMore(true);
-    setError(null);
     try {
       const page = await loadPage(client, nextCursor);
       if (seq !== seqRef.current) {
@@ -162,6 +165,7 @@ export function usePRList({ client, loadPage, loadPages, onUnauthorized }: PRLis
       pagesRef.current += 1;
       setItems((prev) => (prev ? appendPage(prev, page.items) : page.items));
       setNextCursor(page.nextCursor);
+      setMoreError(null);
     } catch (err) {
       if (seq !== seqRef.current) {
         return;
@@ -170,7 +174,7 @@ export function usePRList({ client, loadPage, loadPages, onUnauthorized }: PRLis
         onUnauthorized();
         return;
       }
-      setError(gateErrorMessage(err));
+      setMoreError(gateErrorMessage(err));
     } finally {
       if (seq === seqRef.current) {
         settle();
@@ -178,5 +182,15 @@ export function usePRList({ client, loadPage, loadPages, onUnauthorized }: PRLis
     }
   }, [client, loadPage, nextCursor, onUnauthorized, settle]);
 
-  return { items, nextCursor, loading, loadingMore, error, policy, liveStatus, load, loadMore };
+  return {
+    items,
+    nextCursor,
+    loading,
+    loadingMore,
+    error: error ?? moreError,
+    policy,
+    liveStatus,
+    load,
+    loadMore,
+  };
 }

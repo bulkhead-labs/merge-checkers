@@ -272,6 +272,9 @@ export function prCause(detail: PRDetail, content: MatchedContent): string | nul
   return null;
 }
 
+/** When explainHold failed, or answered for another decision. */
+const RELEASE_NOT_KNOWN = "Couldn't check who can release it. Use Refresh.";
+
 /** One sentence on the PR page saying what happened or what is needed. */
 export function prSummarySentence(
   detail: PRDetail,
@@ -306,11 +309,11 @@ export function prSummarySentence(
   if (cause) {
     parts.push(`${capitalize(cause)}.`);
   }
-  const required =
-    explain && explain.decision_id === decision.decision_id
-      ? explain.release?.required_approvals
-      : undefined;
-  if (typeof required === "number" && required > 0) {
+  const scoped = explain?.decision_id === decision.decision_id ? explain : null;
+  const required = scoped?.release?.required_approvals;
+  if (!scoped) {
+    parts.push(RELEASE_NOT_KNOWN);
+  } else if (typeof required === "number" && required > 0) {
     parts.push(`Needs ${required} ${required === 1 ? "person" : "people"} to release it.`);
   } else {
     parts.push("A person with a key can release it.");
@@ -439,7 +442,7 @@ export function releasePanelState(
     default:
       return {
         state: "unknown",
-        text: "A person with a key can release it.",
+        text: scoped ? "A person with a key can release it." : RELEASE_NOT_KNOWN,
         button: { label: "Review and release", variant: "primary" },
       };
   }

@@ -81,9 +81,11 @@ export function HoldsScreen({
           </p>
         ) : null
       ) : items.length === 0 ? (
-        <div className="empty-state" data-testid={TEST_IDS.holdsEmpty}>
-          Nothing needs a release. New holds appear here.
-        </div>
+        error ? null : (
+          <div className="empty-state" data-testid={TEST_IDS.holdsEmpty}>
+            Nothing needs a release. New holds appear here.
+          </div>
+        )
       ) : (
         <>
           <ul className="pr-list" data-testid={TEST_IDS.holdsTable}>

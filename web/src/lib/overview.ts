@@ -382,9 +382,11 @@ export function setupView(input: SetupInput): SetupView {
     ? `${doneCount} of 5 done.${doctorCheckedAt ? ` Checked ${doctorCheckedAt}.` : ""}${
         optionalLeft.length > 0 ? ` Optional left: ${optionalLeft.join(", ")}.` : ""
       }`
-    : policy.kind === "ok" && policyErrorMessage
-      ? failedOptionalText(policyErrorMessage, `${doneCount} of 5 done.`)
-      : `${doneCount} of 5 done.`;
+    : policy.kind === "error"
+      ? failureText(policy.message)
+      : policyErrorMessage
+        ? failedOptionalText(policyErrorMessage, `${doneCount} of 5 done.`)
+        : `${doneCount} of 5 done.`;
 
   return { pending: false, doneCount, steps, optional, collapsed, summary, enforce };
 }
@@ -590,8 +592,15 @@ function aiHealthRow(input: HealthInput): HealthRowView {
       newest = event;
       break;
     }
+    if (llmChecks === null && check !== null) {
+      // A failed AI run can have no provider, so only the rules can tell.
+      break;
+    }
   }
   if (!newest) {
+    if (input.policy.kind === "loading") {
+      return { key: "ai", label, tone: "warning", text: "Checking…" };
+    }
     if (policyError) {
       return {
         key: "ai",

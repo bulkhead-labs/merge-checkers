@@ -421,7 +421,7 @@ export function AuditScreen({
         <div className="problem-banner" role="alert" data-testid={TEST_IDS.auditChainStatus}>
           {chainError}
         </div>
-      ) : chain ? (
+      ) : chain && !error ? (
         <p
           className={chain.kind === "full" ? "status-text chain-status" : "hint chain-status"}
           role="status"
@@ -438,9 +438,11 @@ export function AuditScreen({
           </p>
         ) : null
       ) : events.length === 0 ? (
-        <div className="empty-state" data-testid={TEST_IDS.auditEmpty}>
-          {EMPTY_AUDIT_MESSAGE}
-        </div>
+        error || chainError ? null : (
+          <div className="empty-state" data-testid={TEST_IDS.auditEmpty}>
+            {EMPTY_AUDIT_MESSAGE}
+          </div>
+        )
       ) : (
         <>
           <ul className="audit-list" data-testid={TEST_IDS.auditTable}>
@@ -543,6 +545,12 @@ export function handleAuditFailure(err: unknown, handlers: AuditFailureHandlers)
   handlers.onError(errorMessage(err));
 }
 
+/** One button's plain error; a failed chain check has its own warning. */
+interface AuditFailure {
+  action: AuditAction;
+  message: string;
+}
+
 export interface AuditPageProps {
   client: ApiClient;
   onUnauthorized: () => void;
@@ -555,8 +563,9 @@ export function AuditPage({ client, onUnauthorized }: AuditPageProps) {
   const [loading, setLoading] = useState(true);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [loadingNewer, setLoadingNewer] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [chainError, setChainError] = useState<string | null>(null);
+  // Newest first. A read starting clears nothing: only an answer can.
+  const [failures, setFailures] = useState<AuditFailure[]>([]);
+  const [chainFailed, setChainFailed] = useState<readonly AuditAction[]>([]);
   const namesSeq = useRef(0);
 
   const loadNames = useCallback(async () => {
@@ -582,29 +591,50 @@ export function AuditPage({ client, onUnauthorized }: AuditPageProps) {
     (err: unknown, action: AuditAction) => {
       handleAuditFailure(err, {
         onUnauthorized,
-        onChainInvalid: () => setChainError(CHAIN_INVALID_MESSAGE),
-        onError: () => setError(auditErrorMessage(err, action)),
+        onChainInvalid: () => {
+          setChainFailed((prev) => [action, ...prev.filter((item) => item !== action)]);
+          setFailures((prev) => prev.filter((item) => item.action !== action));
+        },
+        onError: () =>
+          setFailures((prev) => [
+            { action, message: auditErrorMessage(err, action) },
+            ...prev.filter((item) => item.action !== action),
+          ]),
       });
     },
     [onUnauthorized],
   );
 
+  /**
+   * Refresh starts the page over, so it clears every plain error. The server
+   * checks only the events it returns, so one button's answer says nothing
+   * about the events another button couldn't show: each chain warning stays
+   * until the same button succeeds. After a Refresh, Load older can ask for
+   * newer events than the ones that failed, so its warning can end before
+   * those are read; the read that reaches them brings it back.
+   */
+  const handleSuccess = useCallback((action: AuditAction) => {
+    setFailures((prev) =>
+      action === "refresh" ? [] : prev.filter((item) => item.action !== action),
+    );
+    setChainFailed((prev) => prev.filter((item) => item !== action));
+  }, []);
+
   const load = useCallback(async () => {
     setLoading(true);
-    setError(null);
-    setChainError(null);
     void loadNames();
     try {
       const probe = await loadEventsPage(client, 0, 1);
       const query = initialPageQuery(probe.head);
       const page = await loadEventsPage(client, query.after, query.limit);
       setData((prev) => replaceWithNewestPage(prev, probe.head, page));
+      handleSuccess("refresh");
     } catch (err) {
       handleFailure(err, "refresh");
     } finally {
       setLoading(false);
     }
-  }, [client, handleFailure, loadNames]);
+  }, [client, handleFailure, handleSuccess, loadNames]);
 
   useEffect(() => {
     void load();
@@ -620,17 +650,16 @@ export function AuditPage({ client, onUnauthorized }: AuditPageProps) {
       return;
     }
     setLoadingOlder(true);
-    setError(null);
-    setChainError(null);
     try {
       const page = await loadEventsPage(client, query.after, query.limit);
       setData((prev) => mergeAuditPage(prev, page));
+      handleSuccess("older");
     } catch (err) {
       handleFailure(err, "older");
     } finally {
       setLoadingOlder(false);
     }
-  }, [client, events, handleFailure, loading, loadingNewer, loadingOlder]);
+  }, [client, events, handleFailure, handleSuccess, loading, loadingNewer, loadingOlder]);
 
   const loadNewer = useCallback(async () => {
     if (loading || loadingOlder || loadingNewer || events === null) {
@@ -642,17 +671,16 @@ export function AuditPage({ client, onUnauthorized }: AuditPageProps) {
     }
     const query = newerPageQuery(last);
     setLoadingNewer(true);
-    setError(null);
-    setChainError(null);
     try {
       const page = await loadEventsPage(client, query.after, query.limit);
       setData((prev) => mergeAuditPage(prev, page));
+      handleSuccess("newer");
     } catch (err) {
       handleFailure(err, "newer");
     } finally {
       setLoadingNewer(false);
     }
-  }, [client, events, handleFailure, loading, loadingNewer, loadingOlder]);
+  }, [client, events, handleFailure, handleSuccess, loading, loadingNewer, loadingOlder]);
 
   return (
     <AuditScreen
@@ -661,8 +689,8 @@ export function AuditPage({ client, onUnauthorized }: AuditPageProps) {
       loading={loading}
       loadingOlder={loadingOlder}
       loadingNewer={loadingNewer}
-      error={error}
-      chainError={chainError}
+      error={failures[0]?.message ?? null}
+      chainError={chainFailed.length > 0 ? CHAIN_INVALID_MESSAGE : null}
       context={context}
       onRefresh={() => void load()}
       onLoadOlder={() => void loadOlder()}

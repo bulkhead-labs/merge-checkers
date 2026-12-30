@@ -218,9 +218,12 @@ export function SetupScreen({
           <p>Five steps to protect your organization&apos;s pull requests.</p>
         </div>
       </header>
-      <div data-testid={TEST_IDS.setupSteps}>
-        <Stepper steps={steps} />
-      </div>
+      {policyState.kind === "loaded" || policyState.kind === "empty" ? (
+        // Only the policy says which step is next.
+        <div data-testid={TEST_IDS.setupSteps}>
+          <Stepper steps={steps} />
+        </div>
+      ) : null}
 
       {staleNotice ? (
         <Callout tone="warning" role="status" testId={TEST_IDS.setupStale}>

@@ -50,6 +50,7 @@ describe("S-59-1 my keys screen", () => {
             revoked_at: "2026-12-21T01:02:03Z",
           }),
         ]}
+        policy={null}
         loading={false}
         error={null}
         now={NOW}
@@ -259,6 +260,68 @@ describe("S-276-2 and S-276-3 My keys page", () => {
     expect(pathname()).toBe(`/proposals/${NEXT}`);
   });
 
+  it("S-331-4 never calls a key usable before the rules answered", async () => {
+    const refused = credential({ backup_eligible: true });
+    await gate.open("/keys");
+    await gate.request("/keys").json({ items: [refused] });
+    expect(gate.text).not.toContain("Usable now");
+    await gate.request("/policy").problem(500, "internal");
+    expect(gate.text).not.toContain("Usable now");
+    expect(gate.text).toContain("Couldn't check the release rules.");
+  });
+
+  it("S-331-4 keeps a failed key list apart from a failed Add", async () => {
+    await gate.open("/keys");
+    await gate.request("/keys").json({ items: [] });
+    await gate.request("/policy").json(rules);
+    await clickId(TEST_IDS.keysRefreshButton);
+    await gate.request("/keys").problem(500, "internal");
+    await clickId(TEST_IDS.keysAddButton);
+    await gate.request("/proposals", "POST").problem(403, "forbidden");
+    expect(gate.text).toContain("problem internal");
+    expect(gate.text).toContain("problem forbidden");
+    expect(byTestId(gate.page, TEST_IDS.keysEmpty)).toBeNull();
+  });
+
+  it("S-331-4 says nothing about using a key once the key list failed, until a retry succeeds", async () => {
+    const items = [credential(), credential({ credential_id: "Later", usable_after: "2026-12-29T12:00:00Z" })];
+    const claims = /Usable now|Not yet usable|at least two keys/;
+    const revoke = () => byTestId(gate.page, TEST_IDS.keysRevokeButton)!.hasAttribute("disabled");
+    await gate.open("/keys");
+    await gate.request("/keys").json({ items });
+    await gate.request("/policy").json(rules);
+    expect(gate.text).toContain("Usable now");
+    expect(gate.text).toContain("Not yet usable until");
+    expect(revoke()).toBe(false);
+    // The question is opened while Refresh runs, so the key list it used may be out of date.
+    await clickId(TEST_IDS.keysRefreshButton);
+    await clickId(TEST_IDS.keysRevokeButton);
+    expect(dialogText()).toContain("This is your last usable key.");
+    await gate.request("/policy").json(rules);
+    await gate.request("/keys").problem(500, "internal");
+    expect(dialogText()).toBeNull();
+    expect(gate.text).not.toMatch(claims);
+    expect(revoke()).toBe(true);
+    await clickId(TEST_IDS.keysRefreshButton);
+    await gate.request("/policy").json(rules);
+    expect(gate.text).not.toMatch(claims);
+    expect(revoke()).toBe(true);
+    await gate.request("/keys").json({ items });
+    expect(gate.text).toContain("Usable now");
+    expect(revoke()).toBe(false);
+  });
+
+  it("S-331-4 corrects an open question when the rules fail", async () => {
+    await gate.open("/keys");
+    await gate.request("/keys").json({ items: [credential()] });
+    await gate.request("/policy").json(rules);
+    await clickId(TEST_IDS.keysRefreshButton);
+    await clickId(TEST_IDS.keysRevokeButton);
+    expect(dialogText()).toContain("This is your last usable key.");
+    await gate.request("/policy").problem(500, "internal");
+    expect(dialogText()).toContain("This is your only active key.");
+  });
+
   it("tells members that an admin must approve, and how long a new key waits", () => {
     const waits = { ...rules, policy: { ...rules.policy, governance: {} } };
     const none = { ...rules, policy: { ...rules.policy, governance: { enrollment_delay_seconds: 0 } } };
@@ -355,5 +418,17 @@ describe("S-276-2 and S-276-3 My keys page", () => {
     await clickId(TEST_IDS.keysRevokeButton);
     expect(dialogText()).toBeNull();
     expect(gate.waiting("/keys/Main/revoke", "POST")).toHaveLength(1);
+  });
+
+  it("S-331-4 doesn't say the rules failed while they load, and ends that question when they arrive", async () => {
+    await gate.open("/keys");
+    const items = [credential({ credential_id: "Main" }), credential({ credential_id: "Other" })];
+    await gate.request("/keys").json({ items });
+    await clickId(TEST_IDS.keysRevokeButton);
+    expect(dialogText()).toContain("This page doesn't have the release rules, so it can't tell");
+    expect(dialogText()).not.toContain("didn't load");
+    await gate.request("/policy").json(rules);
+    expect(dialogText()).toBeNull();
+    expect(gate.waiting("/keys/Main/revoke", "POST")).toHaveLength(0);
   });
 });

@@ -381,6 +381,16 @@ describe("S-259-8 setup screen render states", () => {
     expect(result).toMatchObject({ kind: "done", repo: "acme/new" });
   });
 
+  it("S-331-4 marks no step as next before the policy answered, or after it failed", () => {
+    const marked = [TEST_IDS.setupSteps, 'aria-current="step"', "Connect a repo and sign"];
+    for (const policyState of [{ kind: "loading" }, { kind: "error", message: "Down." }] as const) {
+      const html = render({ policyState });
+      expect(marked.filter((words) => html.includes(words))).toEqual([]);
+    }
+    const loaded = render();
+    expect(marked.filter((words) => loaded.includes(words))).toEqual(marked);
+  });
+
   it("shows the setup screen id only once the policy loaded or is a loaded empty state (S-304-1)", () => {
     const loading = render({ policyState: { kind: "loading" } });
     expect(loading).toContain(`data-testid="${TEST_IDS.setupLoading}"`);
