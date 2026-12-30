@@ -58,23 +58,23 @@ function rowCase(kind: string, name: string) {
 }
 
 describe("the read-facts check fails when it should", () => {
-  it("S-331-1 names Policy, the proposals read and its sentence when a failure looks empty", async () => {
+  it("S-331-1 names Rules, the proposals read and its sentence when a failure looks empty", async () => {
     const { row, facts } = rowCase("policy", "no proposals");
     expect(await readFactProblems(row, facts)).toEqual([]);
     undone.proposals = true;
     expect(await readFactProblems(row, facts)).toContain(
-      'Policy (/policy), case "no proposals", GET /proposals, 500 on first load: says "No proposals recorded yet."',
+      'Rules (/policy), case "no proposals", GET /proposals, 500 on first load: says "No proposals recorded yet."',
     );
   });
 
-  it("S-331-2 names Overview, each read and its sentence when a failure looks empty", async () => {
+  it("S-331-2 names Home, each read and its sentence when a failure looks empty", async () => {
     const { row, facts } = rowCase("home", "empty");
     expect(await readFactProblems(row, facts)).toEqual([]);
     undone.optional = true;
     const problems = await readFactProblems(row, facts);
     for (const read of ["/people", "/keys"]) {
       expect(problems).toContain(
-        `Overview (/), case "empty", GET ${read}, 500 on first load: says "Optional left"`,
+        `Home (/), case "empty", GET ${read}, 500 on first load: says "Optional left"`,
       );
     }
   });

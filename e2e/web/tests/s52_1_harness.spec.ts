@@ -1,6 +1,7 @@
 import { test, expect } from "playwright/test";
 
 import { expectScreenFits } from "./support/overflow";
+import { expectNavInView } from "./support/ui";
 
 // S-52-1: the Playwright harness runs against the real stack started by the Go
 // e2e test. It receives only the non-secret loopback app URL, never tokens,
@@ -342,20 +343,24 @@ test("S-52-1 Playwright harness loads the real stack UI with security headers", 
       loaded: page.getByTestId("holds-table"),
     });
 
-    // Person menu closes on navigation, Escape and outside pointer down.
-    const menu = page.locator("details.person-menu");
-    await menu.locator("summary").click();
-    expect(await menu.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(true);
-    await menu.getByTestId("my-keys-link").click();
+    // S-363-1: the menu's names, and My keys in plain view at 390 px.
+    expect(await page.getByTestId("app-nav").locator("a").allInnerTexts()).toEqual([
+      "Home",
+      "Pull requests",
+      "Rules",
+      "People",
+      "Status",
+      "Activity log",
+    ]);
+    await expect(page.getByRole("group", { name: "Gate" }).getByRole("link")).toHaveText([
+      "Status",
+      "Activity log",
+    ]);
+    await expectNavInView(page);
+    await page.getByTestId("my-keys-link").click();
     await expect(page).toHaveURL(new URL("/keys", parsed).toString());
-    expect(await menu.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(false);
     await expect(page.getByTestId("keys-empty")).toBeVisible({ timeout: 15_000 });
-    await menu.locator("summary").click();
-    await page.keyboard.press("Escape");
-    expect(await menu.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(false);
-    await menu.locator("summary").click();
-    await page.locator(".app-main").click({ position: { x: 5, y: 5 } });
-    expect(await menu.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(false);
+    await expect(page.locator('.app-rail [aria-current="page"]')).toHaveText("My keys");
 
     // B3: the policy editor error summary stacks its message above the list
     // at narrow width instead of splitting into two flex columns.

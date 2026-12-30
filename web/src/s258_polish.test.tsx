@@ -33,7 +33,7 @@ describe("S-258-11 polish CSS and markup", () => {
     );
   });
 
-  it("keeps the Edit policy button look and the nav wrap without clipping", () => {
+  it("keeps the Edit rules button look and the nav wrap without clipping", () => {
     const policy = read("screens/Policy.tsx");
     expect(policy).toContain(
       'className="button button-secondary" data-testid={TEST_IDS.policyEditLink}',

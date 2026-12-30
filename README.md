@@ -206,9 +206,9 @@ What it seeds through the real product paths:
   App installation, a `checks:read` observer App and the `merge-checkers/main`
   ruleset for exact `refs/heads/main` with branch deletion and force pushes
   blocked, the check pinned to the dev App id and an empty bypass list, so
-  Posture shows no problem for `acme/storefront`. A playground created before
+  Status shows no problem for `acme/storefront`. A playground created before
   the ruleset gained branch deletion and force-push rules keeps its old
-  ruleset, so Posture shows a problem until you reset with
+  ruleset, so Status shows a problem until you reset with
   `./bin/mc play --name NAME --fresh`.
 - A one-time bootstrap invite, issued as a setup code and link for alice
   (shown once, expires after 15 minutes; the link fills in the code and removes
@@ -228,15 +228,15 @@ What it seeds through the real product paths:
   locally" edits `README.md` and is approved (signer success, left open and
   mergeable). Bob tries to merge PR #1 while it is held and GitHub refuses
   (HTTP 405).
-- It waits for you to start and sign the release for PR #1 in the UI (Holds ->
-  PR #1 -> Review and release, or Overview -> Needs you). It creates no
-  release request; the decision passes, the signer posts success, and `mc play`
+- It waits for you to start and sign the release for PR #1 in the UI
+  (Pull requests -> PR #1 -> Review and release, or Home -> Needs you). It creates
+  no release request; the decision passes, the signer posts success, and `mc play`
   merges PR #1 (HTTP 200).
 - Then it proposes one policy change through the API: add the AI review check
   `first-check` using the production prompt on the loopback dev fake model
   (scripted default `pass` verdict that passes everything except the login PR,
   not a real model; script `.mc/play/play-model-script.json`, mode 0600) and
-  set the pass threshold to 2. The change appears under Overview -> Needs you;
+  set the pass threshold to 2. The change appears under Home -> Needs you;
   the terminal prints its `approve_url`. Review it and sign it: you see exactly
   what changes and where code will be sent.
 - After the AI review check applies, it pushes and opens PR #3 "Speed up login"
@@ -250,28 +250,28 @@ What it seeds through the real product paths:
   yet on the release list, or ready. Then in People you click Allow to release
   on her row and sign. `mc play` pushes and opens PR #4 "Deploy every night"
   (held by `ci-workflow-edits`, `first-check` passes), and in step 11 Carol
-  opens PR #4 from Holds, starts the release and signs; `mc play` merges PR #4
+  opens PR #4 from Pull requests, starts the release and signs; `mc play` merges PR #4
   and prints Step 11 naming her as the releaser (any allowed person's release
   counts). It never creates a release request or signs for you.
 - It prints the closing line for steps 1 to 11 (PR #4 is described from the
   merge itself: released and merged, or merged without a release) and
-  `Step 12: open Audit`, which you check in the browser: Audit shows the whole
+  `Step 12: open Activity log`, which you check in the browser: it shows the whole
   log in words, including
-  carol signing the release of `storefront #4`, and Posture shows no problem
+  carol signing the release of `storefront #4`, and Status shows no problem
   for `acme/storefront`.
 
 The 12-step walkthrough, with what to do, what you should see and what to say
 at each step, is in [`docs/demo.md`](docs/demo.md). In short: open the setup
 link and enroll a real passkey; on Setup connect `storefront` and sign the
 starter rules; watch Pull requests and Needs release fill in live with PR #1
-(held) and PR #2 (approved) without a reload; open Holds and the PR detail for
+(held) and PR #2 (approved) without a reload; open Needs release and the PR detail for
 PR #1, start the release and sign it; review the AI review check change under
-Overview -> Needs you; see PR #3 held by the AI check with its finding on the
+Home -> Needs you; see PR #3 held by the AI check with its finding on the
 line that skips the password check, and leave it unreleased; in People add
 carol, sign, invite her and enroll her in a second browser profile with a
 key, then Allow to release; PR #4 is held, Carol releases it from Needs
-release, and `mc play` merges it; open My keys, Audit for the whole log in
-words and Posture for no problem.
+release, and `mc play` merges it; open My keys, Activity log for the whole
+log in words and Status for no problem.
 
 Progress lines appear in the terminal as events are recorded, and `mc play`
 stays running until Ctrl-C. `mc play` prints an `ssh -N -L` command for showing
@@ -328,7 +328,7 @@ rules as `mc dev`/`mc demo`). From a checkout, run it as `./bin/mc play ...`.
   and the AI review check proposal is created by `mc play` through the API, so
   an expired or superseded AI proposal is rebuilt by `mc play` from the
   current policy (there is nothing to start again in the UI; approve the new
-  one under Overview -> Needs you). The state file is version 3.
+  one under Home -> Needs you). The state file is version 3.
 - A playground with a saved state file from an older version (including the old
   `local/app` world) is refused before anything is written or started: stop it
   and run `./bin/mc play --name NAME --fresh`; nothing is deleted without `--fresh`.

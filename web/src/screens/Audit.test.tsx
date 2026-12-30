@@ -187,7 +187,7 @@ describe("S-124-3 Audit screen", () => {
     expect(loading).toContain(`data-testid="${TEST_IDS.auditLoading}"`);
     expect(loading).not.toContain(`data-testid="${TEST_IDS.audit}"`);
     expect(loading).not.toContain(`data-testid="${TEST_IDS.statusBanner}"`);
-    expect(loading).toContain("Loading event log…");
+    expect(loading).toContain("Loading the activity log…");
     expect(loading).toContain("Refreshing…");
     expect(loading).not.toContain(`data-testid="${TEST_IDS.auditTable}"`);
     expect(loading).not.toContain(`data-testid="${TEST_IDS.auditChainStatus}"`);

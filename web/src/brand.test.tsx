@@ -363,13 +363,13 @@ const SESSION = {
 };
 
 describe("S-257-3 shell", () => {
-  it("renders the wide/narrow rail markup with Overview, Pull requests, People, Policy, Posture and Audit only", () => {
+  it("renders the wide/narrow rail markup with Home, Pull requests, Rules, People, Status and Activity log only", () => {
     const html = renderToStaticMarkup(
       <AppShell session={SESSION} currentPath="/holds">
         <p>content</p>
       </AppShell>,
     );
-    expect(html).toContain("Overview");
+    expect(html).toContain("Home");
     expect(html).toContain('href="/"');
     expect(html).toContain("Pull requests");
     expect(html).toContain('href="/holds"');
@@ -378,14 +378,15 @@ describe("S-257-3 shell", () => {
     expect(html).toContain('href="/policy"');
     expect(html).toContain('href="/posture"');
     expect(html).toContain('href="/audit"');
-    expect(html).toContain(">Overview<");
-    expect(html).toContain(">People<");
+    for (const old of ["Overview", "Policy", "Posture", "Audit"]) {
+      expect(html).not.toContain(old);
+    }
     expect(html.indexOf('href="/"')).toBeLessThan(html.indexOf('href="/holds"'));
-    expect(html.indexOf('href="/holds"')).toBeLessThan(html.indexOf('href="/people"'));
-    expect(html.indexOf('href="/people"')).toBeLessThan(html.indexOf('href="/policy"'));
+    expect(html.indexOf('href="/holds"')).toBeLessThan(html.indexOf('href="/policy"'));
+    expect(html.indexOf('href="/policy"')).toBeLessThan(html.indexOf('href="/people"'));
     expect(html).toContain('aria-current="page"');
     expect(html).toContain("My keys");
-    expect(html).toContain(TEST_IDS.personMenu);
+    expect(html).toContain(TEST_IDS.accountMenu);
     expect(html).toContain(TEST_IDS.signedInUser);
     expect(html).not.toMatch(/\sstyle=/i);
   });
@@ -411,7 +412,7 @@ describe("S-257-3 shell", () => {
     expect(remote).not.toContain("Local");
   });
 
-  it("shows no person menu or Local badge on public routes", () => {
+  it("shows no account links or Local badge on public routes", () => {
     const html = renderToStaticMarkup(
       <AppShell session={null} hostname="localhost">
         <p>sign in</p>
@@ -419,7 +420,7 @@ describe("S-257-3 shell", () => {
     );
     expect(html).toContain("<h1>Merge Checkers</h1>");
     expect(html).toContain(TEST_IDS.localBadge);
-    expect(html).not.toContain(TEST_IDS.personMenu);
+    expect(html).not.toContain(TEST_IDS.accountMenu);
     expect(html).not.toContain("Pull requests");
   });
 });

@@ -838,7 +838,7 @@ describe("S-259-11d Overview health and activity on screen", () => {
     expect(html).not.toContain("<b>carol</b>");
     expect(html).toContain("A person linked GitHub");
     expect(html).toContain("A key of alice sent an old counter. It may have been copied.");
-    expect(html).toContain("Open audit log");
+    expect(html).toContain("Open activity log");
     expect(html).toContain('href="/audit"');
 
     const noRows = renderToStaticMarkup(

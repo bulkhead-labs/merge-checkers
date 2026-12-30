@@ -26,7 +26,6 @@ import {
 import type { WebAuthnClient } from "../auth/webauthn";
 import { ChangePeople } from "../components/ChangePeople";
 import { CopyField } from "../components/CopyField";
-import { Details } from "../components/Details";
 import { FieldList } from "../components/FieldList";
 import { Link } from "../components/Link";
 import { LiveStatus } from "../components/LiveStatus";
@@ -34,6 +33,7 @@ import { ProblemBanner } from "../components/ProblemBanner";
 import { SignPanel } from "../components/SignPanel";
 import { StarterSummary } from "../components/StarterSummary";
 import { StatusBadge } from "../components/StatusBadge";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { TextBlock } from "../components/TextBlock";
 import { matchStarterChange } from "../policy/setup";
 import { personName } from "../lib/prwords";
@@ -752,7 +752,7 @@ export function ProposalScreen({
     >
       <div className="screen-heading">
         <div>
-          <h2 id="proposal-title">Proposal approval</h2>
+          <h2 id="proposal-title">Approve a change</h2>
         </div>
         <div className="screen-actions">
           {liveSlot}
@@ -1032,7 +1032,7 @@ function LoadedProposal({
                 Action type: <span className="mono">{actionType}</span>
               </span>
               {actionType === "policy.change" ? (
-                <Link to="/policy">View policy</Link>
+                <Link to="/policy">View rules</Link>
               ) : null}
             </div>
             <ChangePeople
@@ -1165,7 +1165,7 @@ function LoadedProposal({
             />
           </section>
 
-          <Details summary="Technical details">
+          <TechnicalDetails>
             <FieldList
               fields={[
                 { label: "Proposal", value: proposal.proposal_id, mono: true },
@@ -1197,7 +1197,7 @@ function LoadedProposal({
                 </table>
               </div>
             ) : null}
-          </Details>
+          </TechnicalDetails>
         </div>
 
         <SignPanel

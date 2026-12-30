@@ -309,7 +309,7 @@ describe("S-125-3 policy editor screen", () => {
     expect(loading).toContain(`data-testid="${TEST_IDS.policyEditLoading}"`);
     expect(loading).not.toContain(`data-testid="${TEST_IDS.policyEdit}"`);
     expect(loading).not.toContain(`data-testid="${TEST_IDS.statusBanner}"`);
-    expect(loading).toContain("Loading policy editor");
+    expect(loading).toContain("Loading the rules editor");
     expect(loading).not.toContain(`data-testid="${TEST_IDS.policyEditForm}"`);
 
     const empty = renderToStaticMarkup(

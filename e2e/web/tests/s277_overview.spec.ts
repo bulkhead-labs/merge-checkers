@@ -14,6 +14,7 @@ import {
   appOrigin,
   approveReleaseSuccess,
   newHuman,
+  openTechnicalDetails,
   signIn,
   signOut,
   startRelease,
@@ -59,7 +60,7 @@ function problem500(): { status: number; contentType: string; body: string } {
 }
 
 async function openOverview(page: import("playwright").Page): Promise<void> {
-  await page.getByTestId("app-nav").getByRole("link", { name: "Overview" }).click();
+  await page.getByTestId("app-nav").getByRole("link", { name: "Home" }).click();
   await expect(page.getByTestId("overview")).toBeVisible({ timeout: 15_000 });
   expect(new URL(page.url()).pathname).toBe("/");
 }
@@ -103,6 +104,7 @@ test("S-259-11g Overview on the real stack", async ({ browser }) => {
       await expectOverviewFitsAtBothWidths(page, "fresh overview");
 
       await page.goto(appOrigin() + "/policy", { waitUntil: "domcontentloaded" });
+      await openTechnicalDetails(page);
       await expect(page.getByTestId("policy-hash")).toBeVisible({ timeout: 15_000 });
       const policySummary = page.getByTestId("policy-summary");
       await expect(policySummary).toContainText("Workflow edits are held.", { timeout: 15_000 });
@@ -112,6 +114,7 @@ test("S-259-11g Overview on the real stack", async ({ browser }) => {
       await expectFitsInBothThemes(page, "policy summary", page.getByTestId("policy"));
 
       await page.goto(appOrigin() + "/posture", { waitUntil: "domcontentloaded" });
+      await openTechnicalDetails(page);
       await expect(page.getByTestId("posture-policy-version")).toBeVisible({ timeout: 15_000 });
       const freshStatus = page.getByTestId("posture-repo-status").first();
       await expect(freshStatus).toContainText("Not enforcing yet", { timeout: 20_000 });
@@ -238,6 +241,7 @@ test("S-259-11g Overview on the real stack", async ({ browser }) => {
       await page.unrouteAll({ behavior: "wait" });
 
       await page.goto(appOrigin() + "/posture", { waitUntil: "domcontentloaded" });
+      await openTechnicalDetails(page);
       await expect(page.getByTestId("posture-policy-version")).toBeVisible({ timeout: 15_000 });
       const postureStatus = page.getByTestId("posture-repo-status").first();
       await expect(postureStatus).toContainText(
@@ -250,6 +254,7 @@ test("S-259-11g Overview on the real stack", async ({ browser }) => {
       await expectFitsInBothThemes(page, "posture with a problem", page.getByTestId("posture"));
 
       await page.goto(appOrigin() + "/policy", { waitUntil: "domcontentloaded" });
+      await openTechnicalDetails(page);
       await expect(page.getByTestId("policy-hash")).toBeVisible({ timeout: 15_000 });
       await expectFitsInBothThemes(page, "policy after enforce", page.getByTestId("policy"));
       await openOverview(page);

@@ -1,6 +1,13 @@
+import { formatTimestamp } from "../lib/keystate";
+
 /** Option A key labels: what the gate actually knows about a credential. */
 export function backupKind(backupEligible: boolean): string {
   return backupEligible ? "Synced passkey" : "Hardware or device key";
+}
+
+/** Tells one person's keys apart without the credential id. */
+export function keyLabel(key: { backup_eligible: boolean; enrolled_at: string }): string {
+  return `${backupKind(key.backup_eligible)}, added ${formatTimestamp(key.enrolled_at)}`;
 }
 
 export interface KeyTypeProps {

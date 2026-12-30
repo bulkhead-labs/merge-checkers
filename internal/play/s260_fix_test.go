@@ -689,7 +689,7 @@ func TestS_260_14_OutcomeLinesFollowEvents(t *testing.T) {
 		out := runPlayThroughTail(t, app, dir)
 		for _, want := range []string{
 			"Demo steps 1 to 11 are complete:",
-			"Step 12: open Audit",
+			"Step 12: open Activity log",
 			"PR #1 was merged without a release",
 			"PR #2 is approved",
 			"PR #3 was released by a person",
@@ -867,7 +867,7 @@ func TestS_260_18_CompletionLinesUseTheCurrentDecision(t *testing.T) {
 	out := runPlayThroughTail(t, app, dir)
 	for _, want := range []string{
 		"Demo steps 1 to 11 are complete:",
-		"Step 12: open Audit",
+		"Step 12: open Activity log",
 		"PR #1 was merged without a release",
 		"PR #2 is approved",
 		"PR #2 was approved",

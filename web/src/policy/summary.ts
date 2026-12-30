@@ -313,6 +313,14 @@ function repoLine(repos: string[]): SummaryLine {
   return { segments };
 }
 
+/** Whether the rules limit which key models count; the ids are technical details. */
+export function keyModelsLine(aaguids: readonly string[]): string {
+  if (aaguids.length === 0) return "Any (no list of allowed models)";
+  return aaguids.length === 1
+    ? "Only the 1 model listed under Technical details"
+    : `Only the ${aaguids.length} models listed under Technical details`;
+}
+
 /**
  * Plain-words summary of a policy. Returns only the warning when the policy
  * does not validate (or the document is malformed), so a guess is never shown
@@ -351,7 +359,7 @@ export function policySummary(
     lines.push({
       segments: [
         text("This is what the gate decides. "),
-        { link: { to: "/posture", label: "Posture" } },
+        { link: { to: "/posture", label: "Status" } },
         text(" shows whether GitHub enforces it."),
       ],
     });

@@ -134,7 +134,7 @@ Policy, people and keys should change only through a proposal that admins read i
   returns 1 when `person_add_rounds` is omitted (one approval round covers
   person, roles and one first-key invite) and the explicit 2 for two rounds;
   policydiff reports 1→2 as tightening, 2→1 as loosening and omitted→1
-  neutral. The policy editor round-trips the field so an unrelated edit cannot
+  neutral. Edit rules round-trips the field so an unrelated edit cannot
   silently drop two-round teams to one.
 
 ### API

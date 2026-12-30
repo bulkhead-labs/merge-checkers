@@ -144,6 +144,15 @@ export function lastKeyWarning(
   return waiting.length > 0 ? null : warn("last-waiting");
 }
 
+/** The exact time in UTC, with milliseconds when there are any. */
+export function formatTimestamp(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return date.toISOString().replace(".000Z", "Z");
+}
+
 /** A time to the minute in UTC, for sentences and badges. */
 export function formatWhen(value: string): string {
   const date = new Date(value);

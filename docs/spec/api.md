@@ -379,7 +379,7 @@ negotiated.
   stream slot: with the stream cap full, JSON still returns 200. Records are
   the same verified `EventRecord`s the stream sends, built by the same
   `ListEvents`.
-- **UI `/audit` view:** the Audit screen is read-only and uses only this JSON
+- **UI `/audit` view:** the Activity log screen is read-only and uses only this JSON
   page form (no SSE, no new endpoint or operation). It probes
   `after=0&limit=1` for `head`, loads the newest page
   `after=max(head-100,0)&limit=100` newest first, pages older with

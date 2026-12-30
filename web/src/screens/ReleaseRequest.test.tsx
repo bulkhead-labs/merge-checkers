@@ -268,7 +268,7 @@ describe("S-258-5 signing panel states and signers", () => {
     expect(panelTable).not.toContain("Credential ID");
     expect(panelTable).not.toContain("CredentialIdOne");
     expect(panelTable).not.toContain(PERSON_ID);
-    expect(html).toContain('<details class="details">');
+    expect(html).toContain('<details class="details technical-details" data-testid="technical-details">');
     expect(html).toContain("Technical details");
     expect(html).toContain("CredentialIdOne");
     expect(html).toContain(PERSON_ID);

@@ -20,6 +20,7 @@ import { FieldList } from "../components/FieldList";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { ReleasePanel } from "../components/ReleasePanel";
 import { StatusBadge } from "../components/StatusBadge";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { TextBlock } from "../components/TextBlock";
 import { parseDiff, placeFindings, visibleDiffLimit } from "../lib/diff";
 import { LIVE_REQUEST_TIMEOUT_MS, useEvents } from "../lib/useEvents";
@@ -470,7 +471,7 @@ function LoadedPRDetail({
         ) : null}
       </section>
 
-      <Details summary="Technical details" testId="pr-technical-details">
+      <TechnicalDetails testId="pr-technical-details">
         <div className="summary-grid">
           {decision ? (
             <FieldList
@@ -724,7 +725,7 @@ function LoadedPRDetail({
             <p className="status-text">No decision yet.</p>
           )}
         </section>
-      </Details>
+      </TechnicalDetails>
     </>
   );
 }

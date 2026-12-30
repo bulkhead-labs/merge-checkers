@@ -780,7 +780,7 @@ func TestS_123_3_PlayJourneyAndLifecycle(t *testing.T) {
 	waitOutputContains(t, resumed1, "Step 9 complete", 90*time.Second)
 	waitOutputContains(t, resumed2, "Step 11 complete", 90*time.Second)
 	waitOutputContains(t, resumed2, "Demo steps 1 to 11 are complete", 90*time.Second)
-	waitOutputContains(t, resumed2, "Step 12: open Audit", 90*time.Second)
+	waitOutputContains(t, resumed2, "Step 12: open Activity log", 90*time.Second)
 	snap1 := resumed1.out.snapshot()
 	snap2 := resumed2.out.snapshot()
 	for name, got := range map[string]playSnap{"resumed1": snap1, "resumed2": snap2} {
@@ -970,7 +970,7 @@ func TestS_123_3_PlayJourneyAndLifecycle(t *testing.T) {
 		"Step 11 complete: PR #4 was released by carol and merged",
 		"Demo steps 1 to 11 are complete:",
 		"PR #4 was released and merged",
-		"Step 12: open Audit",
+		"Step 12: open Activity log",
 	} {
 		if !strings.Contains(stdout2, want) {
 			t.Errorf("second resumed stdout missing %q\n%s", want, scrubS123(resumed2, snap))
@@ -1044,7 +1044,7 @@ func TestS_123_3_PlayJourneyAndLifecycle(t *testing.T) {
 		}
 	})
 	waitOutputContains(t, resumed, "Demo steps 1 to 11 are complete", 120*time.Second)
-	waitOutputContains(t, resumed, "Step 12: open Audit", 30*time.Second)
+	waitOutputContains(t, resumed, "Step 12: open Activity log", 30*time.Second)
 	resumedStdout, resumedStderr := resumed.out.text()
 	if !strings.Contains(resumedStdout, "Resuming playground stack") {
 		t.Errorf("resumed mc play did not print resume line:\n%s", scrubS123(resumed, resumed.out.snapshot()))

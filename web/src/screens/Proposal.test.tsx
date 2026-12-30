@@ -1709,7 +1709,7 @@ describe("S-258-5 proposal signing panel", () => {
     expect(panelTable).toContain("Signed at");
     expect(panelTable).not.toContain("Credential ID");
     expect(panelTable).not.toContain(PERSON_ID);
-    expect(html).toContain('<details class="details">');
+    expect(html).toContain('<details class="details technical-details" data-testid="technical-details">');
     expect(html).toContain("Technical details");
     expect(html).toContain("CredentialIdOne");
     expect(html).toContain(PERSON_ID);

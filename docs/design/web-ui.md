@@ -66,34 +66,48 @@ licence texts under `/assets/licenses/`, and `internal/webui/handler.go`
 serves `.woff2` as `font/woff2` with the existing immutable `assets/` caching;
 the content policy stays `default-src 'self'; frame-ancestors 'none'`.
 `AppShell` renders a 208 px left rail on wide screens and a top bar on narrow
-ones with Overview (`/`, current on `/`), one Pull requests item (`/holds`,
-current on `/holds`, `/prs`, `/prs/*` and `/release-requests/*`; the nav
-wraps without clipping focus rings at 390 px and has no count badges),
-People, Policy, Posture and Audit, the org line when the session carries one, My keys
-and (for admins) Setup in the person menu (which closes on navigation, Escape
-and an outside click), and a Local label on `localhost`; the narrow shell grid
+ones. The menu has Home (`/`), Pull requests (`/holds`, also current on
+`/prs`, `/prs/*` and `/release-requests/*`), Rules (`/policy`, also current on
+`/policy/edit` and `/proposals/*`) and People (`/people`), then a group
+labelled "Gate" with Status (`/posture`) and Activity log (`/audit`). It has
+no count badges. Each item has a decorative icon (`NavIcon`, inline SVG,
+`aria-hidden`) on wide screens only. For a signed-in person the shell also has
+the org line when the session carries one, their login, and an "Account" nav of
+plain links: My keys and, for admins, Setup, then the Sign out button. None of
+them needs a menu to open. They sit at the bottom of the rail, or above the menu
+in the narrow top bar. The shell also shows a Local label on
+`localhost`. Below 960 px the bar wraps, every link stays in view with its
+whole focus ring at 390x844, and "Gate" stays as a small label before its two
+links. The narrow shell grid
 uses `minmax(0, 1fr)` so table pages scroll inside their wrapper instead of
-overflowing the page. A plain shell variant hides the primary nav for Create
-organization and for `/setup` until the policy lists a repo, keeping
-`signed-in-user` and `sign-out-button`.
+overflowing the page. While an invite link is being created, the menu, the
+account links and Sign out are disabled ("Control locks" below). Once the link
+is on screen they work again, and leaving the page drops the link without
+asking. A plain shell variant hides the menu for Create organization, for the
+GitHub callback of a setup code, and for `/setup` until the rules list a repo
+(also when the first read of them fails). A signed-in person keeps the account
+links, `signed-in-user` and `sign-out-button` there.
 Hand-written components with no new dependencies live in
 `web/src/components/`: Button, StatusBadge (always icon, word and colour tone;
 released adds a key icon), Card, PageHeader, Callout, EmptyState, Skeleton,
 Stepper (completed steps announced to screen readers), CopyField (copy
 success/failure announced and reset on value change), `<dialog>` Dialog (one
-close notification on Escape or parent close) and Details. Sign-in and Enroll
+close notification on Escape or parent close), Details and TechnicalDetails
+(the shared "Technical details" section, below). Sign-in and Enroll
 are restyled; other screens pick up the tokens and type through their existing
 class names, and exact signed-action row headers stay lower-case with no text
 transform. Vitest computes the contrast of every semantic token pair in both
 themes, checks the font/OFL assets, layout/focus/case rules and component
 markup, and a browser check asserts the fonts load as `font/woff2` with
 no CSP violation, the OFL texts are served, signed field names render
-lower-case, the 208 px rail, the screen-fit check below, the person menu closes,
-and the policy editor error summary stacks. The shared screen-fit check
+lower-case, the 208 px rail, the screen-fit check below, the menu's names,
+and the Edit rules error summary stacks. The shared screen-fit check
 (`e2e/web/tests/support/overflow.ts`, `expectScreenFits`) waits for loaded
 content (fonts, layout frames, no visible loading view) and fails when the page
 scrolls sideways or a fixed or sticky element escapes the window (R1), a
-container that cannot scroll clips its content (R2), a
+container that cannot scroll clips its content (R2; text in a closed section
+is not drawn, so the sweep checks Rules, Edit rules, Status, My keys and People
+again with Technical details open), a
 scrolling container is too short for one line of text or collapsed to its
 border (R3), or visible content with text collapsed to no size (R4). Each
 failure names the screen, the viewport, the element and the rule. Content
@@ -107,16 +121,16 @@ two-line `.pr-row-name` clamp, the three-line `.pr-detail-title` clamp and the
 `web/src/routes.ts` parses `window.location.pathname` and uses
 `history.pushState`/`popstate` for `/sign-in`, `/create-organization`, protected
 `/setup`, `/enroll`, `/enroll/github/callback`, protected `/people` and `/keys`, the protected `/prs`
-(PRs list), `/policy` (Policy read view) and `/policy/edit` (Policy editor),
-`/posture` (Posture), `/audit` (Audit) and `/holds`, PR detail
+(PRs list), `/policy` (Rules) and `/policy/edit` (Edit rules),
+`/posture` (Status), `/audit` (Activity log) and `/holds`, PR detail
 (`/prs/{owner}/{repo}/{number}`) and release confirmation
 (`/release-requests/{request_id}`) routes, and proposal approval
 (`/proposals/{proposal_id}`, the `approve_url` the API returns). Signed-out
 visits to `/`, `/sign-in` or a protected route ask `getSetupStatus` and show
 Create organization when setup is still required, otherwise sign-in; a
 session-check failure on `/` shows the retryable session error instead of
-staying on "Redirecting…", and a signed-in `/` shows Overview (while a sign-in
-started on `/` is still finishing, the sign-in screen stays up so Overview
+staying on "Redirecting…", and a signed-in `/` shows Home (while a sign-in
+started on `/` is still finishing, the sign-in screen stays up so Home
 never flashes or starts its reads); `/create-organization` (also while signed in) and
 the GitHub callback of a setup code ask `getSetupStatus` too, so a claimed gate
 shows "This gate is already set up." rather than the code form or the rerun
@@ -180,14 +194,14 @@ stays browser-free. A screen's own test id (`overview`, `holds`, `prs`, `keys`, 
 while the first load runs or has failed the screen id is absent and the loading
 view carries `<screen>-loading` (for example `release-request-loading`). A
 quiet or live refresh, or a Refresh that keeps the old content, keeps the
-screen id; screens whose Refresh replaces the page (Policy, Policy editor,
-Posture, Setup, PR detail, release confirmation and proposal) hide it while
+screen id; screens whose Refresh replaces the page (Rules, Edit rules,
+Status, Setup, PR detail, release confirmation and proposal) hide it while
 that loading view shows. A Vitest source check in `make check` fails naming any
 screen that puts its id directly on a screen container or lacks its loading id
 or loading view, so waiting for a screen id means the screen has loaded. Enroll
 has no screen id and later, separate loads (people's names, People's keys and
-policy facts, the Policy proposals list, the policy diff, invite and roster,
-Setup's enforce check, Overview's doctor check and row hints, and Keys' hints)
+policy facts, the proposals list on Rules, the policy diff, invite and roster,
+Setup's enforce check, Home's doctor check and row hints, and Keys' hints)
 stay separate. Every e2e spec that
 renders a signed-in screen calls the shared screen-fit helper at a loaded
 state, including states the sweep does not reach. Every protected route kind
@@ -197,9 +211,23 @@ screen at 1280x720 and 390x844 and reads `web/src/routes.ts`,
 `web/src/testids.ts` and `web/src/screens/*.tsx` so a new route or screen
 fails `make e2e` until it is swept at both widths.
 
+**Technical details.** Rules, Edit rules, Status, My keys, People (one per opened
+person), PR detail, the signing pages and the success cards of Enroll and Create
+organization have a section called "Technical details"
+(`components/TechnicalDetails.tsx`) for hashes, ids and raw fields. It always
+starts closed and its summary never changes, so nothing outside it says that
+something inside needs attention. On the signing pages the exact signed fields,
+the signed text, the digest and the warnings are outside it. On PR detail it
+also holds things that are shown nowhere else: the recorded error and raw output
+of each check run, and a note on output that may be from another decision.
+Activity log has no such section: event numbers are in view and each row has its
+own closed Raw JSON. The read-facts check (below) can't see text
+in a closed section, so a value that shows a read answered needs a visible
+claim too.
+
 ### Screens
 
-**Overview** (`/`, signed in)
+**Home** (`/`, signed in)
 
 - Four blocks: Needs you, Setup, Gate health and Recent activity. Six reads
   load, fail and refresh on their own: held PRs (`listPRs`
@@ -246,7 +274,7 @@ fails `make e2e` until it is swept at both widths.
   others: Ask an admin; policy read failed: "Couldn't check" with step 5 left
   open) and step 5 when MC-D-002 and MC-D-003 are `ok` and only one repo is
   gated. Step 5 shows `enforceHeadline` from `setup/enforce.ts` so Setup and
-  Overview use the same copy for every doctor answer: amber "Not enforcing
+  Home use the same copy for every doctor answer: amber "Not enforcing
   yet: holds warn but don't block", the not-pinned text, "Couldn't check" (never "Not enforcing" or done), the cannot-enforce text
   with evidence and fix, "Checking GitHub…" while doctor runs, or, with more
   than one gated repo, the checked repo named and step 5 left open. Step 5
@@ -264,7 +292,7 @@ fails `make e2e` until it is swept at both widths.
   read is never named as left. A failed policy refresh keeps the last-known
   checklist open with "Couldn't check (last known: N of 5 done.)". When the
   policy has never loaded there is no count, only "Couldn't check" or "Your
-  role can't see this.". The `mc enforce` command stays on Setup; Overview links there.
+  role can't see this.". The `mc enforce` command stays on Setup; Home links there.
 - Gate health: **GitHub App and signer** from doctor MC-D-010
   (`evaluateRepoDoctor`): "The signer answered and the App can read
   ORG/REPO" with the time checked; a finding is red with its evidence and
@@ -298,7 +326,7 @@ fails `make e2e` until it is swept at both widths.
   AI line beside it; otherwise the block opens with its rows, so a failed
   events or policy refresh opens the block instead of saying Healthy.
 - Recent activity: up to eight rows from the same 100 events, newest first,
-  each with its time, and Open audit log to `/audit`. `decision.recorded`
+  each with its time, and Open activity log to `/audit`. `decision.recorded`
   takes its words from `outcome` and `passes` first: "was released" when
   `passes` is true on a held or pending decision, "passed its checks" for
   `approved`, "is waiting for a release" for `pending`, "was held" for
@@ -433,7 +461,7 @@ fails `make e2e` until it is swept at both widths.
 - Lines with hidden or direction-changing characters are counted and marked,
   including a carriage return inside a line and blank fillers.
 
-**Signing pages** (release confirmation and proposal approval)
+**Signing pages** (Release confirmation and Approve a change)
 
 - Both use one layout: what is being approved first, then `SignPanel`. From
   1100 px the panel is a second column, sticky with a scrolling body when the
@@ -460,7 +488,7 @@ fails `make e2e` until it is swept at both widths.
   Nothing was released." with a link back to the PR) and superseded. Expiry
   sends no event, so the page refetches just after `expires_at`.
 
-**Proposal approval** (`/proposals/{proposal_id}`, the `approve_url` the API
+**Approve a change** (`/proposals/{proposal_id}`, the `approve_url` the API
 returns)
 
 - The main column shows the action type, the invite section when a link can be
@@ -510,7 +538,8 @@ returns)
   live update keeps the last answer. When the People list fails on Refresh, its
   rows stay, but "No open invite link" becomes "Invite link not loaded" without
   its buttons, and the last-key warning says that a new link depends on admins.
-- Opening a person's keys shows each key's type, state, date and credential id.
+- Opening a person's keys shows each key's type, state and date. Technical
+  details there has the same raw fields as on My keys, for that person's keys.
 - Actions show only for a person with the Admin role. Members see the same list
   without them. Hiding them protects nothing; the server checks every request.
   An Admin whom the rules leave out of the admin list is marked "Can't approve
@@ -548,6 +577,9 @@ returns)
   a retry succeeds nothing says whether a key is usable, waiting or refused, the
   hint doesn't suggest two keys, Revoke is off and an open Revoke question
   closes. A failed key list and a failed Revoke or Add have separate errors.
+- Each key shows its type, state and dates. Technical details below the table
+  has each key's credential ID, AAGUID, algorithm and sign count, under the
+  key's type and date. A Revoke button is named by the same type and date.
 - Revoke asks first (`RevokeKeyDialog`) when there is a last-key warning.
 
 **Last-key warning** (My keys, People and the approval page; `lastKeyWarning` in
@@ -591,13 +623,19 @@ returns)
   `/policy` proposals table adds an Effect column and
   `formatChangeDelay(undefined)` stays "Default (0s / no delay)". All strings render as React
   text nodes.
-- **Policy read view:** `/policy` (nav link, hash/seq, all policy sections with prompts
+- **Rules:** `/policy` (menu link, all policy sections with prompts
   and base URLs as plain text, thresholds with effective ranges, defaults for
   omitted governance/release fields, proposals list with cursor Load more
   linking to `/proposals/{id}`, loading/empty/error states, stable testids).
+  Admins and approvers show by name: only a count while no names have loaded,
+  and "Unknown person (per_aaaa…)" for an id that isn't among the loaded names.
+  Allowed key models show as "Any" or a count. Technical details after the release
+  rules has the fingerprint, the version, the exact admin and approver ids and
+  the AAGUID allowlist.
   A plain-words summary section (`policy-summary`, `policy/summary.ts`
-  `policySummary(policy, names)`) comes first, above the hash/seq and the
-  detail sections, which stay in their order and are never folded.
+  `policySummary(policy, names)`) comes first, above the
+  detail sections, which stay in their order and, except Technical details, are
+  never folded.
   `validatePolicyDocument` runs inside a try: a throw or any issue shows only
   the warning callout "This page can't put these rules in plain words. Read
   the details below.". Otherwise each line is text and code segments rendered
@@ -623,14 +661,15 @@ returns)
   everyone-on-list nobody-can-release cases when `allow_initiators` is off
   and `required` equals the list length. Closing lines say when no release is
   needed and that a check that can't finish holds the PR, name one or several
-  repos (first five then "and N more"), and link Posture; with no repos a
+  repos (first five then "and N more"), and link Status; with no repos a
   warning line comes first with an Open Setup link. Empty adds an Open Setup
   link, error uses `overviewErrorMessage` plus "Choose Refresh to try
-  again.", proposals empty adds "Changes made with Edit policy appear here.",
+  again.", proposals empty adds "Changes made with Edit rules appear here.",
   and a proposals error shows the error plus that hint and no empty text: a
   failed proposals read is unknown, not an empty list, so Refresh shows
   "Loading proposals…" until the retry answers.
-- **Policy editor:** the protected `/policy/edit` screen creates `policy.change` proposals and is linked from the `/policy` read view.
+- **Edit rules:** the protected `/policy/edit` screen creates `policy.change` proposals and is linked from Rules.
+  Technical details after the form has the fingerprint and version the edit is based on.
   A structured form covers the full policy document: checks (id, mode, weight,
   per-class weights, kind, and LLM prompt/model ref/bounds/rate/spend/fallback),
   model endpoints (ref, provider, model id, base URL, `key_name` only — never a
@@ -691,7 +730,7 @@ returns)
   link or a refused other code leaves it alone; after the key the Continue
   button signs in with it and lands on
   `/setup`; synced-key refusal shows "This key type isn't accepted" and keeps
-  the invite usable. `/setup` (protected, person menu link for admins) renders
+  the invite usable. `/setup` (protected, account link for admins) renders
   the one five-step list (`setup/steps.ts`: Create your organization · Sign in
   with GitHub · Create your key · Connect a repo and sign the starter rules ·
   Require the check on GitHub; steps 1–3 done once signed in, 4 when the
@@ -741,7 +780,7 @@ returns)
   "Next: require the check on GitHub" -> `/setup`; key labels are shared in
   `components/KeyType.tsx` (Synced passkey / Hardware or device key, plus
   Approved key model when allowlisted).
-- **Posture screen:** the protected `/posture` UI screen opens with "Does
+- **Status:** the protected `/posture` UI screen opens with "Does
   GitHub enforce the gate?" (`posture-drift-status`), one card per repo in
   `gatedRepoList` (`posture-repo`) from `GET /v1/doctor` (`runDoctor`), default
   branch only. `useRepoDoctors` runs doctor after the policy loads and on
@@ -778,18 +817,21 @@ returns)
   OWNER/REPO --branch NAME`), the event-log mirror (`mc doctor --host`),
   deploy keys, other Apps with write access and org owners, and where models
   run. Below it stays the policy-derived detail from `GET /v1/policy`
-  (`loadPolicy`): hash/seq, gated repositories with the not-gated note, checks
+  (`loadPolicy`): gated repositories with the not-gated note, checks
   with mode, kind, weight, class weights, model ref, vendor and endpoint host
   and LLM prompts as plain `<pre>` text; thresholds; class paths; raw release
-  quorum/rules and governance values (omitted fields show "Not set", never
-  client-invented defaults); and sorted model/vendor cards with provider,
+  quorum/rules and governance values, with people by name from `listPeople` (as
+  on Rules), an empty approver list as "None", no key model list as "Any", and
+  other omitted fields as "Not set", never client-invented defaults; and sorted model/vendor cards with provider,
   model, endpoint host (safe fallback), key name only, price/limits/capability
-  and the checks using each model. Loading, no-policy (404) empty and escaped
+  and the checks using each model. Technical details at the bottom has the
+  fingerprint, the version, the exact admin and approver ids and the AAGUID
+  allowlist. Loading, no-policy (404) empty and escaped
   error states are included with stable `posture*` testids. All policy, model
   and doctor strings render as React text nodes only (no data-built links).
-- **Audit screen:** the protected `/audit` UI screen shows the event log in
+- **Activity log:** the protected `/audit` UI screen shows the event log in
   plain words, read-only, using the verified `GET /v1/events` JSON page form
-  (SSE and stream slots are not used). It adds an `Audit` nav link and
+  (SSE and stream slots are not used). It uses
   `loadEventsPage` in `web/src/auth/flows.ts`. It probes `after=0&limit=1`
   for the head, loads the newest page `after=max(head-100,0)&limit=100`, pages
   older with `limit=min(100, firstSeq-1)` and `after=firstSeq-1-limit`
@@ -808,7 +850,7 @@ returns)
   each row (`audit-row`) shows the event time, `#seq`, its sentence and a
   closed Raw JSON section, in three columns above 720 px and one column at 720
   px or less. Every event type the gate records has a sentence: the 11
-  Overview types share `web/src/lib/activity.ts` wording and the other 19 live
+  Home types share `web/src/lib/activity.ts` wording and the other 19 live
   in `web/src/lib/auditwords.ts`, from an explicit `switch` whose default is
   the unknown row. A sentence contains only checked repos, logins, check ids
   (`^[a-z0-9][a-z0-9-]{0,62}$`), addresses, numbers and fixed words; never a
@@ -817,8 +859,8 @@ returns)
   text never enters a sentence. A `run.recorded` error outcome says the check
   couldn't finish on the PR and never that it ran, because the gate records
   an error when it refused to start the check or lost the run; with no usable
-  outcome the sentence says a run was recorded. Audit rows have no links
-  (they ignore the link `activity.ts` returns for Overview). The PR name
+  outcome the sentence says a run was recorded. Its rows have no links
+  (they ignore the link `activity.ts` returns for Home). The PR name
   (`app #1`) comes from
   a loaded `decision.opened`, `pr.snapshot` / `pr.input` and release actions
   carry their own checked repo and number, and proposal wording comes from
@@ -897,18 +939,19 @@ returns)
   source scan also forbids `console` output in UI source.
 - **Control locks and policy round trips:** on `/proposals/{proposal_id}`, while an
   enrollment invite request is in flight (`inviteState.kind === "busy"`),
-  Refresh, the page's sign-out link/control, every app-shell primary nav link
-  and the header Sign out button are disabled, and their handlers, app-shell
+  Refresh, the page's sign-out link/control, every app-shell menu and account
+  link and the shell's Sign out button are disabled, and their handlers, app-shell
   `go`/sign-out and browser back/forward (`popstate`) guard against a route
   change or reset that would unmount the page and drop the one-time 201
   response (retry is 409). `ProposalPage` reports the in-flight state to `App`
   through `onInviteBusyChange` (with an unmount cleanup), `App` locks
   `AppShell` controls (disabled/`aria-disabled`/title explanation) and ignores
-  route/sign-out changes while locked, with a minimal `.app-nav
-  a[aria-disabled="true"]` disabled style in `web/src/styles.css`, and controls
+  route/sign-out changes while locked, with an
+  `a[aria-disabled="true"]` style for `.app-nav` and `.account-links` in
+  `web/src/styles/shell.css`, and controls
   re-enable after the invite
   settles (created/idle/error) or the page unmounts without affecting other
-  pages. The policy editor
+  pages. Edit rules
   preserves loaded explicit representations through `policyToForm`/`buildPolicy`
   so valid policies with an explicit check `kind: "rule"`, an empty
   `governance: {}`, present empty-array `class_paths` entries (e.g.
@@ -925,7 +968,7 @@ returns)
   `engine.ValidateLLMCheck`'s endpoint-limit check (still bounded by the
   endpoint's `limits.max_output_tokens` ≤ 1,000,000).
 - The remembered credential hint is cleared only after `DELETE /v1/session` succeeds; a `401` counts as signed out.
-- The policy editor's submit button stays disabled while the form equals the loaded policy.
+- The submit button on Edit rules stays disabled while the form equals the loaded policy.
 
 ### Signing in the browser
 
@@ -997,7 +1040,7 @@ hook, `lib/useEvents.ts`, over the existing event stream.
   `policy.version`; the proposal page `proposal.*` and `policy.version`. People
   uses `person.*`, `credential.enrolled`, `credential.revoked`,
   `proposal.applied` and `policy.version`, and also refetches when the next open
-  invite runs out or waiting key becomes usable, which has no event. Overview
+  invite runs out or waiting key becomes usable, which has no event. Home
   refetches its six reads and row hints on `decision.*`, `release.recorded`,
   `policy.version`, `pr.input`, `run.recorded`, `proposal.*`, `person.*`,
   `credential.enrolled` and `credential.revoked`; its doctor check is not
@@ -1083,8 +1126,9 @@ When a page can't load:
 
 - Removing people and changing roles (#236), and a server check that refuses to
   revoke a key the gate can't do without (#198).
-- Grouped policy editor sections and the accessibility pass on the other screens (#325).
-- Host doctor findings and jurisdiction facts on the Posture screen, and Posture checks of branches other than the default one (#127).
+- Grouped sections on Edit rules and the accessibility pass on the other screens (#325).
+- A count badge on the menu items (#374).
+- Host doctor findings and jurisdiction facts on Status, and Status checks of branches other than the default one (#127).
 - Showing price, limits and capability of added or removed models in the policy diff (#254).
 - A link from the GitHub check to the gate (#266).
 - Requesting direct attestation in the browser. `web/src/auth/webauthn.ts` always asks for `none`, so a key model on the allowlist that FIDO metadata knows is refused (#281).

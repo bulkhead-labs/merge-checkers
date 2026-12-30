@@ -13,10 +13,13 @@ import { FieldList } from "../components/FieldList";
 import { Link } from "../components/Link";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { StatusBadge } from "../components/StatusBadge";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { TextBlock } from "../components/TextBlock";
 import { overviewErrorMessage } from "../lib/overview";
+import { peopleLine } from "../lib/prwords";
 import { usePeopleNames } from "../lib/usePeopleNames";
 import {
+  keyModelsLine,
   POLICY_CLASSES,
   policySummary,
   requiredWeightTotal,
@@ -236,7 +239,7 @@ function PolicySummary({ policy, names }: { policy: PolicyDocument; names: Recor
       data-testid={TEST_IDS.policySummary}
       aria-labelledby="policy-summary-title"
     >
-      <h3 id="policy-summary-title">Policy summary</h3>
+      <h3 id="policy-summary-title">Rules in plain words</h3>
       {summary.kind === "warning" ? (
         <Callout tone="warning">{summary.message}</Callout>
       ) : (
@@ -259,23 +262,6 @@ function LoadedPolicy({ view, names }: { view: PolicyView; names: Record<string,
   return (
     <>
       <PolicySummary policy={policy} names={names} />
-
-      <FieldList
-        fields={[
-          {
-            label: "Policy hash",
-            value: view.policy_hash,
-            mono: true,
-            testId: TEST_IDS.policyHash,
-          },
-          {
-            label: "Policy seq",
-            value: String(view.policy_seq),
-            mono: true,
-            testId: TEST_IDS.policySeq,
-          },
-        ]}
-      />
 
       <section
         className="detail-section"
@@ -396,8 +382,8 @@ function LoadedPolicy({ view, names }: { view: PolicyView; names: Record<string,
           fields={[
             {
               label: "Admins",
-              value: admins.length > 0 ? admins.join(", ") : "Not set (people with the admin role)",
-              mono: admins.length > 0,
+              value:
+                admins.length > 0 ? peopleLine(admins, names) : "Not set (people with the admin role)",
             },
             { label: "Admin quorum", value: formatAdminQuorum(governance?.admin_quorum) },
             {
@@ -427,20 +413,49 @@ function LoadedPolicy({ view, names }: { view: PolicyView; names: Record<string,
             { label: "Required people", value: String(release.required) },
             {
               label: "Approvers",
-              value: release.approvers.length > 0 ? release.approvers.join(", ") : "None",
-              mono: release.approvers.length > 0,
+              value: release.approvers.length > 0 ? peopleLine(release.approvers, names) : "None",
             },
             { label: "Allow initiators", value: String(release.allow_initiators) },
             { label: "Allow synced passkeys", value: String(release.allow_synced_passkeys) },
+            { label: "Allowed key models", value: keyModelsLine(aaguids) },
+            { label: "Release request TTL", value: formatRequestTtl(release.request_ttl_seconds) },
+          ]}
+        />
+      </section>
+
+      <TechnicalDetails>
+        <FieldList
+          fields={[
+            {
+              label: "Fingerprint",
+              value: view.policy_hash,
+              mono: true,
+              testId: TEST_IDS.policyHash,
+            },
+            {
+              label: "Version",
+              value: String(view.policy_seq),
+              mono: true,
+              testId: TEST_IDS.policySeq,
+            },
+            {
+              label: "Admin ids",
+              value: admins.length > 0 ? admins.join(", ") : "None",
+              mono: admins.length > 0,
+            },
+            {
+              label: "Approver ids",
+              value: release.approvers.length > 0 ? release.approvers.join(", ") : "None",
+              mono: release.approvers.length > 0,
+            },
             {
               label: "AAGUID allowlist",
               value: aaguids.length > 0 ? aaguids.join(", ") : "None (no AAGUID allowlist)",
               mono: aaguids.length > 0,
             },
-            { label: "Release request TTL", value: formatRequestTtl(release.request_ttl_seconds) },
           ]}
         />
-      </section>
+      </TechnicalDetails>
     </>
   );
 }
@@ -482,7 +497,7 @@ function ProposalsSection({
       ) : proposals.length === 0 ? (
         error ? null : (
           <div className="empty-state" data-testid={TEST_IDS.policyProposalsEmpty}>
-            No proposals recorded yet. Changes made with Edit policy appear here.
+            No proposals recorded yet. Changes made with Edit rules appear here.
           </div>
         )
       ) : (
@@ -556,10 +571,9 @@ export function PolicyScreen({
     <section className="screen policy-screen" data-testid={screenTestId(TEST_IDS.policy, view.kind === "loaded" || view.kind === "empty")} aria-labelledby="policy-title">
       <div className="screen-heading">
         <div>
-          <h2 id="policy-title">Policy</h2>
+          <h2 id="policy-title">Rules</h2>
           <p>
-            The current verified policy version, with its content hash and event sequence, and the
-            proposals that can change it.
+            The rules this gate applies to pull requests, and who can release or change them.
           </p>
         </div>
         <div className="screen-actions">
@@ -576,7 +590,7 @@ export function PolicyScreen({
           ) : null}
           {view.kind === "loaded" ? (
             <Link to="/policy/edit" className="button button-secondary" data-testid={TEST_IDS.policyEditLink}>
-              Edit policy
+              Edit rules
             </Link>
           ) : null}
         </div>
@@ -584,7 +598,7 @@ export function PolicyScreen({
 
       {view.kind === "loading" ? (
         <p className="status-text" role="status" data-testid={TEST_IDS.policyLoading}>
-          Loading policy…
+          Loading rules…
         </p>
       ) : null}
       {view.kind === "error" ? (
@@ -595,7 +609,7 @@ export function PolicyScreen({
       ) : null}
       {view.kind === "empty" ? (
         <div className="empty-state" data-testid={TEST_IDS.policyEmpty}>
-          No policy version has been recorded for this organization yet.{" "}
+          No rules have been recorded for this organization yet.{" "}
           <Link to="/setup">Open Setup</Link> to see what&apos;s left to do.
         </div>
       ) : null}
