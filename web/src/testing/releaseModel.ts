@@ -218,15 +218,24 @@ export class GateModel {
     return `Released: a person released this decision with a key${overruled} (by ${[...signers].sort().map(person).join(", ")} at ${at}).`;
   }
 
+  /** `passes` in ExplainHold: a release that isn't recorded yet counts only while the decision is current. */
+  private explainPasses(): boolean {
+    return this.decided && (this.recordedPass ? this.passes() : !this.moved && this.released() !== null);
+  }
+
   explain(): ExplainHold {
     const released = this.released();
+    const passes = this.explainPasses();
     return {
       ...EXPLAIN,
       decision_id: hex(this.n),
+      outcome: !this.decided ? "deciding" : this.approved ? "approved" : "held",
       denies: this.denyView(false),
-      passes: this.decided && this.passes(),
+      passes,
+      requires_person: this.decided && !passes,
+      release: { ...EXPLAIN.release, allowed: this.releasable() },
       viewer: this.viewer(),
-      summary: released ? this.releasedSummary(released, (id) => id) : "Held.",
+      summary: passes && released ? this.releasedSummary(released, (id) => id) : "Held.",
     };
   }
 
@@ -342,10 +351,16 @@ export interface HintFact extends Read {
   summary: string;
   /** A release or the checks let it pass, recorded or not. */
   passes: boolean;
-  /** It knows a deny that the getPR answer read with it doesn't, so the page goes by this one. */
-  ahead: boolean;
-  /** Only looked up for the reason of a refusal; it changes no state. */
+  /** Someone's release lets it pass, recorded or not. */
+  released: boolean;
+  /** The checks have finished. */
+  decided: boolean;
+  /** It needs a release and can't have one: there is a newer commit, base or policy. */
+  stale: boolean;
+  /** Only looked up for the reason of a refusal. */
   reason: boolean;
+  /** The getPR of the same read failed. */
+  alone: boolean;
 }
 
 /** One release request that the page or the confirmation used. */
@@ -358,6 +373,8 @@ export interface RequestFact extends Read {
   complete: boolean;
   /** The denies it lists. */
   denies: string[];
+  /** It is the gate's answer to the reader's signature. */
+  signature: boolean;
 }
 
 export type Fact = PRFact | HintFact | RequestFact;
@@ -386,22 +403,27 @@ export function prFact(detail: PRDetail, when: When): PRFact {
 }
 
 export function hintFact(explain: ExplainHold, when: When, reason = false): HintFact {
+  const overruled = explain.denies.state === "overruled";
+  const decided = explain.outcome !== "deciding";
   return {
     ...when,
     kind: "hint",
     n: decisionNumber(explain.decision_id),
     viewer: explain.viewer ?? null,
     denied: explain.denies.state === "stops",
-    overruled: explain.denies.state === "overruled",
+    overruled,
     denies: denyIds(explain.denies),
     summary: explain.summary,
     passes: explain.passes,
-    ahead: false,
+    released: overruled || (explain.passes && explain.summary.startsWith("Released")),
+    decided,
+    stale: decided && !explain.passes && !explain.release.allowed,
     reason,
+    alone: false,
   };
 }
 
-export function requestFact(request: ReleaseRequest, when: When): RequestFact {
+export function requestFact(request: ReleaseRequest, when: When, signature = false): RequestFact {
   return {
     ...when,
     kind: "request",
@@ -412,6 +434,7 @@ export function requestFact(request: ReleaseRequest, when: When): RequestFact {
     needed: request.quorum.required_people,
     complete: request.quorum.satisfied,
     denies: request.action.overrules ? request.action.overrules.split(",") : [],
+    signature,
   };
 }
 

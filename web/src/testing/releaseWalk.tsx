@@ -1,8 +1,18 @@
 /**
  * One random walk over the pull request page and its key confirmation: the real
  * App, a gate that changes meanwhile (releaseModel.ts), and answers that come in
- * any order, late, old or not at all. After each step nothing on screen may
- * contradict what the page has been told (releaseLines.ts).
+ * any order, late, old or not at all. After each step nothing in the release panel or
+ * the key confirmation may contradict what the page has been told (releaseLines.ts).
+ * The rest of the page isn't checked.
+ *
+ * To add a dialog, such as the one for Deny (#365):
+ * - TEST_IDS.keyConfirmation finds the open dialog, and `dialog`, `attempt`, `started` and
+ *   `closed` assume that it is about a release. Give the walk's `dialog` a kind, and
+ *   `Context.place` a value for the new dialog, so that a sentence can say where it belongs.
+ * - Its steps go into `readerSteps`, its POSTs into `options` (as `post` does for the start
+ *   and the signature), and the reads it causes into `findNew`.
+ * - What its answers say becomes a `Fact` in releaseModel.ts, by the server's code.
+ * - Its sentences go into SENTENCES. The last test fails until the walks reach each one.
  */
 import { byTestId, buttonNamed, click, visibleText, type MiniElement } from "./miniDom";
 import { vi } from "vitest";
@@ -10,7 +20,7 @@ import type { ExplainHold, PRContent, PRDetail, ReleaseRequest } from "../api/cl
 import { TEST_IDS } from "../testids";
 import { FakeGate, PERSON_ID, type PendingRequest } from "./gate";
 import { ROWS_NOW } from "./readFactRows";
-import { readLine, type Attempt, type Context, type KnownFault, type PageRead } from "./releaseLines";
+import { readLine, type Attempt, type Context, type Fixed, type PageRead } from "./releaseLines";
 import {
   BOB,
   CAROL,
@@ -50,7 +60,6 @@ interface Batch {
   number: number;
   /** The first load or a Refresh, which only another load ends. */
   load: boolean;
-  afterRefusal: boolean;
   epoch: number;
   asked: number;
   detail?: { value: PRDetail; when: When } | Failure;
@@ -83,7 +92,7 @@ export interface WalkOptions {
   signersNeeded?: number;
   deniesNeeded?: number;
   /** Counts this known fault as fixed. */
-  fixed?: KnownFault;
+  fixed?: Fixed;
   /** Runs after the last step, while the page is still open. */
   inspect?: (walk: ReleaseWalk) => void;
 }
@@ -107,7 +116,7 @@ export class ReleaseWalk {
   private readonly random: () => number;
   private readonly facts: Fact[] = [];
   private readonly asked = new Map<PendingRequest, Asked>();
-  private readonly fixed: KnownFault | null;
+  private readonly fixed: Fixed | null;
   private readonly scripted: boolean;
   /** A start was just refused, so the page loads itself again. */
   private refused = false;
@@ -166,7 +175,12 @@ export class ReleaseWalk {
     return { asOf, asked, read: this.truth.time, step: this.log.length };
   }
 
-  /** Whether the page may still use the answers of this read. */
+  /**
+   * Whether the page may still use the answers of this read. It drops the others by
+   * design: "only the newest request may change a page", none while the key prompt is
+   * open or a signature is on its way, and none about a confirmation that has closed
+   * (web-ui.md, Overlaps, the refresh gate and Signing pages).
+   */
   private wanted(read: Asked): boolean {
     const { batch } = read;
     if (batch) {
@@ -226,8 +240,11 @@ export class ReleaseWalk {
         const load = this.byId(TEST_IDS.prDetailLoading) !== null;
         if (load) {
           this.page = null;
+          if (!this.refused) {
+            this.started = null;
+          }
         }
-        this.newest = { number: this.batches, load, afterRefusal: load && this.refused, epoch: this.epoch, asked: this.truth.time };
+        this.newest = { number: this.batches, load, epoch: this.epoch, asked: this.truth.time };
         this.ask(request, { ...at, name: `getPR ${this.batches}`, batch: this.newest, part: "detail" });
       } else if (request.path === `${PR}/explain`) {
         const batch = this.locked ? null : this.newest;
@@ -293,6 +310,10 @@ export class ReleaseWalk {
     }
     const { detail, hint, content, load } = batch;
     if (failed(detail) || (load && failed(content))) {
+      // What explainHold had said by then still counts for an open confirmation.
+      if (!load && hint && !failed(hint)) {
+        this.facts.push({ ...hintFact(hint.value, { ...hint.when, read: this.truth.time }), alone: true });
+      }
       this.note("page", failed(detail) ? detail : (content as Failure));
       this.settled(batch);
       return;
@@ -307,10 +328,10 @@ export class ReleaseWalk {
     let known: HintFact | null = null;
     if (!failed(hint)) {
       const heard = hintFact(hint.value, { ...hint.when, read: this.truth.time });
-      // One about another decision, or from before a deny on the page, counts as no answer.
+      this.facts.push(heard);
+      // One about another decision, or from before a deny on the page, doesn't say who
+      // can sign (web-ui.md, Release panel and Denied pull requests).
       if (heard.n === pr.n && pr.denies.every((id) => heard.denies.includes(id))) {
-        heard.ahead = heard.denies.some((id) => !pr.denies.includes(id));
-        this.facts.push(heard);
         known = heard;
       }
     }
@@ -325,7 +346,6 @@ export class ReleaseWalk {
       changed: !load && before !== null && (before.changed || before.pr.n !== pr.n),
       // Only a newer commit leaves a held decision without a release and without a hint.
       goodRefresh: load && known !== null && !(pr.current && pr.decided && !known.passes && !known.viewer),
-      afterRefusal: batch.afterRefusal,
     };
     const parts = [hint, content];
     const side = parts.includes("chain_invalid") ? "chain_invalid" : parts.includes("failed") ? "partial" : "ok";
@@ -389,7 +409,7 @@ export class ReleaseWalk {
     const value = refused ? null : structuredClone(this.truth.view(wanted));
     return async () => {
       if (value) {
-        this.facts.push(requestFact(value, this.when(asOf, asOf)));
+        this.facts.push(requestFact(value, this.when(asOf, asOf), true));
         await request.json(value);
       } else {
         this.fail(false);
@@ -441,7 +461,8 @@ export class ReleaseWalk {
       ],
     ];
     // The gate looks at the key last, so it refuses one only for an open request.
-    if (name === "signature" && this.truth.status(this.truth.request(request.path.split("/")[2]!)) === "open") {
+    const signing = name === "signature" ? this.truth.request(request.path.split("/")[2]!) : null;
+    if (signing && this.truth.status(signing) === "open" && !signing.signers.includes(PERSON_ID)) {
       options.push([
         "signature: 403",
         1,
@@ -474,7 +495,10 @@ export class ReleaseWalk {
         options.push(["touch the key", 5, () => prompt.touchKey()], ["cancel the key prompt", 1, cancel]);
       }
       const close = async () => {
-        this.doubt = this.truth.time;
+        // Closing at the key prompt ends the attempt, which then failed.
+        if (this.last.page === "failed" || this.keyButton() === "Waiting for your key…") {
+          this.doubt = this.truth.time;
+        }
         await press(this.byId(TEST_IDS.keyConfirmationClose));
       };
       options.push(["close", 1.5, close]);
@@ -656,17 +680,22 @@ export class ReleaseWalk {
         }
       }
     }
-    // While the gate records a release it gives no hint, and lines about an attempt
-    // stay (docs/design/web-ui.md, Release panel). That takes it a moment.
-    this.truth.record();
-    const problem = await this.step("Refresh");
-    if (problem) {
-      return problem;
-    }
-    for (let left = 40; this.asked.size > 0 && left > 0; left -= 1) {
-      const wrong = await this.step(`${[...this.asked.values()][0]!.name}: now`);
-      if (wrong) {
-        return wrong;
+    // The gate may still have to record what has counted. Each sentence must hold then
+    // too; the exact words below are those of the moment after.
+    const unrecorded = this.truth.recordedPass !== this.truth.passes();
+    for (let round = unrecorded ? 2 : 1; round > 0; round -= 1) {
+      if (round === 1) {
+        this.truth.record();
+      }
+      const problem = await this.step("Refresh");
+      if (problem) {
+        return problem;
+      }
+      for (let left = 40; this.asked.size > 0 && left > 0; left -= 1) {
+        const wrong = await this.step(`${[...this.asked.values()][0]!.name}: now`);
+        if (wrong) {
+          return wrong;
+        }
       }
     }
     const panel = this.panel ? visibleText(this.panel) : "";
@@ -697,7 +726,7 @@ export class ReleaseWalk {
       return null;
     }
     const request = this.dialog && this.latestRequest(this.dialog.id);
-    const context: Omit<Context, "place" | "line"> = {
+    const context: Omit<Context, "place" | "line" | "said"> = {
       facts: this.facts,
       page,
       dialog: this.dialog && request ? { request, openedOn: this.dialog.openedOn } : null,
@@ -725,7 +754,7 @@ export class ReleaseWalk {
         }
         for (const { sentence, said, value } of found) {
           this.coverage.sentences.add(`${place}: ${sentence.text}`);
-          const reason = sentence.falseWhen?.({ ...context, place, line: sentence.text }, value);
+          const reason = sentence.falseWhen?.({ ...context, place, line: sentence.text, said }, value);
           if (reason) {
             return this.failure(`the ${where} says "${said}"\nbut ${reason}.`);
           }
