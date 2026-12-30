@@ -448,17 +448,20 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 		case run == "make web-e2e-deps":
 			foundRunDeps = true
 			depsIndex = i
-		case strings.Contains(run, "npx --no-install playwright install") && strings.Contains(run, "--only-shell chromium") && strings.Contains(run, "--with-deps"):
+		case run == "scripts/playwright-install-with-deps.sh 3 150 --only-shell chromium":
 			foundRunInstall = true
+			if timeout != 10 {
+				t.Errorf("Chromium install timeout-minutes = %d, want 10", timeout)
+			}
 		case run == "make e2e":
 			foundRunE2E = true
 			if timeout != 30 {
 				t.Errorf("make e2e timeout-minutes = %d, want 30", timeout)
 			}
-		case run == "cd e2e/web && npx --no-install playwright install --with-deps firefox webkit":
+		case run == "scripts/playwright-install-with-deps.sh 3 450 firefox webkit":
 			foundRunInstallExtra = true
-			if timeout != 15 {
-				t.Errorf("Firefox/WebKit install timeout-minutes = %d, want 15", timeout)
+			if timeout != 25 {
+				t.Errorf("Firefox/WebKit install timeout-minutes = %d, want 25", timeout)
 			}
 			requireNonPRStepIf(t, step, "Firefox/WebKit install")
 		case run == "make e2e-browser MC_E2E_BROWSER=firefox":
@@ -513,9 +516,9 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 	wantRuns := []string{
 		scopeScript,
 		"make web-e2e-deps",
-		"cd e2e/web && npx --no-install playwright install --with-deps --only-shell chromium",
+		"scripts/playwright-install-with-deps.sh 3 150 --only-shell chromium",
 		"make e2e",
-		"cd e2e/web && npx --no-install playwright install --with-deps firefox webkit",
+		"scripts/playwright-install-with-deps.sh 3 450 firefox webkit",
 		"make e2e-browser MC_E2E_BROWSER=firefox",
 		"make e2e-browser MC_E2E_BROWSER=webkit",
 	}

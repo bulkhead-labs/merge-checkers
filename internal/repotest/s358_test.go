@@ -412,7 +412,7 @@ func TestS_358_7_WorkflowAndDocs(t *testing.T) {
 		step := stringMap(t, raw, "step")
 		run, _ := step["run"].(string)
 		switch strings.TrimSpace(run) {
-		case "cd e2e/web && npx --no-install playwright install --with-deps firefox webkit":
+		case "scripts/playwright-install-with-deps.sh 3 450 firefox webkit":
 			foundInstall = true
 			requireNonPRStepIf(t, step, "Firefox/WebKit install")
 		case "make e2e-browser MC_E2E_BROWSER=firefox":
