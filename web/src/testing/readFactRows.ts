@@ -5,6 +5,7 @@
 import type {
   CredentialSummary,
   Decision,
+  DenyView,
   DoctorReport,
   EventRecord,
   ExplainHold,
@@ -25,13 +26,13 @@ import { ProblemAnswer, type ReadFacts, type ReadFactsRow } from "./readFacts";
 /** The time the rows are written for; tests fix the clock to it. */
 export const ROWS_NOW = Date.UTC(2026, 11, 28, 12);
 
-const BOB = "per_" + "b".repeat(32);
-const DECISION = "d".repeat(64);
+export const BOB = "per_" + "b".repeat(32);
+export const DECISION = "d".repeat(64);
 const HEAD = "1".repeat(40);
 const BASE = "2".repeat(40);
 const BASE_POLICY = "a".repeat(64);
 const PROPOSAL = "prp_" + "c".repeat(32);
-const RELEASE = "rrq_" + "c".repeat(32);
+export const RELEASE = "rrq_" + "c".repeat(32);
 
 function policyView(edit: (policy: PolicyDocument) => PolicyDocument = (policy) => policy): PolicyView {
   return {
@@ -89,7 +90,7 @@ function key(id: string, person: PersonEntry, change: Partial<CredentialSummary>
   };
 }
 
-const HELD_PR: PRSummary = {
+export const HELD_PR: PRSummary = {
   owner: "acme",
   repo: "app",
   number: 7,
@@ -135,7 +136,7 @@ const HELD_DECISION: Decision = {
   settlement: null,
 };
 
-const DETAIL: PRDetail = {
+export const DETAIL: PRDetail = {
   denies: { state: "none", needed: 0, people: 0, items: [] },
   owner: "acme",
   repo: "app",
@@ -148,7 +149,7 @@ const DETAIL: PRDetail = {
   history_truncated: false,
 };
 
-const CONTENT: PRContent = {
+export const CONTENT: PRContent = {
   owner: "acme",
   repo: "app",
   number: 7,
@@ -163,7 +164,7 @@ const CONTENT: PRContent = {
   runs: [],
 };
 
-const EXPLAIN: ExplainHold = {
+export const EXPLAIN: ExplainHold = {
   denies: { state: "none", needed: 0, people: 0, items: [] },
   repo: "app",
   number: 7,
@@ -179,7 +180,7 @@ const EXPLAIN: ExplainHold = {
   summary: "held",
 };
 
-const RELEASE_REQUEST: ReleaseRequest = {
+export const RELEASE_REQUEST: ReleaseRequest = {
   overrules: [],
   release_request_id: RELEASE,
   action: {
@@ -268,6 +269,33 @@ const RULE_CHANGE: Proposal = {
   },
 };
 
+/** One deny by ben, as each read shows it. */
+export const DENY = {
+  deny_id: "e".repeat(64),
+  pr: 7,
+  person_id: BOB,
+  reason: "It logs the token.",
+  at: "2026-12-27T09:30:00Z",
+};
+export const DENIED: DenyView = {
+  state: "stops",
+  needed: 1,
+  people: 1,
+  items: [{ ...DENY, overruled: false }],
+};
+const DENIED_PR: PRSummary = { ...HELD_PR, decision: { ...HELD_PR.decision, deny_state: "stops" } };
+const DENIED_DETAIL: PRDetail = {
+  ...DETAIL,
+  denies: DENIED,
+  decision: { ...HELD_DECISION, denies: DENIED },
+};
+/** What a release that overrules that deny asks a key for. */
+export const OVERRULING: ReleaseRequest = {
+  ...RELEASE_REQUEST,
+  action: { ...RELEASE_REQUEST.action, overrules: DENY.deny_id },
+  overrules: [DENY],
+};
+
 const DOCTOR_OK: DoctorReport = {
   schema: "mc-doctor-report-v1",
   findings: ["001", "002", "003", "004", "005", "010", "011", "012", "013", "014"].map((id) => ({
@@ -317,6 +345,8 @@ const names: ReadFacts = {
 /** How the page names the listed person when the names are gone. */
 const UNNAMED = "Unknown person (per_aaaa…)";
 
+const UNNAMED_BOB = "Unknown person (per_bbbb…)";
+
 /** The live feed's first read, made by every live screen. */
 const feed: ReadFacts = {
   answer: NO_EVENTS,
@@ -334,6 +364,10 @@ const listRules: ReadFacts = {
 
 /** A held pull request's row, which stays beside the error or without the rules. */
 const HELD_ROW = ["Edit CI", "app #7", "held", "Rule ci-workflow-edits objected.", "Review and release"];
+const DENIED_ROW = [
+  "Edit CI", "app #7", "denied",
+  "Denied by a person. Needs a release that overrules it.", "Review and release",
+];
 const CLOSED_NOTE =
   "The gate doesn't record when a pull request is closed, so closed ones can stay here.";
 const NO_HOLDS = "Nothing needs a release.";
@@ -355,6 +389,7 @@ const ALL_DONE = "5 of 5 done.";
 const TWO_LEFT = ["3 of 5 done.", "Connect a repo to check this"];
 /** The hint comes from its own read, and names the row it belongs to. */
 const CAN_RELEASE = "You can release it.";
+const ONE_HELD = "1 pull request needs a release";
 const COUNTS = "1 pull request needs a release, 1 change needs approval";
 
 const NO_APPROVALS = "No approvals recorded yet.";
@@ -413,18 +448,23 @@ const CONFIRMED = [
   "Exactly what your key signs",
 ];
 
+/** What only the denies in the pull request's own answer say. */
+const DENIED_PAGE = [`${UNNAMED_BOB} denied this at 2026-12-27 09:30 UTC`, "It logs the token."];
+/** The same deny in the key confirmation, from the request it opened with. */
+const OVERRULED = `${UNNAMED_BOB} denied it at 2026-12-27 09:30 UTC: “It logs the token.”`;
+
 /** The pull request page's reads; `dialog` is what stands on it from its own request. */
-const prReads = (dialog: string[]): Record<string, ReadFacts> => ({
+const prReads = (dialog: string[], detail = DETAIL): Record<string, ReadFacts> => ({
   "/prs/acme/app/7": {
-    answer: DETAIL,
-    needs: PR_EMPTY,
+    answer: detail,
+    needs: detail === DETAIL ? PR_EMPTY : [...PR_EMPTY, ...DENIED_PAGE],
   },
   "/prs/acme/app/7/content": {
     answer: CONTENT,
     needs: [NO_DIFF],
   },
   "/prs/acme/app/7/explain": {
-    answer: EXPLAIN,
+    answer: { ...EXPLAIN, denies: detail.denies },
     needs: [CAN_RELEASE],
     // The page waits for this read, then shows everything else without it.
     stands: [
@@ -432,7 +472,7 @@ const prReads = (dialog: string[]): Record<string, ReadFacts> => ({
       NO_DIFF,
       "Add workflow",
       "app #7",
-      "held",
+      ...(detail === DETAIL ? ["held"] : ["denied", ...DENIED_PAGE]),
       "Release",
       "Why it's held",
       "Author's description",
@@ -542,6 +582,45 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
         },
       },
       {
+        name: "denied",
+        reads: {
+          [HELD_URL]: {
+            answer: list(DENIED_PR),
+            needs: [],
+            stands: [ALL_DONE, "Healthy", ONE_HELD, ...DENIED_ROW, CAN_RELEASE, NO_ACTIVITY],
+          },
+          [CHANGES_URL]: {
+            answer: list(),
+            needs: [],
+            stands: [ALL_DONE, "Healthy", CAN_RELEASE, NO_ACTIVITY],
+          },
+          "/policy": { answer: policyView(), needs: [ALL_DONE, "Healthy"], stands: [CAN_RELEASE, NO_ACTIVITY] },
+          "/people": {
+            answer: list(ALICE, BEN),
+            needs: [],
+            stands: [ALL_DONE, "Healthy", CAN_RELEASE, NO_ACTIVITY],
+          },
+          "/keys": {
+            answer: list(key("KeyOne", ALICE), key("KeyTwo", ALICE), key("KeyBen", BEN)),
+            needs: [],
+            stands: [ALL_DONE, "Healthy", CAN_RELEASE, NO_ACTIVITY],
+          },
+          "/events": {
+            answer: NO_EVENTS,
+            needs: [NO_ACTIVITY, "Healthy"],
+            stands: [ALL_DONE, CAN_RELEASE],
+            warningStays: FEED_STOPPED,
+          },
+          "/doctor": { answer: DOCTOR_OK, needs: [ALL_DONE, "Healthy"], stands: [CAN_RELEASE, NO_ACTIVITY] },
+          "/prs/acme/app/7/explain": {
+            answer: { ...EXPLAIN, denies: DENIED },
+            needs: [CAN_RELEASE],
+            stands: [ALL_DONE, "Healthy", NO_ACTIVITY],
+            quiet: "web-ui.md: a failed hint is dropped instead of keeping old advice",
+          },
+        },
+      },
+      {
         name: "no repo connected",
         reads: {
           [HELD_URL]: {
@@ -605,6 +684,14 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
           "/events": feed,
         },
       },
+      {
+        name: "denied",
+        reads: {
+          "/prs": { answer: list(DENIED_PR), needs: [], stands: [...DENIED_ROW, CLOSED_NOTE] },
+          "/policy": { ...listRules, stands: [...DENIED_ROW, CLOSED_NOTE] },
+          "/events": feed,
+        },
+      },
     ],
   },
   prs: {
@@ -625,6 +712,14 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
         reads: {
           "/prs": { answer: list(HELD_PR), needs: [], stands: HELD_ROW },
           "/policy": { ...listRules, stands: HELD_ROW },
+          "/events": feed,
+        },
+      },
+      {
+        name: "denied",
+        reads: {
+          "/prs": { answer: list(DENIED_PR), needs: [], stands: DENIED_ROW },
+          "/policy": { ...listRules, stands: DENIED_ROW },
           "/events": feed,
         },
       },
@@ -662,6 +757,19 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
           ...CONFIRMED,
         ]),
       },
+      { name: "denied", reads: prReads([], DENIED_DETAIL) },
+      {
+        name: "denied, release confirmation open",
+        opens: { button: "Review and release", answer: OVERRULING },
+        reads: prReads(
+          [
+            "Release “Add workflow” and overrule the deny?",
+            "You're letting acme/app #7 merge into main. This overrules 1 deny.",
+            ...CONFIRMED,
+          ],
+          DENIED_DETAIL,
+        ),
+      },
     ],
   },
   "release-request": {
@@ -675,6 +783,17 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
           [`/release-requests/${RELEASE}`]: {
             answer: RELEASE_REQUEST,
             needs: [NO_APPROVALS, NOBODY_YET],
+          },
+          "/people": names,
+          "/events": feed,
+        },
+      },
+      {
+        name: "overrules a deny",
+        reads: {
+          [`/release-requests/${RELEASE}`]: {
+            answer: OVERRULING,
+            needs: [NO_APPROVALS, NOBODY_YET, "It overrules 1 deny:", OVERRULED],
           },
           "/people": names,
           "/events": feed,

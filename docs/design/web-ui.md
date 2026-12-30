@@ -331,7 +331,8 @@ claim too.
   events or policy refresh opens the block instead of saying Healthy.
 - Recent activity: up to eight rows from the same 100 events, newest first,
   each with its time, and Open activity log to `/audit`. `decision.recorded`
-  takes its words from `outcome` and `passes` first: "was released" when
+  takes its words from `deny` first: "was stopped by a deny", or "was released,
+  overruling a deny". Without it they come from `outcome` and `passes`: "was released" when
   `passes` is true on a held or pending decision, "passed its checks" for
   `approved`, "is waiting for a release" for `pending`, "was held" for
   `held`, and "had a decision recorded" for an unknown or inconsistent
@@ -358,8 +359,11 @@ claim too.
   failed Refresh shows its error instead of the empty claim.
 - Live updates: one feed refetches the six reads and row hints on
   `decision.*`, `release.recorded`, `policy.version`, `pr.input`,
-  `run.recorded`, `proposal.*`, `person.*`, `credential.enrolled` and
-  `credential.revoked`. Doctor is not live.
+  `run.recorded`, `deny.recorded`, `proposal.*`, `person.*`,
+  `credential.enrolled` and `credential.revoked`. Doctor is not live. When a live
+  refetch of any of the six fails, the page keeps what it had and shows the
+  out-of-date line (Live updates and screen states). A row's hint that doesn't
+  know a deny the row shows is left out.
 - The page has `overview`, `overview-loading`, `overview-needs`,
   `overview-setup`, `overview-health`, `overview-activity`,
   `overview-refresh-button` and `overview-check-button`.
@@ -378,7 +382,14 @@ claim too.
 - Every row shows the title, `repo #n`, a status badge and the reason in words
   (`pr-row-reason`). A PR without a title shows "Pull request #n". Missing or
   partial decision fields never break the list.
-- The badge says Released when a held or pending PR passes.
+- A row looks at the denies (`deny_state`) before `passes` and `status`. A denied
+  PR (`stops`) has the badge Denied and "Denied by a person. Needs a release that
+  overrules it.", also when its checks passed or an earlier release counted; while
+  the checks run or the decision is incomplete it says that instead and has no
+  link. An overruled one has the badge Released and "Released with a key,
+  overruling a deny." Denies that are too few to stop it add "Denied, but not by
+  enough people to stop it."
+- Otherwise the badge says Released when a held or pending PR passes.
 - The reason names the checks that objected, AI checks first, three at most
   and then "and N more". Grey reads "wasn't sure" and error "couldn't finish".
   Check names are `<code>`.
@@ -423,6 +434,27 @@ claim too.
 - People's names load beside the PR, release and proposal pages
   (`usePeopleNames`), one request at a time. No page or live refetch waits for
   them. Until they arrive a person shows as "Unknown person" with a short id.
+
+**Denied pull requests** (`lib/denywords.ts`)
+
+- The badge, the sentence, the release panel, History and the decision state in
+  Technical details look at the denies before `passes`, `status` and the settled
+  check. The record and GitHub's check can be older than a deny, so a denied PR
+  never reads as passed or released.
+- The page takes the worse of the denies on the latest commit and those on the
+  decision. A deny that only `explainHold` saw for the same decision counts too.
+- Why it's held starts with one card per deny (`pr-denies`): who, when and the
+  reason. A deny made on another PR with the same commit names that PR. Below the
+  number needed it says "1 of 2 denies so far. It isn't stopped yet."; after a
+  release "Overruled by a release."
+- The sentence and the panel start with "Denied by a person." or "Denied by 2
+  people." and say that a release overrules it. The button is the usual Review
+  and release. `data-deny` on the panel is the state: none, below, stops or
+  overruled.
+- An `explainHold` answer that doesn't know every deny on the page is from before
+  it, and is treated as no answer.
+- A reason is untrusted text: a text node in its own `<bdi>`, never a link or
+  markup, with a warning when it has hidden or direction-changing characters.
 
 **Release panel** (`release-panel`)
 
@@ -505,6 +537,11 @@ claim too.
   "You're agreeing to let …" when more people must sign after this one. The
   sentence, the commit and the exact text come from what is signed, never from
   the page. The title in the heading comes from the page and isn't signed.
+- When the request overrules denies the heading and the sentence say so ("This
+  overrules 1 deny."), and a list has who denied it, when and why
+  (`OverruledDenies`, `release-overrules`). It comes from the denies the request
+  names, never from what the page read. The signed fields have one `overrules`
+  row per deny id.
 - Below that: the commit it covers, who has signed when more than one person is
   needed, and the login it is recorded as.
 - What the page says is missing, cut off, hidden or not as expected in the title,
@@ -528,6 +565,12 @@ claim too.
   the signature first; either is enough. While only the page shows the signature,
   the count of people who have signed is left out. What was being signed
   stays on screen; it is never swapped for something newer.
+- It also goes away as soon as any read of the page or the hint shows a deny that
+  the request doesn't name: "Someone denied this pull request, so this can't be
+  signed any more. Close this and read the new deny." After closing, the page
+  shows the deny and Review and release starts a new request. When only the
+  request says that it was replaced the reason isn't known, so the dialog says the
+  pull request "changed or was denied".
 - It also goes away while the result of a signature isn't known: after a lost
   answer, until a read of the request succeeds.
 - "Nothing was signed" and "Nothing was released" are about one attempt. They go
@@ -568,9 +611,12 @@ claim too.
 
 - The main column links to the PR and shows the exact signed fields with
   Created and Expires.
+- When the release overrules denies it lists them as the key confirmation does, and
+  says "A new push needs a new release, because the deny stays."
 - States: open, released ("Release complete:"), expired ("This request expired
   before enough people signed it." with a link back to the PR; it doesn't say that
-  nothing was released, because a newer request may have done it) and superseded. Expiry
+  nothing was released, because a newer request may have done it) and superseded
+  ("by a newer commit, base, policy or deny"). Expiry
   sends no event, so the page refetches just after `expires_at`.
 - Leaving while the key prompt is open closes the prompt and sends nothing, also
   when the key is touched just then. A signature already sent can't be taken
@@ -1123,16 +1169,16 @@ hook, `lib/useEvents.ts`, over the existing event stream.
   opens a same-origin `EventSource` from there, and refetches once on every
   open to cover the gap. It reads only an event's `type` and `seq`.
 - **Events that refetch:** lists use `decision.*`, `verdict.recorded`,
-  `release.recorded`, `policy.version` and `pr.input`. The PR page adds
+  `release.recorded`, `deny.recorded`, `policy.version` and `pr.input`. The PR page adds
   `pr.snapshot`, `run.recorded`, `release.requested` and `signer.settled`. The
-  release page uses `release.recorded`, `decision.*`, `pr.snapshot` and
+  release page uses `release.recorded`, `deny.recorded`, `decision.*`, `pr.snapshot` and
   `policy.version`; the proposal page `proposal.*` and `policy.version`. People
   uses `person.*`, `credential.enrolled`, `credential.revoked`,
   `proposal.applied` and `policy.version`, and also refetches when the next open
   invite runs out or waiting key becomes usable, which has no event. Home
   refetches its six reads and row hints on `decision.*`, `release.recorded`,
-  `policy.version`, `pr.input`, `run.recorded`, `proposal.*`, `person.*`,
-  `credential.enrolled` and `credential.revoked`; its doctor check is not
+  `policy.version`, `pr.input`, `run.recorded`, `deny.recorded`, `proposal.*`,
+  `person.*`, `credential.enrolled` and `credential.revoked`; its doctor check is not
   live.
 - **Pace:** a refetch waits 250 ms, so a burst of events causes one. One runs at a time, and events
   that arrive meanwhile cause one more after it.
@@ -1142,7 +1188,11 @@ hook, `lib/useEvents.ts`, over the existing event stream.
   shows the unhealthy warning. `LiveStatus` says "Live updates are off. Use
   Refresh." when it is off, and Refresh always works.
 - **Quiet:** a live refetch never shows a loading state, and a failed one keeps
-  the old data. A request of a live refetch without a full answer after 60 s
+  the old data. Home, both lists, the PR page and the release page then say
+  "Couldn't refresh. This may be out of date. Use Refresh." (`StaleNote`,
+  `stale-note`) until a good read; on the PR page that is about `getPR`, which has
+  the denies. Without old data there is only the error, and nothing about denies
+  either way. A request of a live refetch without a full answer after 60 s
   counts as failed, so it can't hold up later ones. The two reads after a
   failed release signature, the reload and the reason for a refusal, have the
   same limit, because live updates wait for them. Signing, other actions and

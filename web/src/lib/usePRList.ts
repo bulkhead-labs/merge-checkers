@@ -21,6 +21,8 @@ export interface PRList {
   loadingMore: boolean;
   /** The last failed read; it stays until a retry of that read succeeds. */
   error: string | null;
+  /** The last reread of the rows failed, so they may be out of date. */
+  stale: boolean;
   policy: PolicyKinds | null;
   liveStatus: LiveFeedStatus;
   load: () => Promise<void>;
@@ -49,6 +51,7 @@ export function usePRList({ client, loadPage, loadPages, onUnauthorized }: PRLis
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [moreError, setMoreError] = useState<string | null>(null);
+  const [stale, setStale] = useState(false);
   const [policy, setPolicy] = useState<PolicyKinds | null>(null);
   const pagesRef = useRef(1);
   const seqRef = useRef(0);
@@ -91,6 +94,7 @@ export function usePRList({ client, loadPage, loadPages, onUnauthorized }: PRLis
       setNextCursor(page.nextCursor);
       setError(null);
       setMoreError(null);
+      setStale(false);
       if (view !== undefined) {
         setPolicy(policyKinds(view));
       }
@@ -103,6 +107,7 @@ export function usePRList({ client, loadPage, loadPages, onUnauthorized }: PRLis
         return;
       }
       setError(gateErrorMessage(err));
+      setStale(true);
     } finally {
       if (seq === seqRef.current) {
         settle();
@@ -133,20 +138,28 @@ export function usePRList({ client, loadPage, loadPages, onUnauthorized }: PRLis
       setNextCursor(page.nextCursor);
       setError(null);
       setMoreError(null);
+      setStale(false);
       if (view !== undefined) {
         setPolicy(policyKinds(view));
       }
     } catch (err) {
-      if (seq === seqRef.current && err instanceof FlowError && err.status === 401) {
-        onUnauthorized();
+      if (seq !== seqRef.current) {
+        // Load more doesn't reread the rows, so this failure would go unsaid.
+        await quietRef.current();
+        return;
       }
-      // Keep the old data on a quiet refresh failure.
+      if (err instanceof FlowError && err.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      // Keep the old rows, and say that they are old.
+      setStale(true);
     }
   };
 
   const liveStatus = useEvents({
     client,
-    eventTypes: ["decision.*", "verdict.recorded", "release.recorded", "policy.version", "pr.input"],
+    eventTypes: ["decision.*", "verdict.recorded", "release.recorded", "deny.recorded", "policy.version", "pr.input"],
     onRefresh: () => quietRef.current(),
   });
 
@@ -188,6 +201,7 @@ export function usePRList({ client, loadPage, loadPages, onUnauthorized }: PRLis
     loading,
     loadingMore,
     error: error ?? moreError,
+    stale: stale && items !== null,
     policy,
     liveStatus,
     load,

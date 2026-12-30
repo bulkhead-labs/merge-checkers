@@ -1,4 +1,5 @@
 import type { ExplainHold, PRDetail, ReleaseRequest, Session } from "../api/client";
+import { denyCount, overruledIds, REASON_HIDDEN } from "../lib/denywords";
 import { personName } from "../lib/prwords";
 import {
   hasSigned,
@@ -15,6 +16,7 @@ import type { LiveFeedStatus } from "../lib/useEvents";
 import type { SigningStage } from "../lib/useReleaseSigning";
 import { KeyConfirmation, type KeyWarning } from "./KeyConfirmation";
 import { LIVE_UNHEALTHY_MESSAGE } from "./LiveStatus";
+import { OverruledDenies } from "./OverruledDenies";
 
 const GATE_CHECKS = "The gate checks again when you sign.";
 
@@ -71,7 +73,11 @@ export function ReleaseConfirmation({
   const signers = [...new Set(request.approvals.map((approval) => approval.person_id))];
   const missing = quorum.required_people - quorum.approved_people;
   const moreToSign = missing > (signed ? 0 : 1);
-  const { lead, pull, branch, commit } = releaseSentence(action, moreToSign);
+  const { lead, pull, branch, commit, overrules } = releaseSentence(action, moreToSign);
+
+  const denies = overruledIds(action).length;
+  const overruling =
+    denies > 0 ? ` and overrule ${denies === 1 ? "the deny" : denyCount(denies)}` : "";
 
   const warnings: KeyWarning[] = [
     ...(live === "unhealthy" || reread === "chain_invalid"
@@ -84,6 +90,9 @@ export function ReleaseConfirmation({
         : []),
       ...(textHasHiddenCharacters(action.base_ref)
         ? ["The branch name has hidden or direction-changing characters."]
+        : []),
+      ...(request.overrules.some((deny) => textHasHiddenCharacters(deny.reason))
+        ? [REASON_HIDDEN]
         : []),
     ].map((content) => ({ id: content, tone: "warning" as const, content })),
   ];
@@ -128,7 +137,7 @@ export function ReleaseConfirmation({
       title={
         title ? (
           <>
-            Release “<bdi>{title}</bdi>”?
+            Release “<bdi>{title}</bdi>”{overruling}?
           </>
         ) : (
           <>
@@ -136,7 +145,7 @@ export function ReleaseConfirmation({
             <bdi>
               {action.repo} #{action.pr}
             </bdi>
-            ?
+            {overruling}?
           </>
         )
       }
@@ -156,7 +165,7 @@ export function ReleaseConfirmation({
               </bdi>
             </>
           ) : null}
-          .
+          .{overrules ? ` ${overrules}` : ""}
         </>
       }
       warnings={warnings}
@@ -196,6 +205,8 @@ export function ReleaseConfirmation({
       onConfirm={onConfirm}
       onClose={onClose}
       returnFocus={returnFocus}
-    />
+    >
+      <OverruledDenies request={request} names={names} />
+    </KeyConfirmation>
   );
 }

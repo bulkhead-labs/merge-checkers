@@ -519,8 +519,10 @@ function prDetail(number: number, letter = String(number)): PRDetail {
     valid: true,
     opened_seq: 1,
     recorded_seq: 2,
+    denies: { state: "none", needed: 0, people: 0, items: [] },
   };
   return {
+    denies: { state: "none", needed: 0, people: 0, items: [] },
     owner: "acme",
     repo: "app",
     number,

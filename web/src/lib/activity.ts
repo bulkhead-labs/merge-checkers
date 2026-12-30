@@ -147,8 +147,13 @@ function decisionRecorded(
   const pr = id ? opened.get(id) : undefined;
   const outcome = field(payload, "outcome");
   const passes = boolField(payload, "passes");
+  const deny = field(payload, "deny");
   let phrase: string | null = null;
-  if (passes === true && (outcome === "held" || outcome === "pending")) {
+  if (deny === "stops") {
+    phrase = "was stopped by a deny";
+  } else if (deny === "overruled") {
+    phrase = "was released, overruling a deny";
+  } else if (passes === true && (outcome === "held" || outcome === "pending")) {
     phrase = "was released";
   } else if (outcome === "approved") {
     phrase = passes === false ? null : "passed its checks";

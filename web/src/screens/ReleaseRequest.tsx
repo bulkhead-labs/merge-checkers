@@ -11,14 +11,18 @@ import type { WebAuthnClient } from "../auth/webauthn";
 import { FieldList } from "../components/FieldList";
 import { Link } from "../components/Link";
 import { LiveStatus } from "../components/LiveStatus";
+import { OverruledDenies } from "../components/OverruledDenies";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { SignedFields } from "../components/SignedFields";
 import { SignPanel } from "../components/SignPanel";
+import { StaleNote } from "../components/StaleNote";
 import { StatusBadge } from "../components/StatusBadge";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { screenTestId, TEST_IDS } from "../testids";
+import { denyCount, overruledIds, REASON_HIDDEN } from "../lib/denywords";
 import { personName } from "../lib/prwords";
 import { releaseActionRows, releaseApprovalNotice, REQUEST_EXPIRED } from "../lib/releasewords";
+import { textHasHiddenCharacters } from "../lib/text";
 import { useEvents } from "../lib/useEvents";
 import { usePeopleNames } from "../lib/usePeopleNames";
 import { useReleaseSigning } from "../lib/useReleaseSigning";
@@ -64,6 +68,8 @@ export interface ReleaseRequestScreenProps {
   changed?: boolean;
   /** An answer was lost and the request hasn't been read since. */
   unconfirmed?: boolean;
+  /** The last reread failed, so the page shows an older answer. */
+  stale?: boolean;
   onApprove?: () => void;
   onRefresh?: () => void;
   liveSlot?: ReactNode;
@@ -78,6 +84,7 @@ export function ReleaseRequestScreen({
   notice = null,
   changed = false,
   unconfirmed = false,
+  stale = false,
   onApprove,
   onRefresh,
   liveSlot,
@@ -107,6 +114,7 @@ export function ReleaseRequestScreen({
         </div>
       </div>
 
+      <StaleNote stale={stale && view.kind === "loaded"} />
       {view.kind === "loading" ? (
         <p className="status-text" role="status" data-testid={TEST_IDS.releaseRequestLoading}>
           Loading release request…
@@ -154,6 +162,7 @@ function LoadedReleaseRequest({
 }) {
   const action = request.action;
   const prLink = prDetailPath(action.org, action.repo, action.pr);
+  const denies = overruledIds(action).length;
   const canApprove = request.status === "open" && !request.quorum.satisfied && Boolean(onApprove);
 
   const quorum = (
@@ -215,7 +224,7 @@ function LoadedReleaseRequest({
       ) : null}
       {request.status === "superseded" ? (
         <p className="status-text">
-          This release request was superseded by a newer commit, base or policy. Open the pull
+          This release request was superseded by a newer commit, base, policy or deny. Open the pull
           request for the current decision.
         </p>
       ) : null}
@@ -261,6 +270,16 @@ function LoadedReleaseRequest({
             Releasing records this decision as released for one commit only. A new push after a
             release gets a fresh decision and holds again.
           </p>
+          {denies > 0 ? (
+            <>
+              <p>It overrules {denyCount(denies)}:</p>
+              <OverruledDenies request={request} names={names} />
+              {request.overrules.some((deny) => textHasHiddenCharacters(deny.reason)) ? (
+                <p className="warning-banner">{REASON_HIDDEN}</p>
+              ) : null}
+              <p>A new push needs a new release, because the {denies === 1 ? "deny stays" : "denies stay"}.</p>
+            </>
+          ) : null}
         </section>
 
         <section className="detail-section" aria-labelledby="release-action-title">
@@ -349,6 +368,8 @@ export function ReleaseRequestPage({
   const loadSeq = useRef(0);
   const loadingRef = useRef(false);
   const missedRef = useRef(false);
+  /** The answer that was on screen when a reread failed; any newer one ends it. */
+  const [staleRequest, setStaleRequest] = useState<ReleaseRequest | null>(null);
 
   const signing = useReleaseSigning({
     client,
@@ -364,11 +385,20 @@ export function ReleaseRequestPage({
       }
       if (readRequest) {
         refreshNames();
-        await readRequest();
+        const shown = shownRef.current;
+        const found = await readRequest();
+        if (found === "failed" || found === "chain_invalid") {
+          setStaleRequest(shown);
+        } else if (found === "changed") {
+          setStaleRequest(null);
+        }
       }
     },
   });
   const { gate, request, busy, failure, signed, changed, show, reset } = signing;
+
+  const shownRef = useRef(request);
+  shownRef.current = request;
 
   const load = useCallback(async () => {
     if (gate.isLocked()) {
@@ -412,7 +442,7 @@ export function ReleaseRequestPage({
 
   const liveStatus = useEvents({
     client,
-    eventTypes: ["release.recorded", "decision.*", "pr.snapshot", "policy.version"],
+    eventTypes: ["release.recorded", "deny.recorded", "decision.*", "pr.snapshot", "policy.version"],
     onRefresh: () => gate.refresh(),
   });
 
@@ -426,6 +456,7 @@ export function ReleaseRequestPage({
       notice={signed && request ? releaseApprovalNotice(request) : null}
       changed={changed}
       unconfirmed={signing.unconfirmed}
+      stale={staleRequest !== null && staleRequest === request}
       onApprove={() => void signing.sign()}
       onRefresh={() => void load()}
       liveSlot={<LiveStatus status={liveStatus} />}

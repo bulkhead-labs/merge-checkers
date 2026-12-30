@@ -657,7 +657,7 @@ export async function assertReleaseSuperseded(
     page.getByTestId("release-request").locator(".status-badge-superseded"),
   ).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId("release-request")).toContainText(
-    "superseded by a newer commit, base or policy",
+    "superseded by a newer commit, base, policy or deny",
   );
   await expect(page.getByTestId("release-approve-button")).toHaveCount(0);
 }

@@ -5,6 +5,7 @@ import { LiveStatus } from "../components/LiveStatus";
 import { PRRow } from "../components/PRRow";
 import { PRTabs } from "../components/PRTabs";
 import { ProblemBanner } from "../components/ProblemBanner";
+import { StaleNote } from "../components/StaleNote";
 import type { PolicyKinds } from "../lib/prwords";
 import { usePRList } from "../lib/usePRList";
 import { screenTestId, TEST_IDS } from "../testids";
@@ -27,6 +28,8 @@ export interface HoldsScreenProps {
   loading: boolean;
   loadingMore: boolean;
   error: string | null;
+  /** The rows are from before a reread that failed. */
+  stale?: boolean;
   policy?: PolicyKinds | null;
   onLoadMore?: () => void;
   onRefresh?: () => void;
@@ -39,6 +42,7 @@ export function HoldsScreen({
   loading,
   loadingMore,
   error,
+  stale = false,
   policy = null,
   onLoadMore,
   onRefresh,
@@ -74,6 +78,7 @@ export function HoldsScreen({
       </div>
       <PRTabs current="needs-release" />
       <ProblemBanner message={error} />
+      <StaleNote stale={stale} />
       {items === null ? (
         loading ? (
           <p className="status-text" role="status" data-testid={TEST_IDS.holdsLoading}>
@@ -138,6 +143,7 @@ export function HoldsPage({ client, onUnauthorized }: HoldsPageProps) {
       loading={list.loading}
       loadingMore={list.loadingMore}
       error={list.error}
+      stale={list.stale}
       policy={list.policy}
       liveSlot={<LiveStatus status={list.liveStatus} />}
       onLoadMore={() => void list.loadMore()}
