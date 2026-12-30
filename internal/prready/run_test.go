@@ -344,7 +344,6 @@ func TestS_278_1_PRHeadMovesDuringChecks(t *testing.T) {
 	f := newFixture(t)
 	sha := f.commitFiles(map[string]string{"README.md": "changed\n"}, "Update readme")
 	view := f.defaultView(sha)
-	view.Body = readmeClaimsBody()
 	f.setGH(view)
 	moved := strings.Repeat("b", 40)
 
@@ -373,7 +372,6 @@ func TestS_278_1_NewFileDuringChecks(t *testing.T) {
 	f := newFixture(t)
 	sha := f.commitFiles(map[string]string{"README.md": "changed\n"}, "Update readme")
 	view := f.defaultView(sha)
-	view.Body = readmeClaimsBody()
 	f.setGH(view)
 	stray := filepath.Join(f.dir, "stray.txt")
 
@@ -582,7 +580,6 @@ func TestS_278_4_ScriptedE2EDecision(t *testing.T) {
 		f := newFixture(t)
 		sha := f.commitFiles(map[string]string{"README.md": "changed\n"}, "Update readme")
 		view := f.defaultView(sha)
-		view.Body = readmeClaimsBody()
 		f.setGH(view)
 		stdout, stderr, err := f.run(nil)
 		if err != nil {
@@ -742,7 +739,6 @@ func TestS_278_5_FullPassAndFailures(t *testing.T) {
 		f := newFixture(t)
 		sha := f.commitFiles(map[string]string{"README.md": "changed\n"}, "Update readme")
 		view := f.defaultView(sha)
-		view.Body = readmeClaimsBody()
 		f.setGH(view)
 		stdout, stderr, err := f.run(nil)
 		if err != nil {
