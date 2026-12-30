@@ -68,7 +68,7 @@ The signer recomputes every decision from verified facts and is the only role th
   span that safely fences backticks, `<`, `@` and other branch punctuation),
   full `base_sha`, the decision id and reason codes, so the gated base branch
   and commit are visible in the check output without Markdown injection. After posting it appends a
-  `signer.settled` fact as `mc_signer`. Its database role can read only the tables settling
+  `signer.settled` fact as `mc_signer` (and, in an org with a deny, `signer.posting` before a success, see Denies). Its database role can read only the tables settling
   needs (events, policy, decisions, runs, verdicts, releases, people, keys and
   the like, never API tokens, enrollment links or proposals) and can write only
   `signer.*` events. **One signer replica only:** the per-head settle
@@ -118,14 +118,26 @@ The signer recomputes every decision from verified facts and is the only role th
   without case.
 - **When it can't tell:** a deny, snapshot or policy row that can't be read or
   verified is `recompute_error` and posts a failure. It is never read as "no deny".
+- **Writing a success down first:** the signer can't know whether a post reached
+  GitHub when its answer was lost or the signer stopped. So once the org has a
+  deny, it appends `signer.posting` before it posts a success. It does that while
+  it holds the org's log, and reads the denies once more there: if they changed
+  since it judged the decision, it posts nothing and answers 500, so the caller
+  retries.
+- **What proves that a check is failing:** only a verified `signer.settled` failure
+  recorded after the org's first deny, with no later `signer.settled` or
+  `signer.posting` for the same commit and base branch. The signer handles one
+  settle at a time per check, so such a failure was posted after every success.
+  Everything else (nothing recorded, an older failure, a damaged row) counts as a
+  possible success. The app and its sweep use the same rule.
 - **Taking an old success away:** when the request is not for the current
-  decision, the check on the commit may still show success from an earlier one.
-  The signer judges the decision behind that success again, with its own policy
-  and checks, the newest snapshot of the same commit and base, and today's
-  denies. If denies stop it, or it can't be verified, the
-  signer posts `failure` (`Denied` or `Error`) and records `signer.settled` with
-  it, then still answers 409. This path has no way to post a success. A database
-  error answers 500, so the caller retries.
+  decision and denies stop the commit, the signer posts `failure` (`Denied` or
+  `Error`) and records `signer.settled` with it, then still answers 409. It leaves
+  the check alone when it is proven to be failing, or when the last success it
+  wrote down since the first deny still passes. For that it judges that decision again,
+  with its own policy and checks, the newest snapshot of the same commit and base,
+  and today's denies; one that can't be verified doesn't pass. This path has no
+  way to post a success. A database error answers 500, so the caller retries.
 - **A release that already counted:** when the app recorded a pass, the releases
   before that record are judged as they stood at the record. A request that
   expired, a key that was revoked or a GitHub account that was linked again since
@@ -139,7 +151,13 @@ The signer recomputes every decision from verified facts and is the only role th
   overruled a deny and has expired or lost its key since doesn't give a success.
 - **Limits:** the signer acts only when serve asks it to settle. It can't notice
   a deny that someone with database access hides from it, and it can't undo a
-  merge that happened before the deny. The gate doesn't record merges.
+  merge that happened before the deny. The gate doesn't record merges. A success
+  shows on a denied commit until the failure is posted, so for as long as GitHub
+  or the signer is down.
+- **A post GitHub handles late:** when a success gets no answer, the signer posts
+  the next result after it. If GitHub still holds the first request and creates
+  that check run after the later failure, the commit shows a success and the gate
+  can't notice, because it doesn't read checks back.
 
 ### Packages
 

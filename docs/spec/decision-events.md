@@ -21,9 +21,11 @@ one settle, in one `REPEATABLE READ, READ ONLY` transaction:
   hash is wrong;
 - every `policy.version` event since the policy in force at the earliest deny on
   the commit;
-- when the request is stale, the `decision.opened`, `decision.recorded` and
-  `signer.settled` events of the decision whose success the check may still show,
-  and the newest `pr.snapshot` for that decision's commit and base.
+- the seq of the org's first `deny.recorded` event and, after it, the latest
+  `signer.settled` or `signer.posting` event for the commit and base branch;
+- when the request is stale, the `decision.opened` and `decision.recorded` events
+  of the decision whose success the check may still show, and the newest
+  `pr.snapshot` for that decision's commit and base.
 
 ## Row checks
 
@@ -38,7 +40,7 @@ on any mismatch (never skips a row):
 4. `writer` is `mc_app` (`policy.version`, `pr.snapshot`, `verdict.recorded`,
    `release.recorded`, `deny.recorded`, `decision.opened`,
    `decision.recorded`), `mc_worker` (`verdict.recorded` only), or `mc_signer`
-   (`signer.settled`);
+   (`signer.settled`, `signer.posting`);
 5. the payload has exactly the fields below, decoded with
    `DisallowUnknownFields` and no trailing data.
 
@@ -512,7 +514,7 @@ columns, expected writer, strict payload) and fail closed: any mismatch is
 `policy.version`, `pr.snapshot` and `pr.input` are likewise read only through
 the strict loaders. No API read writes events or projections.
 
-## Signer-written fact
+## Signer-written facts
 
 ### `signer.settled`
 
@@ -539,11 +541,28 @@ with title `Error` on a current key, and records `recompute_error` as the
 reason; with no recomputed decision, `class` is the empty string and `outcome`
 is `held`.
 
+### `signer.posting`
+
+- Writer: `mc_signer`; subject: the decision id; actor: `signer`.
+- Appended before the signer posts a success, in its own transaction, when the org
+  has a `deny.recorded` event. It says that the check may show a success from here
+  on, whatever happens to the post. No failure has one, and neither does a post in
+  an org without denies. A retry of the same post doesn't append it again.
+- Payload: `{"decision_id": "<decision id>", "key": <as in signer.settled>}`.
+- It is not a result: `signer.settled` still says what GitHub accepted.
+
+After the org's first deny, a check is known to be failing only when the latest of
+these two events for its org, repository (without case), head SHA and `base_ref`
+is a verified `signer.settled` with `passes: false` and `conclusion: failure`.
+
+### Repeated settles
+
 A repeated settle for facts whose latest `signer.settled` already matches the
 recomputed key (including `base_ref`), class, outcome, passes, conclusion and
 reasons, is at or after the latest `decision.recorded`, and has no later
 `signer.settled` on the same org, repository, head SHA and `base_ref` under
-another decision with a different policy hash returns that existing settlement
+another decision with a different policy hash (and, for a failure in an org with a
+deny, is what makes the check known to be failing) returns that existing settlement
 (including `check_run_id`) without posting another check run or appending
 another `signer.settled` event. This makes retries and the periodic recovery
 sweep idempotent; after a crash between the check-run post and this append,
@@ -553,7 +572,7 @@ different policy hash (a reinstated historical policy after rollback) still
 allows this decision to re-post its fail-closed conclusion. A later settlement
 for another `base_ref` posts a different per-base check name, so it neither
 blocks nor gets overwritten by this decision (#187 PR2 closed the shared-head
-bypass). If the append fails after a
+bypass). If a post gets no answer, or the append fails after a
 post succeeds (including the fail-closed failure post), the signer remembers
 that org, repository, head and `base_ref` for the life of the process and
 skips this guard for that key until a post is recorded, so the next settle
@@ -571,9 +590,9 @@ request's `policy_hash` is not the latest `policy.version` subject, or its
 `(repo, pr)`. This stops a replay for a moved base, a retarget to another base
 branch at the same SHA, or an old policy from putting `success` back on the
 same head SHA. A missing current policy or snapshot is `404 not_found`.
-Neither posts anything, with one exception: when the commit's check may still
-show success from an older decision, and denies stop that decision or it can't be
-verified, the signer posts `failure` and appends `signer.settled` with it, then
+Neither posts anything, with one exception: when denies stop the commit or can't
+be verified, its check isn't known to be failing, and the last success written
+down since the org's first deny no longer passes or there is none, the signer posts `failure` and appends `signer.settled` with it, then
 gives the same answer. It never posts a success for a stale request. A missing, malformed or over-long `base_ref` is
 `400 invalid_request` before any fact is read or check posted. The app's
 settle client treats `400 invalid_request` as terminal like `404`/`409`, so a

@@ -123,7 +123,7 @@ people query are projections written in the same transaction.
   `release.recorded` and `deny.recorded` are written by `mc_app`; `run.recorded` and
   `verdict.recorded` are written by `mc_worker` for normal checks (the serve
   recovery sweep still records `run_lost` rows as `mc_app`; legacy `mc_app`
-  rows stay valid for both); `signer.settled` is written by `mc_signer`. The
+  rows stay valid for both); `signer.settled` and `signer.posting` are written by `mc_signer`. The
   signer reads the policy, snapshot, verdicts, releases and denies, and, to judge
   a success already on GitHub again, `decision.opened` and `decision.recorded`;
   `release.requested` and the other flow facts are app-only and documented under

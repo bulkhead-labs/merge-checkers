@@ -97,9 +97,11 @@ One pass takes a PR from ingest through one run per check to a combined decision
     `deny.recorded`, with a trigger argument per deny so a running job can't
     swallow a second one. Each commit has a transaction of its own, so one that
     fails never holds back the others. For each commit it enqueues:
-    - `settle` for the decision behind every GitHub check that may show a success
-      which the denies take away or which can't be verified, whether or not that
-      decision is still current. It never waits for combine, which may be unable
+    - `settle` for every GitHub check on the commit, one per base branch the gate
+      has a decision for, whether or not that decision is still current. A check
+      is left alone only when the log proves that it is failing, or when the last
+      success the signer wrote down still counts ([the signer](signer.md) says what
+      proves it). It never waits for combine, which may be unable
       to record anything. The one exception is a current decision that verifies
       and passes on its latest facts, because the signer would pass it again; and
     - `decision.combine` for the current decisions, so the record says what the
@@ -108,7 +110,7 @@ One pass takes a PR from ingest through one run per check to a combined decision
     A row that can't be read is a reason to ask the signer, never a reason to
     stop; only a database that doesn't answer is retried. When a snapshot of the
     denied PR doesn't verify, nobody can tell which commit it named, so every
-    commit of the repository that may show a success is handled. `deny.apply`
+    commit of the repository whose check isn't known to be failing is handled. `deny.apply`
     decides nothing: combine and the signer each judge the denies again.
   - **`settle`** sends the signer only the eight `SettleTarget` identifiers
     from the decision row (including `base_ref`; the `passes` discriminator
@@ -123,7 +125,8 @@ One pass takes a PR from ingest through one run per check to a combined decision
     `decision.recorded`, and no later `signer.settled` exists on the same org,
     repository, head SHA and `base_ref` under another decision with a
     different policy hash, it returns that settlement (including
-    `check_run_id`) without posting a duplicate check run or appending a
+    `check_run_id`; once the org has a deny, a failure must also be the last thing
+    the signer wrote about the check) without posting a duplicate check run or appending a
     duplicate event. Duplicate
     retries and recovery re-enqueues therefore converge on one current check
     post and event, a signer that fails after posting but before recording its
@@ -133,8 +136,8 @@ One pass takes a PR from ingest through one run per check to a combined decision
     narrowed to `(org, repo, head, base_ref)`: a later settlement for another
     `base_ref` posts a different per-base check name and neither blocks nor
     replaces this decision. When a check run
-    is posted but recording its `signer.settled` fails (including the
-    fail-closed path), the signer remembers that org/repo/head/base_ref for
+    is sent but no `signer.settled` is recorded (GitHub's answer is lost or the
+    append fails, including on the fail-closed path), the signer remembers that org/repo/head/base_ref for
     the life of the process and skips the idempotency guard for that key
     until a post is recorded, so the next settle re-posts instead of leaving
     GitHub on the unrecorded failure while the log still shows an older
@@ -143,7 +146,8 @@ One pass takes a PR from ingest through one run per check to a combined decision
     by another signer replica (not supported in v0.1: only one signer replica
     is allowed until a DB advisory lock replaces the in-process lock), still
     falls back to the guard and fails closed (two faults are required to reach
-    it).
+    it). Once the org has a deny, that memory isn't needed to take a success away,
+    because the signer writes `signer.posting` first.
   - **`runs.sweep`** runs every minute in serve as the flow recovery sweep.
     Each phase (`decision.open`, unrecorded, settle, release combine, denies) has its
     own 10-second budget inside the sweep job's 1-minute timeout so a slow
@@ -217,15 +221,16 @@ One pass takes a PR from ingest through one run per check to a combined decision
       never flips a current decision can be recombined at most about once per
       retention period; and
     - a denied PR, open or closed, goes through the same steps as `deny.apply`
-      when one of its commits may still show a success, when a current decision
+      when a check on one of its commits isn't known to be failing, when a current decision
       on one isn't recorded as stopped, or when one of its rows has a wrong hash.
       One query picks those PRs for a page of 100, so PRs that are already
       stopped everywhere cost no work of their own and add no jobs. The phase
       goes on after the last PR it looked at and then starts over, so every
       denied PR is reached however long the list is or however slow one PR is.
       That position is kept in memory; after a restart it begins at the first
-      PR. A deny whose subject can't be read covers every commit of the org that
-      may show a success; and
+      PR. A deny whose subject can't be read covers every commit of the org whose
+      check isn't known to be failing. A PR whose denies are overruled or below
+      the number is looked at in every sweep, which adds no jobs; and
     - when a recorded pass has a fact that can't be read or verified, `settle` is
       enqueued until a failure is recorded, and then no more.
     Re-settling is safe because the signer recomputes from verified facts;
