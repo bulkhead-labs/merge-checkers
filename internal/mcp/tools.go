@@ -130,6 +130,7 @@ type prItemSmall struct {
 	Valid       bool   `json:"valid"`
 	OpenedSeq   int64  `json:"opened_seq"`
 	RecordedSeq *int64 `json:"recorded_seq"`
+	DenyState   string `json:"deny_state"`
 }
 
 type prListSmall struct {
@@ -153,6 +154,7 @@ func prListSmallFrom(list apigen.PRList, truncated bool) prListSmall {
 			Valid:       item.Decision.Valid,
 			OpenedSeq:   item.Decision.OpenedSeq,
 			RecordedSeq: item.Decision.RecordedSeq,
+			DenyState:   string(item.Decision.DenyState),
 		})
 	}
 	return prListSmall{Items: items, NextCursor: list.NextCursor, Truncated: truncated}
@@ -229,6 +231,7 @@ type decisionSmall struct {
 	Settlement  *apigen.Settlement `json:"settlement"`
 	OpenedSeq   int64              `json:"opened_seq"`
 	RecordedSeq *int64             `json:"recorded_seq"`
+	DenyState   string             `json:"deny_state"`
 	Truncated   bool               `json:"truncated,omitempty"`
 }
 
@@ -246,6 +249,7 @@ func decisionSmallFrom(d apigen.Decision, truncated bool) decisionSmall {
 		Settlement:  d.Settlement,
 		OpenedSeq:   d.OpenedSeq,
 		RecordedSeq: d.RecordedSeq,
+		DenyState:   string(d.Denies.State),
 		Truncated:   truncated,
 	}
 }

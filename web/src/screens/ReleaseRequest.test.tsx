@@ -25,6 +25,7 @@ export function openReleaseRequest(overrides: Partial<ReleaseRequest> = {}): Rel
   return {
     release_request_id: REQUEST_ID,
     action: {
+      overrules: "",
       action: "release",
       org: "acme",
       repo: "app",
@@ -52,6 +53,7 @@ export function openReleaseRequest(overrides: Partial<ReleaseRequest> = {}): Rel
       },
     ],
     quorum: { required_people: 2, approved_people: 1, satisfied: false },
+    overrules: [],
     ...overrides,
   };
 }

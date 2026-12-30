@@ -582,6 +582,7 @@ function releaseRequestFixture(overrides: Partial<ReleaseRequest> = {}): Release
   return {
     release_request_id: id,
     action: {
+      overrules: "",
       action: "release",
       org: "acme",
       repo: "app",
@@ -602,6 +603,7 @@ function releaseRequestFixture(overrides: Partial<ReleaseRequest> = {}): Release
     status: "open",
     approvals: [],
     quorum: { required_people: 1, approved_people: 0, satisfied: false },
+    overrules: [],
     ...overrides,
   };
 }
@@ -781,6 +783,7 @@ describe("S-59-1 release screens data flows", () => {
       decision: null,
       history: [],
       history_truncated: false,
+      denies: { state: "none", needed: 0, people: 0, items: [] },
     } satisfies PRDetail;
     const content = {
       owner: "acme",

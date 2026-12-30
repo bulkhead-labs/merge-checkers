@@ -64,13 +64,26 @@ A held PR should be released for one exact commit by the people the policy names
   without adding events.
 - **Release requests and transient idempotency (migrations `00017_release_requests.sql` and `00024_base_ref.sql`):** `release_requests(org_id, release_request_id, decision_id, repo, pr, head_sha, base_sha, base_ref, policy_hash, nonce, expires, created_seq, created_at)` is the rebuildable projection of the app-only `release.requested` fact, written in the same transaction and rebuilt byte for byte by `events.Replay`; `mc_app` has SELECT/INSERT and `mc_signer` has SELECT only. `api_idempotency(org_id, operation, idempotency_key, request_hash, resource_id, created_at)` is a named non-projection operational exception, like `blobs` and enrollment invites: it records optional `Idempotency-Key` replays and conflicts for release request create/approve, `mc_app` has SELECT/INSERT only, no role gets UPDATE or DELETE, and `mc_signer` gets nothing.
 
-- **Denied PRs:** a release may list the denies it overrules (`overrules` in the
-  signed action), and the engine and the signer accept it. Release requests don't
-  list any yet, so while denies stop the commit the gate offers no release and
-  refuses new requests and approvals with `invalid_state`. A release that
-  overruled a deny keeps counting after its request expires or its key is
-  revoked, but only if the pass was recorded before that. The rules are in
-  [checks and engine](checks-and-engine.md) and [the signer](signer.md).
+- **Denied PRs:** a release request lists every deny on the commit, from any PR
+  that has pointed at it, also when they are too few to stop it. The ids are
+  `overrules` in the signed action, and the display text and the request view
+  show them, with who denied and why. An ordinary release has no `overrules`
+  and signs the same bytes as before denies existed.
+  - A PR whose checks passed can be released once a deny stops it, also before
+    `decision.combine` has recorded the deny. A decision that still passes can't.
+  - A deny made after the request was created isn't on it, so the request turns
+    `superseded`, nobody can sign it, and the next `createReleaseRequest` makes
+    a new one. Signatures don't carry over. A request that has released stays
+    `released` until denies stop the commit again.
+  - Who may sign doesn't change: the initiator rule and the "authors unknown"
+    refusal hold for a denied PR too.
+  - A release that overruled a deny keeps counting after its request expires or
+    its key is revoked, but only if the pass was recorded before that.
+  - A deny that can't be verified fails these reads and calls with
+    `chain_invalid`.
+
+  The rules are in [checks and engine](checks-and-engine.md) and
+  [the signer](signer.md).
 
 ### Packages
 
@@ -78,9 +91,9 @@ A held PR should be released for one exact commit by the people the policy names
 
 ## Not built yet
 
-- Denying a PR and overruling a deny through the API and the gate (#386), and the Deny button (#365). The engine, the flow and the signer enforce any deny in the log, but nothing in the product writes one.
+- Denying a PR through the API (#386), denies in the gate's screens (#423), and the Deny button (#365). The API and MCP show any deny in the log, a release can overrule it, and the engine, the flow and the signer enforce it, but nothing in the product writes one.
 - Following a renamed repository: a deny stays with the repository name it was signed for.
-- Releasing a commit that is denied again after the key of an earlier release was revoked: that release can't be verified any more, so the check shows `Error` until a new push.
+- Releasing a commit that is denied again after the key of an earlier release was revoked: that release can't be verified any more, so the check shows `Error` until a new push. Lists and the PR and decision reads say the commit is denied; `explainHold` and the release request answer `chain_invalid`.
 - Showing a release the signer no longer honours as held again, and letting people release it again (#192, #286).
 
 - Counting pushers as initiators (#196).

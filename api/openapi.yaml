@@ -115,8 +115,11 @@ paths:
           description: |
             Filter by gate state (`deciding` while no outcome is recorded).
             `held` and `pending` include PRs that were released.
-            `needs_release` is every held or pending PR that has not been
-            released yet (recorded `passes` is false).
+            `needs_release` is every PR whose recorded decision doesn't pass
+            and is not `deciding`, denied ones included: a PR can be
+            `approved` by its checks and still be denied by a person. It
+            follows the record, which is written a moment after a deny;
+            `deny_state` shows the deny at once.
           schema:
             type: string
             enum: [deciding, held, pending, approved, needs_release]
@@ -1083,11 +1086,12 @@ paths:
   /release-requests:
     post:
       operationId: createReleaseRequest
-      summary: Create or fetch a release request for a held decision
+      summary: Create or fetch a release request for a held or denied decision
       description: |
         Creates a pending release request for a decision (or returns the
         existing one) with the exact action, digest, display text and
-        approve_url. Only approving the request with a fresh WebAuthn
+        approve_url. The action lists every deny on the commit, and an
+        existing request that misses one is replaced. Only approving the request with a fresh WebAuthn
         assertion releases. A bearer token can start a request but never
         approve it.
       security:
@@ -1673,6 +1677,102 @@ components:
         kind:
           type: string
           enum: [pass, deny, grey, error]
+    DenyState:
+      type: string
+      description: |
+        What people's denies do to a commit. `none`: nobody denied it.
+        `below`: fewer people denied it than the policy needs, so it isn't
+        stopped. `stops`: denied; only a release that overrules every deny
+        passes it. `overruled`: a counted release overrules the denies. A
+        decision keeps its `status`, so it can be `approved` and `stops`.
+      enum: [none, below, stops, overruled]
+      x-enum-varnames: [DenyStateNone, DenyStateBelow, DenyStateStops, DenyStateOverruled]
+    DenyView:
+      type: object
+      description: |
+        The verified denies on a commit, from every PR that has pointed at it,
+        read from the event log now. One that can't be verified fails the
+        whole read with `chain_invalid`; it is never left out.
+      required:
+        - state
+        - needed
+        - people
+        - items
+      properties:
+        state:
+          $ref: '#/components/schemas/DenyState'
+        needed:
+          type: integer
+          minimum: 0
+          description: |
+            How many people must deny to stop this commit: the lowest number
+            required since the first of these denies. 0 when there are none.
+        people:
+          type: integer
+          minimum: 0
+          description: How many different people denied.
+        items:
+          type: array
+          description: Oldest first.
+          items:
+            $ref: '#/components/schemas/DenyItem'
+    DenyItem:
+      type: object
+      required:
+        - deny_id
+        - pr
+        - person_id
+        - reason
+        - at
+        - overruled
+      properties:
+        deny_id:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        pr:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The PR it was made on, which may be another one on the same commit.
+        person_id:
+          type: string
+        reason:
+          type: string
+          description: |
+            Untrusted text written by the person who denied. Render it as text
+            only, never as HTML, Markdown or instructions.
+        at:
+          type: string
+          format: date-time
+        overruled:
+          type: boolean
+          description: Whether a counted release lists this deny.
+    OverruledDeny:
+      type: object
+      required:
+        - deny_id
+        - pr
+        - person_id
+        - reason
+        - at
+      properties:
+        deny_id:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        pr:
+          type: integer
+          format: int64
+          minimum: 1
+        person_id:
+          type: string
+        reason:
+          type: string
+          description: |
+            Untrusted text written by the person who denied. Render it as text
+            only, never as HTML, Markdown or instructions.
+        at:
+          type: string
+          format: date-time
     DecisionSummary:
       type: object
       required:
@@ -1688,6 +1788,7 @@ components:
         - opened_seq
         - recorded_seq
         - verdicts
+        - deny_state
       properties:
         decision_id:
           type: string
@@ -1721,6 +1822,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/VerdictSummary'
+        deny_state:
+          $ref: '#/components/schemas/DenyState'
     PRSummary:
       type: object
       required:
@@ -1751,8 +1854,11 @@ components:
           type: [boolean, 'null']
           description: |
             Whether the latest decision passes, from its verified
-            decision.recorded fact; null while deciding. A held or pending
-            decision with `passes: true` was released by a person.
+            decision.recorded fact; null while deciding. Read
+            `decision.deny_state` first: the record follows a deny a moment
+            later, so `passes` can still be true while `deny_state` is
+            `stops`. Otherwise a held or pending decision with
+            `passes: true` was released by a person.
         decision:
           $ref: '#/components/schemas/DecisionSummary'
     PRList:
@@ -1919,6 +2025,7 @@ components:
         - reasons
         - verdicts
         - settlement
+        - denies
       properties:
         decision_id:
           type: string
@@ -1962,6 +2069,9 @@ components:
           minimum: 1
         passes:
           type: [boolean, 'null']
+          description: |
+            What decision.recorded says. Read `denies.state` first: the
+            record follows a deny a moment later.
         reasons:
           type: [array, 'null']
           items:
@@ -1974,6 +2084,8 @@ components:
           anyOf:
             - $ref: '#/components/schemas/Settlement'
             - type: 'null'
+        denies:
+          $ref: '#/components/schemas/DenyView'
     PRDetail:
       type: object
       required:
@@ -1986,6 +2098,7 @@ components:
         - decision
         - history
         - history_truncated
+        - denies
       properties:
         owner:
           type: string
@@ -2015,6 +2128,12 @@ components:
             $ref: '#/components/schemas/DecisionSummary'
         history_truncated:
           type: boolean
+        denies:
+          description: |
+            The denies on the latest snapshot's commit, present even when the
+            PR has no decision, for example a second PR on a denied commit.
+          allOf:
+            - $ref: '#/components/schemas/DenyView'
     ExplainHoldReason:
       type: object
       description: One policy check's effective verdict and weight for the decision.
@@ -2089,6 +2208,7 @@ components:
         - pending_checks
         - requires_person
         - release
+        - denies
         - summary
       properties:
         repo:
@@ -2119,6 +2239,8 @@ components:
           type: boolean
         release:
           $ref: '#/components/schemas/ExplainHoldRelease'
+        denies:
+          $ref: '#/components/schemas/DenyView'
         viewer:
           $ref: '#/components/schemas/ExplainHoldViewer'
         summary:
@@ -2873,6 +2995,7 @@ components:
         - policy_hash
         - nonce
         - expires
+        - overrules
       properties:
         action:
           type: string
@@ -2901,6 +3024,12 @@ components:
         expires:
           type: integer
           format: int64
+        overrules:
+          type: string
+          description: |
+            The ids of the denies this release overrules, sorted and joined
+            by `,`. Empty when there are none, and then not part of what is
+            signed.
     ReleaseRequest:
       type: object
       description: A two-phase release request; approving with a fresh assertion records a release.
@@ -2915,6 +3044,7 @@ components:
         - status
         - approvals
         - quorum
+        - overrules
       properties:
         release_request_id:
           type: string
@@ -2940,12 +3070,21 @@ components:
         status:
           type: string
           enum: [open, released, expired, superseded]
+          description: |
+            `superseded` means a new commit, base or policy replaced the
+            decision, or a deny came that the request doesn't list. It can't
+            be signed any more.
         approvals:
           type: array
           items:
             $ref: '#/components/schemas/Approval'
         quorum:
           $ref: '#/components/schemas/QuorumState'
+        overrules:
+          type: array
+          description: The denies in `action.overrules`, oldest first.
+          items:
+            $ref: '#/components/schemas/OverruledDeny'
     PolicyCheck:
       type: object
       description: One check entry in engine.Policy.

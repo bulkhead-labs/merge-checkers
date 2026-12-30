@@ -723,20 +723,30 @@ func (r *runner) prPhrase(ctx context.Context, prNum int, present bool) (string,
 	if err != nil {
 		return "", err
 	}
+	return pr + prState(detail, r.stream.Snapshot(), present), nil
+}
+
+// prState says what the gate makes of an open PR now. A deny comes first: the
+// decision keeps the status its checks gave it, and an earlier release of it stays
+// in the log.
+func prState(detail *apigen.PRDetail, evs []apigen.EventRecord, present bool) string {
+	if detail != nil && detail.Denies.State == apigen.DenyStateStops {
+		return toBe(present) + " denied by a person"
+	}
 	if detail == nil || detail.Decision == nil || detail.Decision.RecordedSeq == nil {
-		return pr + "is waiting for a new decision", nil
+		return "is waiting for a new decision"
 	}
 	d := detail.Decision
 	outcome := string(d.Status)
-	if decisionReleased(r.stream.Snapshot(), d.DecisionId) {
+	if decisionReleased(evs, d.DecisionId) {
 		outcome = "released by a person"
 	} else if outcome == "held" && firstCheckDenied(d) {
 		outcome = "held by first-check"
 	}
 	if !detail.Current {
-		return pr + "was " + outcome + " and is waiting for a new decision", nil
+		return "was " + outcome + " and is waiting for a new decision"
 	}
-	return pr + toBe(present) + " " + outcome, nil
+	return toBe(present) + " " + outcome
 }
 
 func firstCheckDenied(d *apigen.Decision) bool {

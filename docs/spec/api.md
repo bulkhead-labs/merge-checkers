@@ -327,7 +327,7 @@ string an agent can act on:
 | `invalid_parameter` | 400 | malformed query, header, body or path parameter, including binder errors, both cookie and bearer, malformed/duplicate session cookie, malformed sign-in body/assertion fields, bad limits/patterns |
 | `invalid_cursor` | 400 | malformed or out-of-range cursor |
 | `not_found` | 404 | no such operation or resource (another org's resource is 404) |
-| `invalid_state` | 409 | resource exists but its state refuses the act: expired/superseded/redeemed invite, request or proposal closed, decision not held, stale base policy hash, expired `key.enroll` action, current policy hash on `policy.change`, new policy governance admin that is not an existing admin person, invitation for a proposal that is not a verified applied `key.enroll` or `person.add` (with signed `first_key: true`) proposal, a `person.add` without `first_key`, a `person.add` invite under a current policy that no longer uses one approval round, a target who already enrolled a key (including a revoked one), an unlinked `key.enroll` target with no applied `person.add` approved login, already authorized invite, revocation of an already revoked credential, no open step for adding a key in this session (never begun, run out, used, or its approval used or changed), or a session key still in its waiting time |
+| `invalid_state` | 409 | resource exists but its state refuses the act: expired/superseded/redeemed invite, request or proposal closed, decision not held or denied, stale base policy hash, expired `key.enroll` action, current policy hash on `policy.change`, new policy governance admin that is not an existing admin person, invitation for a proposal that is not a verified applied `key.enroll` or `person.add` (with signed `first_key: true`) proposal, a `person.add` without `first_key`, a `person.add` invite under a current policy that no longer uses one approval round, a target who already enrolled a key (including a revoked one), an unlinked `key.enroll` target with no applied `person.add` approved login, already authorized invite, revocation of an already revoked credential, no open step for adding a key in this session (never begun, run out, used, or its approval used or changed), or a session key still in its waiting time |
 | `conflict` | 409 | duplicate, race, replay or idempotency conflict: nonce reuse, credential already enrolled, consumed/used registration challenge, duplicate `person.add` GitHub login (linked or waiting, ignoring case), a `person.add` first-key invite registering after a key already exists, same `Idempotency-Key` with a different body |
 | `method_not_allowed` | 405 | path exists, method does not (`Allow` lists every method declared for the path) |
 | `not_acceptable` | 406 | `Accept` allows neither `text/event-stream` nor `application/json` |
@@ -807,12 +807,17 @@ whether the key was added.
 All three operations are backed (#56) and return `Cache-Control: no-store`.
 `ReleaseAction` mirrors `engine.ReleaseAction` exactly: `action` (`release`),
 `org`, `repo`, `pr`, `head`, `base`, `base_ref`, `decision`, `policy_hash`,
-`nonce`, `expires`. `base_ref` is the gated base branch and is part of the
+`nonce`, `expires`, `overrules`. `overrules` is the ids of the denies the
+release overrules, sorted and joined by `,`; it is `""` when there are none, and
+then not part of the signed bytes. `base_ref` is the gated base branch and is part of the
 signed action digest; legacy pre-#187 actions may carry an empty string so
 old digests still verify, while new requests always set it. `ReleaseRequest =
 {release_request_id, action, digest, display,
 approve_url, created_at, expires_at, status: open|released|expired|superseded,
-approvals:[Approval], quorum: QuorumState}`.
+approvals:[Approval], quorum: QuorumState, overrules:[OverruledDeny]}`.
+`OverruledDeny = {deny_id, pr, person_id, reason, at}` describes each id in
+`action.overrules`, oldest first; `reason` is untrusted text. An id that isn't a
+verified deny on the commit is `500 chain_invalid`.
 `Approval = {person_id, credential_id, signed_at, seq}` where `signed_at` is
 the `release.recorded` event time and `seq` its event seq;
 `QuorumState = {required_people, approved_people, satisfied}` where
@@ -827,8 +832,12 @@ for that exact action.
   An unknown or other-org decision is `404 not_found`. A stale decision
   (newer policy, head, base or base ref), an unrecorded/deciding decision, a
   decision that is not releasable or already passes, or an existing request
-  whose quorum is satisfied is `409 invalid_state`. While an existing request
-  for the decision is current and unexpired (`now <= expires`), a new call
+  whose quorum is satisfied is `409 invalid_state`. Whether it passes is judged
+  with the denies on the commit now, so a passed decision that was denied since
+  can be released. The request lists every deny on the commit in `overrules`,
+  also when they are too few to stop it. While an existing request
+  for the decision is current, unexpired (`now <= expires`) and lists every
+  deny, a new call
   returns it `200` (same id/action/nonce/expires and same `base_ref`, no new
   event), so approvals for different requests can never add up; otherwise a
   fresh request is created
@@ -851,7 +860,8 @@ for that exact action.
   verification, is `500 chain_invalid`. `status` is `superseded` when the
   latest verified policy hash, latest snapshot head/base/base_ref, or latest
   decision for `(repo, pr)` differs from the action (including its
-  `base_ref`); otherwise `released` when the
+  `base_ref`), or when a deny on the commit isn't in `overrules` and the engine
+  counts no release for the action; otherwise `released` when the
   engine counts a release for the exact action; otherwise `expired` when
   `now > expires`; otherwise `open`. `approvals` lists verified
   `release.recorded` records whose action equals the request action, ordered
@@ -871,7 +881,8 @@ for that exact action.
   one transaction and enqueues `decision.combine`. A missing/invalid session
   is `401`, a bearer token is `403 insufficient_scope`, missing/wrong Origin
   or a refused assertion is `403 forbidden`, an unknown request is `404`, a
-  superseded/expired request or a non-releasable/already passing/satisfied
+  superseded/expired request, one that doesn't list exactly the denies on the
+  commit, or a non-releasable/already passing/satisfied
   decision is `409 invalid_state`, and an approval whose `(credential_id,
   nonce)` was already used is `409 conflict` before verification (replay never
   records a counter regression). A valid assertion with a regressed counter
@@ -1142,8 +1153,11 @@ paths.
   name, case-insensitive), `status`
   (`deciding|held|pending|approved|needs_release`). `held` and `pending` are
   the recorded outcome, which a release never changes, so they include
-  released PRs. `needs_release` is every PR whose latest decision is held or
-  pending with a recorded `passes` of false. The filter runs before the page
+  released PRs. A denied PR keeps the outcome its checks gave it, so `approved`
+  can include one: read `deny_state`. `needs_release` is every PR whose latest
+  decision is recorded with `passes` false: held, pending or denied. A new deny
+  is in `deny_state` at once and in this filter when `decision.combine` has
+  recorded it, a moment later. The filter runs before the page
   limit, so pages are full and a PR released between two pages only drops
   out; the cursor is a position, so nothing is skipped or repeated. A closed
   PR stays in `needs_release`, because the gate does not record closing.
@@ -1152,7 +1166,7 @@ paths.
   DecisionSummary}` and
   `DecisionSummary = {decision_id, head_sha, base_sha, base_ref, policy_hash,
   class, status, complete, valid, opened_seq, recorded_seq|null,
-  verdicts:[{check, kind}]}`. `status` is `deciding` while `outcome` is NULL,
+  verdicts:[{check, kind}], deny_state}`. `status` is `deciding` while `outcome` is NULL,
   otherwise the outcome. The latest decision is selected per `(repo, pr)`
   across all its base branches (the effective order above), and `base_ref` is
   the decision key's base branch. UI note: the `/prs` screen shows each row's
@@ -1163,8 +1177,12 @@ paths.
   as text only. Invalid UTF-8 becomes U+FFFD and it is capped at 1 KiB on a
   character boundary. It is null only when the PR has no `pr.input`. The list
   never reads the diff.
+- `deny_state` is `none`, `below` (fewer people denied the commit than needed),
+  `stops` (denied) or `overruled` (a counted release overrules the denies),
+  judged from the log at the time of the read.
 - `passes` comes from the verified `decision.recorded` fact and is null while
-  deciding. A held or pending decision with `passes: true` was released.
+  deciding. Unless `deny_state` is `stops`, a held or pending decision with
+  `passes: true` was released.
   Just after an approval it stays false until `decision.combine` records the
   release.
 - Verification: every returned row must match its verified
@@ -1191,8 +1209,16 @@ paths.
   is case-insensitive.
 - Body: `{owner, repo, number, snapshot: {seq, head_sha, base_sha, base_ref,
   complete}|null, input: {input_hash, readable, reasons}|null, current: bool,
-  decision: Decision|null, history: [DecisionSummary], history_truncated:
-  bool}`.
+  decision: Decision|null, denies: DenyView, history: [DecisionSummary],
+  history_truncated: bool}`.
+- `DenyView = {state, needed, people, items:[{deny_id, pr, person_id, reason, at,
+  overruled}]}`: the verified denies on a commit, oldest first, from every PR
+  that has pointed at it. `state` is as `deny_state`, `people` counts distinct
+  people and `needed` is how many it takes (0 without denies). `reason` is
+  **untrusted text**. The top-level `denies` is for the latest snapshot's commit,
+  also when the gate has no decision for it yet; the one in `decision` is for
+  that decision's commit. A deny that can't be verified is `500 chain_invalid`,
+  never "no deny".
 - `snapshot` and `input` come from the latest verified `pr.snapshot` and
   `pr.input`; `decision` is the latest decision (highest effective order:
   later of `opened_seq` and the newest `policy.version` seq for its policy
@@ -1272,7 +1298,8 @@ paths.
   snapshot_seq, passes|null, reasons:[{code, subject?, run?}]|null,
   verdicts:[{check, kind, at, seq, run: {run_id, attempts, outcome, error,
   provider, model, output_digest, cost_micros, tokens_in, tokens_out,
-  latency_ms}|null}], settlement: {conclusion, check_run_id, seq}|null}`.
+  latency_ms}|null}], settlement: {conclusion, check_run_id, seq}|null,
+  denies: DenyView}`, without `deny_state`.
 - `passes` and `reasons` come from the verified `decision.recorded` fact at
   `recorded_seq`; they are null for a deciding decision. `settlement` comes
   from the latest verified `signer.settled` fact; its `seq` is that event's
@@ -1293,7 +1320,7 @@ paths.
   passes, reasons:[{check_id, verdict: pass|deny|grey|error, weight}],
   pending_checks:[string], requires_person, release:{allowed,
   required_approvals, initiator_rule: initiators_allowed|initiators_excluded,
-  approve_url?}, viewer?, summary}`. With `detail=true` the response also carries
+  approve_url?}, denies: DenyView, viewer?, summary}`. With `detail=true` the response also carries
   `findings:[PRContentFinding]` and `findings_truncated` (the verified latest
   decision's decoded path-rule findings, capped at 200); without detail both
   fields are omitted.
@@ -1318,7 +1345,11 @@ paths.
   `deciding`, `passes` is true only if combine would record a pass now. `summary` is static text built from outcome,
   weights/thresholds, the release rule and counts, plus verified release facts
   (person id(s) and signing time) when the decision was released; it never
-  echoes untrusted PR titles/bodies, prompts or event prose. A released
+  echoes untrusted PR titles/bodies, prompts, deny reasons or event prose. A
+  decision that denies stop keeps its `outcome`, reports `passes: false`, and has
+  a `summary` starting `Denied:` that says whether it can be released now. A
+  release that overruled a deny says so in its `Released:` summary. Both are
+  true as soon as the deny or the last approval is in the log. A released
   held/pending decision keeps its held/pending `outcome`, reports `passes:
   true`, `requires_person: false`, `release.allowed: false` and a `summary`
   starting `Released:`. Once `decision.recorded` passes, that holds after the

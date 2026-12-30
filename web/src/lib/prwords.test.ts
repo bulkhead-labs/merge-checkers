@@ -44,6 +44,7 @@ function item(overrides: Partial<PRSummary> = {}): PRSummary {
     title: "Edit workflow",
     passes: false,
     decision: {
+      deny_state: "none",
       decision_id: "d".repeat(64),
       head_sha: "1".repeat(40),
       base_sha: "2".repeat(40),

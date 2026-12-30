@@ -605,6 +605,7 @@ describe("S-259-11b Needs you rules", () => {
       requires_person: true,
       release: { allowed: true, required_approvals: 1, initiator_rule: "initiators_excluded" },
       viewer: "can_sign",
+      denies: { state: "none", needed: 0, people: 0, items: [] },
       summary: "held",
       ...overrides,
     };

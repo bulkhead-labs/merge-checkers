@@ -367,7 +367,7 @@ func TestS_47_1_SpecDefinesM2OperationsCredentialsAndErrors(t *testing.T) {
 	releaseAction := s471Schema(t, root, "ReleaseAction")
 	releaseRequired := s471Strings(t, releaseAction["required"])
 	sort.Strings(releaseRequired)
-	wantRelease := []string{"action", "org", "repo", "pr", "head", "base", "base_ref", "decision", "policy_hash", "nonce", "expires"}
+	wantRelease := []string{"action", "org", "repo", "pr", "head", "base", "base_ref", "decision", "policy_hash", "nonce", "expires", "overrules"}
 	sort.Strings(wantRelease)
 	if strings.Join(releaseRequired, ",") != strings.Join(wantRelease, ",") {
 		t.Errorf("ReleaseAction required = %v, want %v", releaseRequired, wantRelease)

@@ -83,9 +83,9 @@ The API is the product: the UI, the CLI and the MCP server should all be its cli
   using its latest decision, newest first, with opaque base64url
   `prs.v1.<opened_seq>` cursor paging and `repo`/`status` filters. Each item
   carries the untrusted `title` from the PR's latest verified input and the
-  recorded `passes`, and `status=needs_release` lists held or pending PRs that
-  nobody has released yet. A row or title blob that fails verification fails
-  the whole page;
+  recorded `passes`, and `status=needs_release` lists recorded PRs that don't
+  pass: held, pending or denied ones that nobody has released yet. A row or
+  title blob that fails verification fails the whole page;
   `GET /v1/prs/{owner}/{repo}/{number}` (`getPR`) returns the latest verified
   snapshot/input, the `current` flag, the latest decision and the 20 newest
   decision summaries; `GET /v1/decisions/{decision_id}` (`getDecision`)
@@ -100,6 +100,15 @@ The API is the product: the UI, the CLI and the MCP server should all be its cli
 
 ### Pull requests, decisions and policy
 
+- **Denies:** `getPR`, `getDecision` and `explainHold` return `denies` (state,
+  people, number needed, and who denied and why) and every decision summary has
+  `deny_state`: `none`, `below`, `stops` or `overruled`. They are read from the
+  log on each request, so they are right before `decision.combine` has recorded
+  a deny. A decision keeps its `status`, so it can be `approved` and `stops`.
+  `internal/api/denies.go` is the one place that works this out. It verifies each
+  deny once per list or PR read, judges a decision again only when denies stop
+  its commit, and answers `chain_invalid` when a deny, or the row whose commit
+  it looks up, can't be verified. It never says "no deny" then.
 - **Per-base fields and UI:** `DecisionSummary`, `Decision`,
   `PRSnapshotSummary` and `ReleaseAction` carry a required `base_ref`; the
   release display text and signed action include `base_ref`; superseded and

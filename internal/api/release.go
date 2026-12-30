@@ -126,9 +126,11 @@ func recordIdempotency(ctx context.Context, tx pgx.Tx, org, operation, key strin
 	return nil
 }
 
-// CreateReleaseRequest creates a release request for a held decision or
-// returns the current open request for it. It accepts propose bearers and
-// sessions; created is true only when a new request event was appended.
+// CreateReleaseRequest creates a release request for a held or denied decision or
+// returns the current open request for it. The request lists every deny on the
+// commit, so an open one that misses a deny is replaced. It accepts propose
+// bearers and sessions; created is true only when a new request event was
+// appended.
 func (s *Service) CreateReleaseRequest(ctx context.Context, p Principal, decisionID, idempotencyKey string) (apigen.ReleaseRequest, bool, error) {
 	if err := authorize(p, authz.PermissionReleaseRequest); err != nil {
 		return apigen.ReleaseRequest{}, false, err
@@ -211,23 +213,20 @@ func (s *Service) CreateReleaseRequest(ctx context.Context, p Principal, decisio
 		}
 		return apigen.ReleaseRequest{}, false, fmt.Errorf("api: load decision.recorded: %w", err)
 	}
-	if recorded.Passes {
-		return apigen.ReleaseRequest{}, false, ErrInvalidState
-	}
-	verified, err := release.Verify(ctx, tx, p.Org, row.DecisionID, in.Releases, now)
-	if err != nil {
-		return apigen.ReleaseRequest{}, false, ErrChainInvalid
-	}
-	class := changeclass.Classify(in.Policy, in.Snapshot)
 	denies, err := loadDenies(ctx, tx, p.Org, row.Repo, row.HeadSha, math.MaxInt64)
 	if err != nil {
 		return apigen.ReleaseRequest{}, false, err
 	}
-	if engine.DeniesStop(denies) {
-		// A new request can't list the denies yet, so it could never count.
-		return apigen.ReleaseRequest{}, false, ErrInvalidState
+	passSeq, err := releasePassSeq(recorded, row.RecordedSeq.Int64, denies)
+	if err != nil {
+		return apigen.ReleaseRequest{}, false, err
 	}
-	subject := facts.NewSubject(key, row.Pr, class, in.Snapshot, denies)
+	verified, err := release.VerifyCounted(ctx, tx, p.Org, row.DecisionID, in.Releases, now, passSeq)
+	if err != nil {
+		return apigen.ReleaseRequest{}, false, ErrChainInvalid
+	}
+	class := changeclass.Classify(in.Policy, in.Snapshot)
+	subject := facts.NewSubject(key, row.Pr, class, in.Snapshot, release.EngineDenies(denies))
 	d := engine.Decide(in.Policy, in.Verdicts, verified.Releases, subject)
 	if !d.Valid || !d.Releasable || d.Passes() {
 		return apigen.ReleaseRequest{}, false, ErrInvalidState
@@ -254,7 +253,8 @@ func (s *Service) CreateReleaseRequest(ctx context.Context, p Principal, decisio
 			prevAction.Base == row.BaseSha &&
 			prevAction.BaseRef == row.BaseRef &&
 			prevAction.Decision == row.DecisionID &&
-			prevAction.PolicyHash == row.PolicyHash
+			prevAction.PolicyHash == row.PolicyHash &&
+			prevAction.Overrules == release.Overrules(denies)
 		if current && now.Unix() <= prevAction.Expires {
 			res, ok := releaseResultForAction(prevAction, d)
 			if ok && res.Counted {
@@ -292,7 +292,7 @@ func (s *Service) CreateReleaseRequest(ctx context.Context, p Principal, decisio
 	if err != nil {
 		return apigen.ReleaseRequest{}, false, err
 	}
-	action, err := newReleaseAction(row, in.Policy, now)
+	action, err := newReleaseAction(row, in.Policy, denies, now)
 	if err != nil {
 		return apigen.ReleaseRequest{}, false, err
 	}
@@ -325,9 +325,26 @@ func (s *Service) CreateReleaseRequest(ctx context.Context, p Principal, decisio
 	return view, true, nil
 }
 
+// releasePassSeq returns the recorded pass whose releases keep counting, or 0 when
+// the decision isn't recorded as passing (release.VerifyCounted). Without denies a
+// recorded pass has nothing left to release: ErrInvalidState. With denies the
+// record may be older than a deny, so the caller must judge the decision again and
+// refuse it only if it still passes.
+func releasePassSeq(recorded facts.DecisionRecorded, seq int64, denies []release.CommitDeny) (int64, error) {
+	switch {
+	case !recorded.Passes:
+		return 0, nil
+	case len(denies) == 0:
+		return 0, ErrInvalidState
+	default:
+		return seq, nil
+	}
+}
+
 // newReleaseAction builds the action a new release request for row signs: the
-// decision's exact key, a fresh nonce and the policy's request expiry.
-func newReleaseAction(row queries.Decision, policy engine.Policy, now time.Time) (engine.ReleaseAction, error) {
+// decision's exact key, every deny on its commit, a fresh nonce and the policy's
+// request expiry.
+func newReleaseAction(row queries.Decision, policy engine.Policy, denies []release.CommitDeny, now time.Time) (engine.ReleaseAction, error) {
 	nonce, err := release.NewNonce()
 	if err != nil {
 		return engine.ReleaseAction{}, err
@@ -348,6 +365,7 @@ func newReleaseAction(row queries.Decision, policy engine.Policy, now time.Time)
 		PolicyHash: row.PolicyHash,
 		Nonce:      nonce,
 		Expires:    expires,
+		Overrules:  release.Overrules(denies),
 	}, nil
 }
 
@@ -413,6 +431,14 @@ func (s *Service) loadReleaseRequestViewTx(ctx context.Context, tx pgx.Tx, org, 
 	if err != nil {
 		return apigen.ReleaseRequest{}, err
 	}
+	var passSeq int64
+	if len(denies) > 0 {
+		// A release that a recorded pass counted keeps counting, as it does for
+		// decision.combine, also after its key is revoked.
+		if passSeq, err = facts.RecordedPassSeq(ctx, tx, org, action.Decision); err != nil {
+			return apigen.ReleaseRequest{}, fmt.Errorf("api: load recorded pass: %w", err)
+		}
+	}
 
 	if superseded {
 		policy, err := facts.PolicyByHash(ctx, tx, org, action.PolicyHash)
@@ -467,7 +493,7 @@ func (s *Service) loadReleaseRequestViewTx(ctx context.Context, tx pgx.Tx, org, 
 			}
 			return apigen.ReleaseRequest{}, fmt.Errorf("api: load historical releases: %w", err)
 		}
-		verified, err := release.Verify(ctx, tx, org, action.Decision, records, verifyNow)
+		verified, err := release.VerifyCounted(ctx, tx, org, action.Decision, records, verifyNow, passSeq)
 		if err != nil {
 			return apigen.ReleaseRequest{}, ErrChainInvalid
 		}
@@ -501,7 +527,7 @@ func (s *Service) loadReleaseRequestViewTx(ctx context.Context, tx pgx.Tx, org, 
 		}
 		return apigen.ReleaseRequest{}, fmt.Errorf("api: load release request facts: %w", err)
 	}
-	verified, err := release.Verify(ctx, tx, org, action.Decision, in.Releases, verifyNow)
+	verified, err := release.VerifyCounted(ctx, tx, org, action.Decision, in.Releases, verifyNow, passSeq)
 	if err != nil {
 		return apigen.ReleaseRequest{}, ErrChainInvalid
 	}
@@ -554,7 +580,7 @@ type releaseViewInput struct {
 	snapshot   facts.PRSnapshot
 	verdicts   []engine.Verdict
 	verified   release.Verified
-	denies     []engine.Deny
+	denies     []release.CommitDeny
 	now        time.Time
 	superseded bool
 }
@@ -563,6 +589,10 @@ func buildReleaseRequestView(in releaseViewInput) (apigen.ReleaseRequest, error)
 	digest, err := release.Digest(in.action)
 	if err != nil {
 		return apigen.ReleaseRequest{}, ErrChainInvalid
+	}
+	overruled, err := overruledDenies(in.action, in.denies)
+	if err != nil {
+		return apigen.ReleaseRequest{}, err
 	}
 	key := engine.Key{
 		Org:        in.action.Org,
@@ -573,7 +603,7 @@ func buildReleaseRequestView(in releaseViewInput) (apigen.ReleaseRequest, error)
 		PolicyHash: in.action.PolicyHash,
 	}
 	class := changeclass.Classify(in.policy, in.snapshot)
-	subject := facts.NewSubject(key, in.action.PR, class, in.snapshot, in.denies)
+	subject := facts.NewSubject(key, in.action.PR, class, in.snapshot, release.EngineDenies(in.denies))
 	d := engine.Decide(in.policy, in.verdicts, in.verified.Releases, subject)
 	approvedPeople := 0
 	satisfied := false
@@ -583,7 +613,9 @@ func buildReleaseRequestView(in releaseViewInput) (apigen.ReleaseRequest, error)
 	}
 	status := apigen.ReleaseRequestStatusOpen
 	switch {
-	case in.superseded:
+	case in.superseded, !satisfied && in.action.Overrules != release.Overrules(in.denies):
+		// A deny that the request doesn't list came after it. Once the release has
+		// counted, only a deny that stops the commit again takes that away.
 		status = apigen.ReleaseRequestStatusSuperseded
 	case satisfied:
 		status = apigen.ReleaseRequestStatusReleased
@@ -626,6 +658,7 @@ func buildReleaseRequestView(in releaseViewInput) (apigen.ReleaseRequest, error)
 			PolicyHash: in.action.PolicyHash,
 			Nonce:      in.action.Nonce,
 			Expires:    in.action.Expires,
+			Overrules:  in.action.Overrules,
 		},
 		Digest:     digest,
 		Display:    release.Display(in.action),
@@ -639,7 +672,30 @@ func buildReleaseRequestView(in releaseViewInput) (apigen.ReleaseRequest, error)
 			ApprovedPeople: approvedPeople,
 			Satisfied:      satisfied,
 		},
+		Overrules: overruled,
 	}, nil
+}
+
+// overruledDenies returns the denies that action lists, oldest first. The server
+// builds that list from the log, so an id that isn't a deny on the commit is
+// ErrChainInvalid.
+func overruledDenies(action engine.ReleaseAction, denies []release.CommitDeny) ([]apigen.OverruledDeny, error) {
+	ids, ok := engine.ParseOverrules(action.Overrules)
+	if !ok {
+		return nil, ErrChainInvalid
+	}
+	out := make([]apigen.OverruledDeny, 0, len(ids))
+	for _, d := range denies {
+		if _, listed := slices.BinarySearch(ids, d.ID); listed {
+			out = append(out, apigen.OverruledDeny{
+				DenyId: d.ID, Pr: d.Record.Action.PR, PersonId: d.Person, Reason: d.Record.Action.Reason, At: d.Record.At,
+			})
+		}
+	}
+	if len(out) != len(ids) {
+		return nil, ErrChainInvalid
+	}
+	return out, nil
 }
 
 func releaseResultForAction(action engine.ReleaseAction, d engine.Decision) (engine.ReleaseResult, bool) {
@@ -728,11 +784,12 @@ type releaseContext struct {
 
 // loadReleaseContext runs every check that does not depend on who signs:
 // the action still names the PR's latest, recorded, releasable and not yet
-// passing decision under the current policy and snapshot, it has not expired
-// and it is not already released. ErrInvalidState means approval refuses the
-// action for everyone; ErrChainInvalid means a stored fact failed
-// verification. ApproveReleaseRequest and the explainHold viewer hint both
-// use it, so the hint uses the same checks as the approval.
+// passing decision under the current policy and snapshot, it lists every deny on
+// the commit, it has not expired and it is not already released.
+// ErrInvalidState means approval refuses the action for everyone;
+// ErrChainInvalid means a stored fact failed verification.
+// ApproveReleaseRequest and the explainHold viewer hint both use it, so the hint
+// uses the same checks as the approval.
 func loadReleaseContext(ctx context.Context, tx pgx.Tx, org string, action engine.ReleaseAction, now time.Time) (releaseContext, error) {
 	q := queries.New(tx)
 	decRow, err := q.GetDecisionByID(ctx, queries.GetDecisionByIDParams{OrgID: org, DecisionID: action.Decision})
@@ -794,25 +851,28 @@ func loadReleaseContext(ctx context.Context, tx pgx.Tx, org string, action engin
 		}
 		return releaseContext{}, fmt.Errorf("api: load decision.recorded: %w", err)
 	}
-	if recorded.Passes {
-		return releaseContext{}, ErrInvalidState
-	}
-	if now.Unix() > action.Expires {
-		return releaseContext{}, ErrInvalidState
-	}
-	verified, err := release.Verify(ctx, tx, org, action.Decision, in.Releases, now)
-	if err != nil {
-		return releaseContext{}, ErrChainInvalid
-	}
-	class := changeclass.Classify(in.Policy, in.Snapshot)
 	denies, err := loadDenies(ctx, tx, org, action.Repo, action.Head, math.MaxInt64)
 	if err != nil {
 		return releaseContext{}, err
 	}
-	if engine.DeniesStop(denies) {
+	passSeq, err := releasePassSeq(recorded, decRow.RecordedSeq.Int64, denies)
+	if err != nil {
+		return releaseContext{}, err
+	}
+	if now.Unix() > action.Expires {
 		return releaseContext{}, ErrInvalidState
 	}
-	subject := facts.NewSubject(key, action.PR, class, in.Snapshot, denies)
+	// The engine accepts a release that misses a deny which doesn't stop the
+	// commit. Nobody may sign one, because they weren't shown that deny.
+	if action.Overrules != release.Overrules(denies) {
+		return releaseContext{}, ErrInvalidState
+	}
+	verified, err := release.VerifyCounted(ctx, tx, org, action.Decision, in.Releases, now, passSeq)
+	if err != nil {
+		return releaseContext{}, ErrChainInvalid
+	}
+	class := changeclass.Classify(in.Policy, in.Snapshot)
+	subject := facts.NewSubject(key, action.PR, class, in.Snapshot, release.EngineDenies(denies))
 	d := engine.Decide(in.Policy, in.Verdicts, verified.Releases, subject)
 	if !d.Valid || !d.Releasable || d.Passes() {
 		return releaseContext{}, ErrInvalidState

@@ -269,6 +269,8 @@ describe("S-363-2 what a person signs stays in view", () => {
       expect(shown).toContain(line.trim());
     }
     for (const [field, value] of Object.entries(request.action)) {
+      // Without denies there is nothing in it, and it isn't part of what is signed.
+      if (field === "overrules" && value === "") continue;
       expect(shown, field).toContain(field);
       expect(shown, field).toContain(String(value));
     }

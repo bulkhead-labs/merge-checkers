@@ -8,6 +8,7 @@ import (
 	"math"
 	"net"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,21 +19,110 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 )
 
+// CommitDeny is one verified deny on a commit and the record it came from. The
+// record's reason is untrusted text.
+type CommitDeny struct {
+	engine.Deny
+	Record facts.DenyRecord
+}
+
+// EngineDenies returns what the engine needs of denies. It is never nil.
+func EngineDenies(denies []CommitDeny) []engine.Deny {
+	out := make([]engine.Deny, 0, len(denies))
+	for _, d := range denies {
+		out = append(out, d.Deny)
+	}
+	return out
+}
+
+// Overrules returns the ReleaseAction.Overrules value that lists every one of
+// denies, also when they are too few to stop the change. It is empty when there
+// are none.
+func Overrules(denies []CommitDeny) string {
+	ids := make([]string, 0, len(denies))
+	for _, d := range denies {
+		ids = append(ids, d.ID)
+	}
+	slices.Sort(ids)
+	return strings.Join(ids, ",")
+}
+
+// DenyReader answers which denies cover a commit, for many commits of one org. It
+// loads the org's denies once and verifies each signature at most once, when a
+// commit it covers is first asked for. Make one per transaction: it remembers
+// what that transaction saw.
+type DenyReader struct {
+	tx       pgx.Tx
+	org      string
+	before   int64
+	records  []facts.DenyRecord
+	verified map[string]engine.Deny
+	commits  map[string][]CommitDeny
+}
+
+// NewDenyReader loads the org's denies made before seq (math.MaxInt64 for now).
+// Its errors are those of LoadDenies.
+func NewDenyReader(ctx context.Context, tx pgx.Tx, org string, before int64) (*DenyReader, error) {
+	records, err := facts.LoadOrgDenies(ctx, tx, org, before)
+	if err != nil {
+		return nil, unverified("load denies", err)
+	}
+	return &DenyReader{
+		tx: tx, org: org, before: before, records: records,
+		verified: map[string]engine.Deny{}, commits: map[string][]CommitDeny{},
+	}, nil
+}
+
+// Any reports whether the org has a deny at all.
+func (r *DenyReader) Any() bool { return len(r.records) > 0 }
+
+// Commit returns the verified denies that cover head in repo, oldest first. The
+// slice is never nil without an error. Its errors are those of LoadDenies.
+func (r *DenyReader) Commit(ctx context.Context, repo, head string) ([]CommitDeny, error) {
+	commit := strings.ToLower(repo) + "\x00" + head
+	if out, ok := r.commits[commit]; ok {
+		return slices.Clone(out), nil
+	}
+	records, err := facts.DeniesCovering(ctx, r.tx, r.org, repo, head, r.before, r.records)
+	if err != nil {
+		return nil, unverified("load denies", err)
+	}
+	var unseen []facts.DenyRecord
+	for _, rec := range records {
+		if _, ok := r.verified[rec.ID]; !ok {
+			unseen = append(unseen, rec)
+		}
+	}
+	denies, err := VerifyDenies(ctx, r.tx, r.org, unseen, r.before)
+	if err != nil {
+		return nil, unverified("verify denies", err)
+	}
+	for _, d := range denies {
+		r.verified[d.ID] = d
+	}
+	out := make([]CommitDeny, 0, len(records))
+	for _, rec := range records {
+		out = append(out, CommitDeny{Deny: r.verified[rec.ID], Record: rec})
+	}
+	r.commits[commit] = out
+	return slices.Clone(out), nil
+}
+
 // LoadDenies returns the verified denies that cover head in repo, using only
 // events before seq (math.MaxInt64 for now). The slice is never nil without an
 // error, and any deny, snapshot, key or policy fact that cannot be read or
 // verified is an error for the whole commit, never "no deny". The error wraps
 // ErrUnverified unless the database itself could not answer.
 func LoadDenies(ctx context.Context, tx pgx.Tx, org, repo, head string, before int64) ([]engine.Deny, error) {
-	records, err := facts.DeniesForCommit(ctx, tx, org, repo, head, before)
+	reader, err := NewDenyReader(ctx, tx, org, before)
 	if err != nil {
-		return nil, unverified("load denies", err)
+		return nil, err
 	}
-	denies, err := VerifyDenies(ctx, tx, org, records, before)
+	denies, err := reader.Commit(ctx, repo, head)
 	if err != nil {
-		return nil, unverified("verify denies", err)
+		return nil, err
 	}
-	return denies, nil
+	return EngineDenies(denies), nil
 }
 
 // VerifyDenies verifies each record as of its own event and returns the engine
@@ -190,7 +280,7 @@ func JudgeCommitCheck(ctx context.Context, tx pgx.Tx, org, repo, head, baseRef, 
 	if check.Err != nil {
 		return check, nil
 	}
-	check.Decision, err = judgeSettled(ctx, tx, check.Key, check.PR, now, denies)
+	check.Decision, _, err = JudgeNow(ctx, tx, check.Key, check.PR, now, denies)
 	if err != nil {
 		if DatabaseUnavailable(err) {
 			return nil, err
@@ -204,32 +294,37 @@ func JudgeCommitCheck(ctx context.Context, tx pgx.Tx, org, repo, head, baseRef, 
 	return check, nil
 }
 
-func judgeSettled(ctx context.Context, tx pgx.Tx, key engine.Key, pr int64, now time.Time, denies []engine.Deny) (engine.Decision, error) {
+// JudgeNow judges the decision for key again, current or not: from its own policy,
+// the newest snapshot of the same commit and base, every verdict and release, and
+// denies, which must be the ones now on the commit. Releases that a recorded pass
+// counted keep counting. An error is never a pass; ErrKeyRevoked says that a
+// release can't be verified only because its key was revoked since.
+func JudgeNow(ctx context.Context, tx pgx.Tx, key engine.Key, pr int64, now time.Time, denies []engine.Deny) (engine.Decision, Verified, error) {
 	id := engine.DecisionID(key)
 	policy, err := facts.PolicyByHash(ctx, tx, key.Org, key.PolicyHash)
 	if err != nil {
-		return engine.Decision{}, err
+		return engine.Decision{}, Verified{}, err
 	}
 	snap, err := facts.SnapshotForKey(ctx, tx, key, pr)
 	if err != nil {
-		return engine.Decision{}, err
+		return engine.Decision{}, Verified{}, err
 	}
 	verdicts, err := facts.VerdictsForDecision(ctx, tx, key.Org, id)
 	if err != nil {
-		return engine.Decision{}, err
+		return engine.Decision{}, Verified{}, err
 	}
 	records, err := facts.ReleaseRecordsForDecision(ctx, tx, key.Org, id)
 	if err != nil {
-		return engine.Decision{}, err
+		return engine.Decision{}, Verified{}, err
 	}
 	passSeq, err := facts.RecordedPassSeq(ctx, tx, key.Org, id)
 	if err != nil {
-		return engine.Decision{}, err
+		return engine.Decision{}, Verified{}, err
 	}
 	verified, err := VerifyCounted(ctx, tx, key.Org, id, records, now, passSeq)
 	if err != nil {
-		return engine.Decision{}, err
+		return engine.Decision{}, Verified{}, err
 	}
 	subject := facts.NewSubject(key, pr, changeclass.Classify(policy, snap), snap, denies)
-	return engine.Decide(policy, verdicts, verified.Releases, subject), nil
+	return engine.Decide(policy, verdicts, verified.Releases, subject), verified, nil
 }
