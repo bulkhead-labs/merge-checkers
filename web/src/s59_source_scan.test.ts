@@ -224,6 +224,8 @@ describe("S-258 V3 PR screens safety guards", () => {
       "components/DiffView.tsx",
       "components/CodeText.tsx",
       "components/ReleasePanel.tsx",
+      "components/KeyConfirmation.tsx",
+      "components/ReleaseConfirmation.tsx",
       "components/SignedFields.tsx",
       "components/SignPanel.tsx",
       "components/PRRow.tsx",

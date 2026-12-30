@@ -1,0 +1,138 @@
+import { useEffect, useRef, type ReactNode } from "react";
+import { TEST_IDS } from "../testids";
+import { Button } from "./Button";
+import { Callout } from "./Callout";
+import { Details } from "./Details";
+import { Dialog } from "./Dialog";
+import { FieldList } from "./FieldList";
+import { SignedFields, type SignedFieldRow } from "./SignedFields";
+import { TextBlock } from "./TextBlock";
+
+export interface KeyWarning {
+  id: string;
+  tone: "warning" | "bad";
+  content: ReactNode;
+}
+
+export interface KeyConfirmationProps {
+  title: ReactNode;
+  /** What will happen, built from what is signed. */
+  sentence: ReactNode;
+  /** Short lines below it, which are true whatever happens next. */
+  points?: ReactNode[];
+  /** Always in view, never inside the closed section. */
+  warnings?: KeyWarning[];
+  children?: ReactNode;
+  /** Exactly what the key signs, shown in a closed section. */
+  signs: { rows: SignedFieldRow[]; text: string; digest: string };
+  /** An error or the state, beside the buttons. */
+  message?: ReactNode;
+  /** "blocked": this can't be signed any more, so there is no key button. */
+  phase: "ready" | "prompt" | "sending" | "blocked";
+  actionLabel: string;
+  onConfirm: () => void;
+  onClose: () => void;
+  returnFocus?: () => HTMLElement | null;
+}
+
+/**
+ * Asks for a key on the page the person is reading. It only draws and reports
+ * clicks: what is signed, and whether it still may be, is up to the page.
+ */
+export function KeyConfirmation({
+  title,
+  sentence,
+  points = [],
+  warnings = [],
+  children,
+  signs,
+  message,
+  phase,
+  actionLabel,
+  onConfirm,
+  onClose,
+  returnFocus,
+}: KeyConfirmationProps) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const busy = phase === "prompt" || phase === "sending";
+
+  useEffect(() => {
+    // The key button is gone; if it had the focus, nothing has it now.
+    if (phase === "blocked" && document.activeElement === document.body) {
+      closeRef.current?.focus();
+    }
+  }, [phase]);
+
+  return (
+    <Dialog
+      open
+      title={title}
+      onClose={onClose}
+      className="key-confirmation"
+      testId={TEST_IDS.keyConfirmation}
+      returnFocus={returnFocus}
+      actions={
+        <>
+          <div className="key-confirmation-message" role="status">
+            {message}
+          </div>
+          <Button ref={closeRef} data-testid={TEST_IDS.keyConfirmationClose} onClick={onClose}>
+            {phase === "ready" || phase === "prompt" ? "Cancel" : "Close"}
+          </Button>
+          {phase === "blocked" ? null : (
+            // Not `disabled` while busy: that would drop the focus.
+            <Button
+              variant="primary"
+              data-testid={TEST_IDS.keyConfirmationConfirm}
+              aria-disabled={busy ? true : undefined}
+              onClick={busy ? undefined : onConfirm}
+            >
+              {phase === "prompt"
+                ? "Waiting for your key…"
+                : phase === "sending"
+                  ? "Sending your signature…"
+                  : actionLabel}
+            </Button>
+          )}
+        </>
+      }
+    >
+      <p className="key-confirmation-sentence">{sentence}</p>
+      {warnings.map((warning) => (
+        <Callout key={warning.id} tone={warning.tone}>
+          {warning.content}
+        </Callout>
+      ))}
+      {points.length > 0 ? (
+        <ul className="key-confirmation-points">
+          {points.map((point, index) => (
+            <li key={index}>{point}</li>
+          ))}
+        </ul>
+      ) : null}
+      {children}
+      <Details summary="Exactly what your key signs" testId={TEST_IDS.keyConfirmationSigns}>
+        <SignedFields rows={signs.rows} />
+        <TextBlock
+          text={signs.text}
+          label="What you are signing"
+          testId={TEST_IDS.keyConfirmationText}
+        />
+        <FieldList
+          fields={[
+            {
+              label: "Digest",
+              value: signs.digest,
+              mono: true,
+              testId: TEST_IDS.keyConfirmationDigest,
+            },
+          ]}
+        />
+        <p className="hint">
+          Signing uses a fresh WebAuthn assertion over the digest above with user verification
+          required.
+        </p>
+      </Details>
+    </Dialog>
+  );
+}

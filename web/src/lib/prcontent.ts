@@ -1,4 +1,5 @@
 import type { PRContent, PRContentRun, PRDetail } from "../api/client";
+import { textHasHiddenCharacters } from "./text";
 
 /**
  * What a content read may be shown as. getPR and getPRContent are separate
@@ -60,7 +61,7 @@ export function contentIsComplete(matched: MatchedContent): boolean {
 }
 
 /** Names what the page doesn't have, or null when it has everything. */
-export function notLoadedNotice(matched: MatchedContent): string | null {
+export function notLoadedNotice(matched: MatchedContent, ending = ". Use Refresh."): string | null {
   const parts: string[] = [];
   if (matched.missingRuns.size > 0) {
     parts.push("findings");
@@ -76,5 +77,55 @@ export function notLoadedNotice(matched: MatchedContent): string | null {
   }
   const last = parts.pop()!;
   const list = parts.length > 0 ? `${parts.join(", ")} and ${last}` : last;
-  return `The latest ${list} aren't loaded. Use Refresh.`;
+  return `The latest ${list} aren't loaded${ending}`;
+}
+
+export const TITLE_HIDDEN = "The title has hidden or direction-changing characters.";
+export const TITLE_TRUNCATED = "Title was truncated for display.";
+export const DIFF_TRUNCATED = "The diff was truncated for display at the gate's 1 MiB cap.";
+export const NO_INPUT = "No recorded input for this pull request.";
+
+/** Why there is no diff to read, or null when there is one. */
+export function diffStateText(state: PRContent["diff"]["state"]): string | null {
+  switch (state) {
+    case "binary":
+      return "The diff is binary and is not shown as readable review text.";
+    case "too_large":
+      return "The diff was too large to record; a person must review the input without it.";
+    case "unavailable":
+      return "The diff was unavailable when this input was recorded.";
+    default:
+      return null;
+  }
+}
+
+/** Says when the diff on the page isn't between the decision's own commits. */
+export function otherCommitWarning(detail: PRDetail, matched: MatchedContent): string | null {
+  const { decision } = detail;
+  const { diff } = matched;
+  if (!decision || !diff) {
+    return null;
+  }
+  if (diff.head !== decision.head_sha) {
+    return "This diff is for a different commit, so findings aren't marked on lines.";
+  }
+  return diff.base !== decision.base_sha
+    ? "This diff is against a different base, so findings aren't marked on lines."
+    : null;
+}
+
+/**
+ * What the page says is missing, cut off or hidden in the title and the diff.
+ * A confirmation covers the page, so it repeats these.
+ */
+export function readingWarnings(detail: PRDetail, matched: MatchedContent): string[] {
+  const { text, diff } = matched;
+  return [
+    text && textHasHiddenCharacters(text.title) ? TITLE_HIDDEN : null,
+    text?.title_truncated ? TITLE_TRUNCATED : null,
+    notLoadedNotice(matched, " on this page."),
+    diff ? diffStateText(diff.diff.state) : matched.inputLoaded ? NO_INPUT : null,
+    otherCommitWarning(detail, matched),
+    diff?.diff.truncated ? DIFF_TRUNCATED : null,
+  ].filter((line) => line !== null);
 }

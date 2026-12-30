@@ -8,6 +8,7 @@ export interface DialogProps {
   children: ReactNode;
   actions?: ReactNode;
   className?: string;
+  testId?: string;
   /** What gets the focus once the dialog has closed or is gone; asked at that moment. */
   returnFocus?: () => HTMLElement | null;
 }
@@ -24,6 +25,7 @@ export function Dialog({
   children,
   actions,
   className,
+  testId,
   returnFocus,
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -64,6 +66,7 @@ export function Dialog({
     <dialog
       ref={ref}
       className={classes}
+      data-testid={testId}
       aria-labelledby={titleId}
       data-open={open ? "true" : "false"}
       onClose={() => {

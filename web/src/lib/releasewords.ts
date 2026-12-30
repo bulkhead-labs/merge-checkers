@@ -1,4 +1,4 @@
-import type { ReleaseAction, ReleaseRequest } from "../api/client";
+import type { PRDetail, ReleaseAction, ReleaseRequest } from "../api/client";
 import type { SignedFieldRow } from "../components/SignedFields";
 import { checkContextFor } from "./checkname";
 
@@ -46,4 +46,89 @@ export function releaseApprovalNotice(updated: ReleaseRequest): string {
 export function releaseRefusalMessage(viewerReason: string | null): string {
   const base = "Nothing was released. You're not allowed to release this.";
   return viewerReason ? `${base} ${viewerReason}` : base;
+}
+
+/** The parts of the confirmation's sentence. All of them come from what is signed. */
+export interface ReleaseSentence {
+  lead: string;
+  pull: string;
+  /** Null for an old request that doesn't name its branch. */
+  branch: string | null;
+  commit: string;
+}
+
+/** Says what a release does; `moreToSign` when one signature won't be enough. */
+export function releaseSentence(action: ReleaseAction, moreToSign: boolean): ReleaseSentence {
+  return {
+    lead: moreToSign ? "You're agreeing to let" : "You're letting",
+    pull: `${action.org}/${action.repo} #${action.pr}`,
+    branch: action.base_ref || null,
+    commit: action.head.slice(0, 7),
+  };
+}
+
+/** True when this person's signature is already on the request. */
+export function hasSigned(request: ReleaseRequest, personId: string): boolean {
+  return request.approvals.some((approval) => approval.person_id === personId);
+}
+
+/** True when the request is for the decision and commit that the page shows as current. */
+export function requestMatchesPage(action: ReleaseAction, detail: PRDetail): boolean {
+  const { decision } = detail;
+  return (
+    action.org === detail.owner &&
+    action.repo === detail.repo &&
+    action.pr === detail.number &&
+    action.decision === decision?.decision_id &&
+    action.head === decision.head_sha &&
+    detail.current
+  );
+}
+
+export interface ReleaseBlock {
+  tone: "good" | "warning";
+  text: string;
+}
+
+/**
+ * Why this request can't be signed from the pull request page any more, or null.
+ * The gate decides in any case; this keeps the page from offering a signature
+ * that can't count, or that isn't for what is on screen.
+ */
+export function releaseBlock(
+  request: ReleaseRequest,
+  page: { changed: boolean; detail: PRDetail; personId: string },
+): ReleaseBlock | null {
+  const { quorum, status } = request;
+  if (page.changed) {
+    return {
+      tone: "warning",
+      text: "What your key would sign has changed. Close this and start again.",
+    };
+  }
+  if (status === "superseded" || !requestMatchesPage(request.action, page.detail)) {
+    return {
+      tone: "warning",
+      text: "This pull request changed, so this can't be signed any more. Close this and read what changed.",
+    };
+  }
+  if (status === "expired") {
+    return {
+      tone: "warning",
+      text: "This request expired. Nothing was released. Close this and start again.",
+    };
+  }
+  if (status === "released" || quorum.satisfied) {
+    return {
+      tone: "good",
+      text: `Release complete: ${quorum.approved_people} of ${quorum.required_people} people approved this exact action.`,
+    };
+  }
+  if (page.detail.decision?.passes === true) {
+    return { tone: "good", text: "This is already released. There's nothing left to sign." };
+  }
+  if (hasSigned(request, page.personId)) {
+    return { tone: "good", text: "You've signed. Waiting for someone else." };
+  }
+  return null;
 }
