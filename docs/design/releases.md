@@ -20,12 +20,13 @@ A held PR should be released for one exact commit by the people the policy names
   in closed Technical details), the exact signed text, the digest, callouts
   and the Sign button; the sign counter is checked (0 means the authenticator
   keeps none). Request states are open, released, expired ("This request
-  expired. Nothing was released." with a link back to the pull request) and
+  expired before enough people signed it." with a link back to the pull request) and
   superseded; expiry refetches just after `expires_at`. A 403 adds the fresh
   `explainHold` viewer hint when its `decision_id` matches, a cancelled or
-  timed-out prompt says nothing was signed, and a network failure or 5xx after
-  the key prompt says the signature could not be confirmed and reloads without
-  retrying. Live updates lock while a signing answer is applied, discard
+  timed-out prompt says nothing was signed, and a network failure, a 5xx or an
+  unreadable answer after the key prompt says the signature could not be
+  confirmed and reloads without retrying; nobody can sign again there until a read
+  of the request succeeds. Live updates lock while a signing answer is applied, discard
   in-flight answers, never swap what is being signed, and show "This request
   changed. Reload the page before signing." when the digest, display or action
   changes.

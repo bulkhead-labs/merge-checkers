@@ -346,7 +346,8 @@ signed-in person's name. Most hashes, ids and raw fields sit in a section called
 "Technical details" that starts closed. On the two pages where a person signs,
 the exact fields, the text, the digest and the warnings are outside it. The key
 confirmation on a pull request keeps the fields, the text and the digest in a
-closed section, and every warning outside it. On PR
+closed section. Outside it are the warnings that the page shows about the title,
+the description, the findings and the diff, and a failed event log. On PR
 detail it also holds what each check run recorded, including its error text.
 
 The UI follows the operating system's light/dark setting, uses the Bulkhead

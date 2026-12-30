@@ -441,9 +441,13 @@ claim too.
   answered, for example "Approval recorded — waiting for 1 more people."; after
   they closed the confirmation while the signature was on its way it is `sent`:
   "Your signature was sent. Waiting for the gate's answer." Both take the button
-  away until the page itself shows the result. If the answer is lost, the
-  panel says that the signature couldn't be confirmed, never that nothing was
-  signed.
+  away until the page itself shows the result.
+- If the answer is lost, the panel says "We couldn't confirm that your signature
+  arrived.", never that nothing was signed, also when the confirmation was closed
+  after it had said so. The line stays, whatever fails after it, until the page
+  shows the signature, the release or a new decision, a Refresh reads what the
+  reader may do now, or starting the release again opens the request, which has
+  every signature so far.
 - A released PR says who released it by login, using the summary only when it
   is for the decision shown and describes a release, or "Released with a key." It adds "GitHub hasn't
   been updated yet." until the check run is settled as a success.
@@ -485,16 +489,30 @@ claim too.
   the page. The title in the heading comes from the page and isn't signed.
 - Below that: the commit it covers, who has signed when more than one person is
   needed, and the login it is recorded as.
-- Every warning the page has about the title, the description, the diff or a
-  commit that doesn't match is repeated here, as is a failed event log.
+- What the page says is missing, cut off, hidden or not as expected in the title,
+  the description, the findings of checks that didn't pass, the diff or its
+  commits is repeated here, and so is the line that the pull request changed while
+  it was read. Both take these lines from `pageWarnings` in `lib/prcontent.ts`.
+  The dialog has the ones from when it opened and any the page adds while it is
+  open.
+- "Don't release anything until an admin has looked at it." shows when live
+  updates or a reread report a failed event log. A failed reread, or closing and
+  opening the dialog, doesn't clear it: only a good answer from what reported it
+  does.
 - "Exactly what your key signs" has the signed fields, text and digest. It
   starts closed.
 - The key button and any error stay in view while the rest scrolls. The button
   asks for a fresh assertion over the same digest as the request's own page.
 - The key button goes away, with the reason beside it, when the pull request has
   a new decision, or the request ran out, was released, was replaced, would sign
-  something else, or already has the reader's signature. What was being signed
+  something else, or already has the reader's signature. A release comes before
+  running out, whether the request or the page shows it. What was being signed
   stays on screen; it is never swapped for something newer.
+- It also goes away while the result of a signature isn't known: after a lost
+  answer, until a read of the request succeeds.
+- "Nothing was signed" and "Nothing was released" are about one attempt. They go
+  once a later read shows a release, a new decision, that the request ran out, or
+  the reader's signature.
 - When live updates are off or a reread failed it says that it may not notice a
   change, and that the gate checks again.
 - It can always be closed. Closing during the key prompt ends the prompt and
@@ -525,8 +543,9 @@ claim too.
 
 - The main column links to the PR and shows the exact signed fields with
   Created and Expires.
-- States: open, released ("Release complete:"), expired ("This request expired.
-  Nothing was released." with a link back to the PR) and superseded. Expiry
+- States: open, released ("Release complete:"), expired ("This request expired
+  before enough people signed it." with a link back to the PR; it doesn't say that
+  nothing was released, because a newer request may have done it) and superseded. Expiry
   sends no event, so the page refetches just after `expires_at`.
 - Leaving while the key prompt is open closes the prompt and sends nothing, also
   when the key is touched just then. A signature already sent can't be taken
@@ -1156,15 +1175,22 @@ What a failed signature says:
 | Other key error | "Nothing was signed." and the reason |
 | 403 on a release | "Nothing was released. You're not allowed to release this." and the viewer reason, when the PR's latest decision is the one being signed |
 | 409, replay or changed state | What the server said, then a reload |
-| No answer or 5xx after the prompt | "We couldn't confirm that your signature arrived.", then a reload; it never retries by itself |
+| No answer, an unreadable one or 5xx after the prompt | "We couldn't confirm that your signature arrived.", then a reload; it never retries by itself |
+
+After the last one, neither signing page nor the key confirmation lets the reader
+sign again until a read of the request or proposal succeeds, because the signature
+may have counted.
 
 After a reload the message adds "The latest state is shown." only if the reload
 worked, and "We couldn't load the latest state. Use Refresh before you try
-again." if it didn't. If the reload found something else to sign, the message
-adds neither, because the page says the request changed.
+again." if it didn't. A later read corrects both: a good one changes the second to
+the first, and a failed one removes the first. If a read found something else to
+sign, the message adds neither, because the page says the request changed. "Nothing
+was signed" goes when a later read shows the reader's signature, or that the request
+or proposal is no longer open.
 
-The key confirmation shows the reloaded state itself, so it adds nothing when the
-reload worked, and "We couldn't load the latest state. Close this and use Refresh
+The key confirmation shows the state it read itself, so it adds nothing when the
+newest read worked, and "We couldn't load the latest state. Close this and use Refresh
 before you try again." when it didn't.
 
 When a page can't load:
