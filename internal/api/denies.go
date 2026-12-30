@@ -65,9 +65,17 @@ type denyJudgement struct {
 	overruled map[string]bool
 }
 
-// judge judges row's decision with denies. It returns nil when a release on it
-// can't count any more because its key was revoked: the denies then decide alone,
-// as they do for the signer, which never posts a success for such a decision.
+// judge judges row's decision with denies. It returns nil when no release on it
+// can count, so that the denies decide alone:
+//   - A key that signed a release was revoked. The signer never posts a success for
+//     such a decision either.
+//   - The engine calls the decision invalid. That is a normal result, not damage:
+//     decision.combine records it as held, for example when the base branch's name
+//     is too long for a check name or, before #187, wasn't stored. An invalid
+//     decision never passes and can't be released.
+//
+// A fact that can't be verified is ErrChainInvalid for such a decision too, because
+// JudgeNow verifies every fact before it asks the engine.
 func (v *denyViews) judge(ctx context.Context, row queries.Decision, denies []release.CommitDeny) (*denyJudgement, error) {
 	d, verified, err := release.JudgeNow(ctx, v.tx, rowKey(row), row.Pr, v.now, release.EngineDenies(denies))
 	switch {
@@ -80,7 +88,7 @@ func (v *denyViews) judge(ctx context.Context, row queries.Decision, denies []re
 		return nil, ErrChainInvalid
 	}
 	if !d.Valid {
-		return nil, ErrChainInvalid
+		return nil, nil
 	}
 	j := &denyJudgement{decision: d, verified: verified, overruled: map[string]bool{}}
 	for _, rel := range verified.Releases {

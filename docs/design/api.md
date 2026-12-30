@@ -109,6 +109,9 @@ The API is the product: the UI, the CLI and the MCP server should all be its cli
   deny once per list or PR read, judges a decision again only when denies stop
   its commit, and answers `chain_invalid` when a deny, or the row whose commit
   it looks up, can't be verified. It never says "no deny" then.
+  A decision that the engine calls invalid, for example because its base branch's
+  name is too long for a check name, isn't damage: it can't pass or be released,
+  so the denies alone decide its state.
 - **Per-base fields and UI:** `DecisionSummary`, `Decision`,
   `PRSnapshotSummary` and `ReleaseAction` carry a required `base_ref`; the
   release display text and signed action include `base_ref`; superseded and

@@ -136,6 +136,9 @@ type decisionSeed struct {
 	// on the PR.
 	InitiatorsComplete bool
 	VerdictAt          int64
+	// BaseRef is main by default. NoBaseRef leaves it out, as before #187.
+	BaseRef   string
+	NoBaseRef bool
 }
 
 func seedDecision(t *testing.T, ctx context.Context, appPool, signerPool *pgxpool.Pool, opts decisionSeed) (decisionID, runID, inputHash string, snapshotSeq int64) {
@@ -185,7 +188,10 @@ func seedDecision(t *testing.T, ctx context.Context, appPool, signerPool *pgxpoo
 	if opts.Class == "" {
 		opts.Class = engine.ClassOrdinary
 	}
-	key := engine.Key{Org: opts.Org, Repo: opts.Repo, Head: opts.Head, Base: opts.Base, PolicyHash: opts.PolicyHash, BaseRef: "main"}
+	if opts.BaseRef == "" && !opts.NoBaseRef {
+		opts.BaseRef = "main"
+	}
+	key := engine.Key{Org: opts.Org, Repo: opts.Repo, Head: opts.Head, Base: opts.Base, PolicyHash: opts.PolicyHash, BaseRef: opts.BaseRef}
 	decisionID = engine.DecisionID(key)
 	if decisionID == "" {
 		t.Fatal("DecisionID empty")
@@ -218,7 +224,7 @@ func seedDecision(t *testing.T, ctx context.Context, appPool, signerPool *pgxpoo
 				Complete:           complete,
 				Initiators:         opts.Initiators,
 				InitiatorsComplete: opts.InitiatorsComplete,
-				BaseRef:            "main",
+				BaseRef:            opts.BaseRef,
 			},
 		},
 		events.Draft{
@@ -234,7 +240,7 @@ func seedDecision(t *testing.T, ctx context.Context, appPool, signerPool *pgxpoo
 				Complete:  complete,
 				Readable:  !opts.NotReadable,
 				Reasons:   reasons,
-				BaseRef:   "main",
+				BaseRef:   opts.BaseRef,
 			},
 		},
 	)
