@@ -74,8 +74,12 @@ type denyJudgement struct {
 //     is too long for a check name or, before #187, wasn't stored. An invalid
 //     decision never passes and can't be released.
 //
-// A fact that can't be verified is ErrChainInvalid for such a decision too, because
-// JudgeNow verifies every fact before it asks the engine.
+// A policy, snapshot, verdict or release that can't be verified is ErrChainInvalid
+// for such a decision too, because JudgeNow verifies them before it asks the engine.
+// A damaged decision.recorded is not an error here: it only stops being proof that a
+// release once counted (facts.RecordedPassSeq). An expired release that overruled a
+// deny then no longer counts, so the state turns from overruled into stops, never
+// the other way.
 func (v *denyViews) judge(ctx context.Context, row queries.Decision, denies []release.CommitDeny) (*denyJudgement, error) {
 	d, verified, err := release.JudgeNow(ctx, v.tx, rowKey(row), row.Pr, v.now, release.EngineDenies(denies))
 	switch {

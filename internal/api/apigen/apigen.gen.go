@@ -191,6 +191,21 @@ func (e DecisionVerdictKind) Valid() bool {
 	}
 }
 
+// Defines values for DenyActionAction.
+const (
+	DenyActionActionDeny DenyActionAction = "deny"
+)
+
+// Valid indicates whether the value is a known member of the DenyActionAction enum.
+func (e DenyActionAction) Valid() bool {
+	switch e {
+	case DenyActionActionDeny:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DenyState.
 const (
 	DenyStateBelow     DenyState = "below"
@@ -1036,7 +1051,7 @@ type Approval struct {
 	SignedAt     time.Time `json:"signed_at"`
 }
 
-// AssertionApprovalRequest A fresh WebAuthn assertion approving a stored release request or proposal, or confirming a new key.
+// AssertionApprovalRequest A fresh WebAuthn assertion approving a stored release request or proposal, confirming a new key or denying a PR.
 type AssertionApprovalRequest struct {
 	// Assertion A WebAuthn assertion; binary fields are unpadded base64url.
 	Assertion WebAuthnAssertion `json:"assertion"`
@@ -1165,6 +1180,61 @@ type DecisionVerdict struct {
 
 // DecisionVerdictKind defines model for DecisionVerdict.Kind.
 type DecisionVerdictKind string
+
+// DenyAction Mirrors engine.DenyAction; exactly what a deny signs.
+type DenyAction struct {
+	Action  DenyActionAction `json:"action"`
+	Base    string           `json:"base"`
+	BaseRef string           `json:"base_ref"`
+
+	// Decision The decision id for this commit, base and policy, whether or not the gate has opened it yet.
+	Decision   string `json:"decision"`
+	Expires    int64  `json:"expires"`
+	Head       string `json:"head"`
+	Nonce      string `json:"nonce"`
+	Org        string `json:"org"`
+	PolicyHash string `json:"policy_hash"`
+	Pr         int64  `json:"pr"`
+
+	// Reason Untrusted text.
+	Reason string `json:"reason"`
+	Repo   string `json:"repo"`
+}
+
+// DenyActionAction defines model for DenyAction.Action.
+type DenyActionAction string
+
+// DenyBeginRequest defines model for DenyBeginRequest.
+type DenyBeginRequest struct {
+	// Reason Why, in 1 to 500 characters on one line. Only spaces, and control,
+	// bidirectional and invisible characters, are refused.
+	Reason string `json:"reason"`
+}
+
+// DenyBeginResponse defines model for DenyBeginResponse.
+type DenyBeginResponse struct {
+	// Action Mirrors engine.DenyAction; exactly what a deny signs.
+	Action DenyAction `json:"action"`
+
+	// DenyId The id the deny will have once it is recorded.
+	DenyId string `json:"deny_id"`
+
+	// Display Plain text of the exact action being signed.
+	Display   string    `json:"display"`
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// Options Request options the UI maps to navigator.credentials.get.
+	Options WebAuthnRequestOptions `json:"options"`
+}
+
+// DenyFinishResponse defines model for DenyFinishResponse.
+type DenyFinishResponse struct {
+	At     time.Time `json:"at"`
+	DenyId string    `json:"deny_id"`
+
+	// Seq The sequence number of deny.recorded.
+	Seq int64 `json:"seq"`
+}
 
 // DenyItem defines model for DenyItem.
 type DenyItem struct {
@@ -2483,6 +2553,18 @@ type ListPRsParams struct {
 // ListPRsParamsStatus defines parameters for ListPRs.
 type ListPRsParamsStatus string
 
+// BeginDenyParams defines parameters for BeginDeny.
+type BeginDenyParams struct {
+	// IdempotencyKey Optional idempotency key (1..128 bytes), validated but not replayed; each call replaces the previous step.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+}
+
+// FinishDenyParams defines parameters for FinishDeny.
+type FinishDenyParams struct {
+	// IdempotencyKey Optional idempotency key (1..128 bytes), validated but not replayed; a begun deny works once.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+}
+
 // ExplainHoldParams defines parameters for ExplainHold.
 type ExplainHoldParams struct {
 	// Detail Include the verified decision's decoded path-rule findings.
@@ -2544,6 +2626,12 @@ type CreateProposalJSONRequestBody = CreateProposalRequest
 
 // ApproveProposalJSONRequestBody defines body for ApproveProposal for application/json ContentType.
 type ApproveProposalJSONRequestBody = AssertionApprovalRequest
+
+// BeginDenyJSONRequestBody defines body for BeginDeny for application/json ContentType.
+type BeginDenyJSONRequestBody = DenyBeginRequest
+
+// FinishDenyJSONRequestBody defines body for FinishDeny for application/json ContentType.
+type FinishDenyJSONRequestBody = AssertionApprovalRequest
 
 // CreateReleaseRequestJSONRequestBody defines body for CreateReleaseRequest for application/json ContentType.
 type CreateReleaseRequestJSONRequestBody CreateReleaseRequestJSONBody
@@ -3535,6 +3623,90 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /prs/{owner}/{repo}/{number}/content (the `GetPRContent` operationId).
 	GetPRContent(ctx context.Context, owner string, repo string, number int64, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BeginDenyWithBody Start denying a PR with a key
+	//
+	// Session-only, for a person on the policy's release list with a key the
+	// rules accept now, also when they worked on the PR. Returns the exact
+	// action for the PR's latest commit and the options to sign it. Nothing
+	// is recorded until finishDeny. No decision is needed: a PR can be denied
+	// while its checks run, after they pass and after a release. The gate
+	// doesn't know about merges, and a deny undoes none. The step runs out
+	// after 5 minutes, and each call replaces the one that was open in this
+	// session. Someone not on the list, or without a key the rules accept, is
+	// 403. 409 invalid_state means that the person's key is still in its
+	// waiting time, that they already denied this PR and no release has
+	// overruled that on its latest commit, that the commit already has 64
+	// denies, or that
+	// the gate hasn't stored the PR's base branch yet.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /prs/{owner}/{repo}/{number}/deny/begin (the `BeginDeny` operationId).
+	BeginDenyWithBody(ctx context.Context, owner string, repo string, number int64, params *BeginDenyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BeginDeny Start denying a PR with a key
+	//
+	// Session-only, for a person on the policy's release list with a key the
+	// rules accept now, also when they worked on the PR. Returns the exact
+	// action for the PR's latest commit and the options to sign it. Nothing
+	// is recorded until finishDeny. No decision is needed: a PR can be denied
+	// while its checks run, after they pass and after a release. The gate
+	// doesn't know about merges, and a deny undoes none. The step runs out
+	// after 5 minutes, and each call replaces the one that was open in this
+	// session. Someone not on the list, or without a key the rules accept, is
+	// 403. 409 invalid_state means that the person's key is still in its
+	// waiting time, that they already denied this PR and no release has
+	// overruled that on its latest commit, that the commit already has 64
+	// denies, or that
+	// the gate hasn't stored the PR's base branch yet.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /prs/{owner}/{repo}/{number}/deny/begin (the `BeginDeny` operationId).
+	BeginDeny(ctx context.Context, owner string, repo string, number int64, params *BeginDenyParams, body BeginDenyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// FinishDenyWithBody Deny a PR with a fresh WebAuthn assertion
+	//
+	// Session and fresh assertion only. The body is only the assertion over
+	// the challenge from beginDeny; the action is never client-supplied. The
+	// begun deny belongs to this session and this PR and is used up by the
+	// first attempt, right or wrong. A valid one records one
+	// `credential.asserted` and one `deny.recorded` in one transaction, and
+	// the GitHub check follows a moment later. It covers every commit the PR
+	// has had or gets, so a push since beginDeny doesn't matter. No open deny
+	// (ran out, used, another session or PR, or a server restart) is 409
+	// invalid_state: call beginDeny again. So is a deny that would now be a
+	// repeat. A policy change since beginDeny is 409 conflict. A key that
+	// isn't the person's own or that the rules don't accept, a bad signature
+	// and a counter regression (which is recorded) are 403. If the answer is
+	// lost, read getPR to see whether `deny_id` was recorded.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /prs/{owner}/{repo}/{number}/deny/finish (the `FinishDeny` operationId).
+	FinishDenyWithBody(ctx context.Context, owner string, repo string, number int64, params *FinishDenyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// FinishDeny Deny a PR with a fresh WebAuthn assertion
+	//
+	// Session and fresh assertion only. The body is only the assertion over
+	// the challenge from beginDeny; the action is never client-supplied. The
+	// begun deny belongs to this session and this PR and is used up by the
+	// first attempt, right or wrong. A valid one records one
+	// `credential.asserted` and one `deny.recorded` in one transaction, and
+	// the GitHub check follows a moment later. It covers every commit the PR
+	// has had or gets, so a push since beginDeny doesn't matter. No open deny
+	// (ran out, used, another session or PR, or a server restart) is 409
+	// invalid_state: call beginDeny again. So is a deny that would now be a
+	// repeat. A policy change since beginDeny is 409 conflict. A key that
+	// isn't the person's own or that the rules don't accept, a bad signature
+	// and a counter regression (which is recorded) are 403. If the answer is
+	// lost, read getPR to see whether `deny_id` was recorded.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /prs/{owner}/{repo}/{number}/deny/finish (the `FinishDeny` operationId).
+	FinishDeny(ctx context.Context, owner string, repo string, number int64, params *FinishDenyParams, body FinishDenyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ExplainHold Explain why a PR is held or what is needed to release it
 	//
@@ -4561,6 +4733,130 @@ func (c *Client) GetPR(ctx context.Context, owner string, repo string, number in
 // Corresponds with GET /prs/{owner}/{repo}/{number}/content (the `GetPRContent` operationId).
 func (c *Client) GetPRContent(ctx context.Context, owner string, repo string, number int64, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetPRContentRequest(c.Server, owner, repo, number)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BeginDenyWithBody Start denying a PR with a key
+//
+// Session-only, for a person on the policy's release list with a key the
+// rules accept now, also when they worked on the PR. Returns the exact
+// action for the PR's latest commit and the options to sign it. Nothing
+// is recorded until finishDeny. No decision is needed: a PR can be denied
+// while its checks run, after they pass and after a release. The gate
+// doesn't know about merges, and a deny undoes none. The step runs out
+// after 5 minutes, and each call replaces the one that was open in this
+// session. Someone not on the list, or without a key the rules accept, is
+// 403. 409 invalid_state means that the person's key is still in its
+// waiting time, that they already denied this PR and no release has
+// overruled that on its latest commit, that the commit already has 64
+// denies, or that
+// the gate hasn't stored the PR's base branch yet.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /prs/{owner}/{repo}/{number}/deny/begin (the `BeginDeny` operationId).
+func (c *Client) BeginDenyWithBody(ctx context.Context, owner string, repo string, number int64, params *BeginDenyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBeginDenyRequestWithBody(c.Server, owner, repo, number, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BeginDeny Start denying a PR with a key
+//
+// Session-only, for a person on the policy's release list with a key the
+// rules accept now, also when they worked on the PR. Returns the exact
+// action for the PR's latest commit and the options to sign it. Nothing
+// is recorded until finishDeny. No decision is needed: a PR can be denied
+// while its checks run, after they pass and after a release. The gate
+// doesn't know about merges, and a deny undoes none. The step runs out
+// after 5 minutes, and each call replaces the one that was open in this
+// session. Someone not on the list, or without a key the rules accept, is
+// 403. 409 invalid_state means that the person's key is still in its
+// waiting time, that they already denied this PR and no release has
+// overruled that on its latest commit, that the commit already has 64
+// denies, or that
+// the gate hasn't stored the PR's base branch yet.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /prs/{owner}/{repo}/{number}/deny/begin (the `BeginDeny` operationId).
+func (c *Client) BeginDeny(ctx context.Context, owner string, repo string, number int64, params *BeginDenyParams, body BeginDenyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBeginDenyRequest(c.Server, owner, repo, number, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FinishDenyWithBody Deny a PR with a fresh WebAuthn assertion
+//
+// Session and fresh assertion only. The body is only the assertion over
+// the challenge from beginDeny; the action is never client-supplied. The
+// begun deny belongs to this session and this PR and is used up by the
+// first attempt, right or wrong. A valid one records one
+// `credential.asserted` and one `deny.recorded` in one transaction, and
+// the GitHub check follows a moment later. It covers every commit the PR
+// has had or gets, so a push since beginDeny doesn't matter. No open deny
+// (ran out, used, another session or PR, or a server restart) is 409
+// invalid_state: call beginDeny again. So is a deny that would now be a
+// repeat. A policy change since beginDeny is 409 conflict. A key that
+// isn't the person's own or that the rules don't accept, a bad signature
+// and a counter regression (which is recorded) are 403. If the answer is
+// lost, read getPR to see whether `deny_id` was recorded.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /prs/{owner}/{repo}/{number}/deny/finish (the `FinishDeny` operationId).
+func (c *Client) FinishDenyWithBody(ctx context.Context, owner string, repo string, number int64, params *FinishDenyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFinishDenyRequestWithBody(c.Server, owner, repo, number, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FinishDeny Deny a PR with a fresh WebAuthn assertion
+//
+// Session and fresh assertion only. The body is only the assertion over
+// the challenge from beginDeny; the action is never client-supplied. The
+// begun deny belongs to this session and this PR and is used up by the
+// first attempt, right or wrong. A valid one records one
+// `credential.asserted` and one `deny.recorded` in one transaction, and
+// the GitHub check follows a moment later. It covers every commit the PR
+// has had or gets, so a push since beginDeny doesn't matter. No open deny
+// (ran out, used, another session or PR, or a server restart) is 409
+// invalid_state: call beginDeny again. So is a deny that would now be a
+// repeat. A policy change since beginDeny is 409 conflict. A key that
+// isn't the person's own or that the rules don't accept, a bad signature
+// and a counter regression (which is recorded) are 403. If the answer is
+// lost, read getPR to see whether `deny_id` was recorded.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /prs/{owner}/{repo}/{number}/deny/finish (the `FinishDeny` operationId).
+func (c *Client) FinishDeny(ctx context.Context, owner string, repo string, number int64, params *FinishDenyParams, body FinishDenyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFinishDenyRequest(c.Server, owner, repo, number, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -6099,6 +6395,158 @@ func NewGetPRContentRequest(server string, owner string, repo string, number int
 	return req, nil
 }
 
+// NewBeginDenyRequest calls the generic BeginDeny builder with application/json body
+func NewBeginDenyRequest(server string, owner string, repo string, number int64, params *BeginDenyParams, body BeginDenyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewBeginDenyRequestWithBody(server, owner, repo, number, params, "application/json", bodyReader)
+}
+
+// NewBeginDenyRequestWithBody constructs an http.Request for the BeginDeny method, with any body, and a specified content type
+func NewBeginDenyRequestWithBody(server string, owner string, repo string, number int64, params *BeginDenyParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "owner", owner, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "repo", repo, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "number", number, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: "int64"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/prs/" + pathParam0 + "/" + pathParam1 + "/" + pathParam2 + "/deny/begin"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewFinishDenyRequest calls the generic FinishDeny builder with application/json body
+func NewFinishDenyRequest(server string, owner string, repo string, number int64, params *FinishDenyParams, body FinishDenyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewFinishDenyRequestWithBody(server, owner, repo, number, params, "application/json", bodyReader)
+}
+
+// NewFinishDenyRequestWithBody constructs an http.Request for the FinishDeny method, with any body, and a specified content type
+func NewFinishDenyRequestWithBody(server string, owner string, repo string, number int64, params *FinishDenyParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "owner", owner, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "repo", repo, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "number", number, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: "int64"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/prs/" + pathParam0 + "/" + pathParam1 + "/" + pathParam2 + "/deny/finish"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewExplainHoldRequest constructs an http.Request for the ExplainHold method
 func NewExplainHoldRequest(server string, owner string, repo string, number int64, params *ExplainHoldParams) (*http.Request, error) {
 	var err error
@@ -7059,6 +7507,90 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /prs/{owner}/{repo}/{number}/content (the `GetPRContent` operationId).
 	GetPRContentWithResponse(ctx context.Context, owner string, repo string, number int64, reqEditors ...RequestEditorFn) (*GetPRContentResponse, error)
+
+	// BeginDenyWithBodyWithResponse Start denying a PR with a key
+	//
+	// Session-only, for a person on the policy's release list with a key the
+	// rules accept now, also when they worked on the PR. Returns the exact
+	// action for the PR's latest commit and the options to sign it. Nothing
+	// is recorded until finishDeny. No decision is needed: a PR can be denied
+	// while its checks run, after they pass and after a release. The gate
+	// doesn't know about merges, and a deny undoes none. The step runs out
+	// after 5 minutes, and each call replaces the one that was open in this
+	// session. Someone not on the list, or without a key the rules accept, is
+	// 403. 409 invalid_state means that the person's key is still in its
+	// waiting time, that they already denied this PR and no release has
+	// overruled that on its latest commit, that the commit already has 64
+	// denies, or that
+	// the gate hasn't stored the PR's base branch yet.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /prs/{owner}/{repo}/{number}/deny/begin (the `BeginDeny` operationId).
+	BeginDenyWithBodyWithResponse(ctx context.Context, owner string, repo string, number int64, params *BeginDenyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BeginDenyResponse, error)
+
+	// BeginDenyWithResponse Start denying a PR with a key
+	//
+	// Session-only, for a person on the policy's release list with a key the
+	// rules accept now, also when they worked on the PR. Returns the exact
+	// action for the PR's latest commit and the options to sign it. Nothing
+	// is recorded until finishDeny. No decision is needed: a PR can be denied
+	// while its checks run, after they pass and after a release. The gate
+	// doesn't know about merges, and a deny undoes none. The step runs out
+	// after 5 minutes, and each call replaces the one that was open in this
+	// session. Someone not on the list, or without a key the rules accept, is
+	// 403. 409 invalid_state means that the person's key is still in its
+	// waiting time, that they already denied this PR and no release has
+	// overruled that on its latest commit, that the commit already has 64
+	// denies, or that
+	// the gate hasn't stored the PR's base branch yet.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /prs/{owner}/{repo}/{number}/deny/begin (the `BeginDeny` operationId).
+	BeginDenyWithResponse(ctx context.Context, owner string, repo string, number int64, params *BeginDenyParams, body BeginDenyJSONRequestBody, reqEditors ...RequestEditorFn) (*BeginDenyResponse, error)
+
+	// FinishDenyWithBodyWithResponse Deny a PR with a fresh WebAuthn assertion
+	//
+	// Session and fresh assertion only. The body is only the assertion over
+	// the challenge from beginDeny; the action is never client-supplied. The
+	// begun deny belongs to this session and this PR and is used up by the
+	// first attempt, right or wrong. A valid one records one
+	// `credential.asserted` and one `deny.recorded` in one transaction, and
+	// the GitHub check follows a moment later. It covers every commit the PR
+	// has had or gets, so a push since beginDeny doesn't matter. No open deny
+	// (ran out, used, another session or PR, or a server restart) is 409
+	// invalid_state: call beginDeny again. So is a deny that would now be a
+	// repeat. A policy change since beginDeny is 409 conflict. A key that
+	// isn't the person's own or that the rules don't accept, a bad signature
+	// and a counter regression (which is recorded) are 403. If the answer is
+	// lost, read getPR to see whether `deny_id` was recorded.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /prs/{owner}/{repo}/{number}/deny/finish (the `FinishDeny` operationId).
+	FinishDenyWithBodyWithResponse(ctx context.Context, owner string, repo string, number int64, params *FinishDenyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FinishDenyResponse, error)
+
+	// FinishDenyWithResponse Deny a PR with a fresh WebAuthn assertion
+	//
+	// Session and fresh assertion only. The body is only the assertion over
+	// the challenge from beginDeny; the action is never client-supplied. The
+	// begun deny belongs to this session and this PR and is used up by the
+	// first attempt, right or wrong. A valid one records one
+	// `credential.asserted` and one `deny.recorded` in one transaction, and
+	// the GitHub check follows a moment later. It covers every commit the PR
+	// has had or gets, so a push since beginDeny doesn't matter. No open deny
+	// (ran out, used, another session or PR, or a server restart) is 409
+	// invalid_state: call beginDeny again. So is a deny that would now be a
+	// repeat. A policy change since beginDeny is 409 conflict. A key that
+	// isn't the person's own or that the rules don't accept, a bad signature
+	// and a counter regression (which is recorded) are 403. If the answer is
+	// lost, read getPR to see whether `deny_id` was recorded.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /prs/{owner}/{repo}/{number}/deny/finish (the `FinishDeny` operationId).
+	FinishDenyWithResponse(ctx context.Context, owner string, repo string, number int64, params *FinishDenyParams, body FinishDenyJSONRequestBody, reqEditors ...RequestEditorFn) (*FinishDenyResponse, error)
 
 	// ExplainHoldWithResponse Explain why a PR is held or what is needed to release it
 	//
@@ -8432,6 +8964,102 @@ func (r GetPRContentResponse) ContentType() string {
 	return ""
 }
 
+type BeginDenyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *DenyBeginResponse
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r BeginDenyResponse) GetJSON200() *DenyBeginResponse {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r BeginDenyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r BeginDenyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r BeginDenyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r BeginDenyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r BeginDenyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type FinishDenyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *DenyFinishResponse
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r FinishDenyResponse) GetJSON200() *DenyFinishResponse {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r FinishDenyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r FinishDenyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r FinishDenyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r FinishDenyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r FinishDenyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ExplainHoldResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -9585,6 +10213,114 @@ func (c *ClientWithResponses) GetPRContentWithResponse(ctx context.Context, owne
 	return ParseGetPRContentResponse(rsp)
 }
 
+// BeginDenyWithBodyWithResponse Start denying a PR with a key
+//
+// Session-only, for a person on the policy's release list with a key the
+// rules accept now, also when they worked on the PR. Returns the exact
+// action for the PR's latest commit and the options to sign it. Nothing
+// is recorded until finishDeny. No decision is needed: a PR can be denied
+// while its checks run, after they pass and after a release. The gate
+// doesn't know about merges, and a deny undoes none. The step runs out
+// after 5 minutes, and each call replaces the one that was open in this
+// session. Someone not on the list, or without a key the rules accept, is
+// 403. 409 invalid_state means that the person's key is still in its
+// waiting time, that they already denied this PR and no release has
+// overruled that on its latest commit, that the commit already has 64
+// denies, or that
+// the gate hasn't stored the PR's base branch yet.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /prs/{owner}/{repo}/{number}/deny/begin (the `BeginDeny` operationId).
+func (c *ClientWithResponses) BeginDenyWithBodyWithResponse(ctx context.Context, owner string, repo string, number int64, params *BeginDenyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BeginDenyResponse, error) {
+	rsp, err := c.BeginDenyWithBody(ctx, owner, repo, number, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBeginDenyResponse(rsp)
+}
+
+// BeginDenyWithResponse Start denying a PR with a key
+//
+// Session-only, for a person on the policy's release list with a key the
+// rules accept now, also when they worked on the PR. Returns the exact
+// action for the PR's latest commit and the options to sign it. Nothing
+// is recorded until finishDeny. No decision is needed: a PR can be denied
+// while its checks run, after they pass and after a release. The gate
+// doesn't know about merges, and a deny undoes none. The step runs out
+// after 5 minutes, and each call replaces the one that was open in this
+// session. Someone not on the list, or without a key the rules accept, is
+// 403. 409 invalid_state means that the person's key is still in its
+// waiting time, that they already denied this PR and no release has
+// overruled that on its latest commit, that the commit already has 64
+// denies, or that
+// the gate hasn't stored the PR's base branch yet.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /prs/{owner}/{repo}/{number}/deny/begin (the `BeginDeny` operationId).
+func (c *ClientWithResponses) BeginDenyWithResponse(ctx context.Context, owner string, repo string, number int64, params *BeginDenyParams, body BeginDenyJSONRequestBody, reqEditors ...RequestEditorFn) (*BeginDenyResponse, error) {
+	rsp, err := c.BeginDeny(ctx, owner, repo, number, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBeginDenyResponse(rsp)
+}
+
+// FinishDenyWithBodyWithResponse Deny a PR with a fresh WebAuthn assertion
+//
+// Session and fresh assertion only. The body is only the assertion over
+// the challenge from beginDeny; the action is never client-supplied. The
+// begun deny belongs to this session and this PR and is used up by the
+// first attempt, right or wrong. A valid one records one
+// `credential.asserted` and one `deny.recorded` in one transaction, and
+// the GitHub check follows a moment later. It covers every commit the PR
+// has had or gets, so a push since beginDeny doesn't matter. No open deny
+// (ran out, used, another session or PR, or a server restart) is 409
+// invalid_state: call beginDeny again. So is a deny that would now be a
+// repeat. A policy change since beginDeny is 409 conflict. A key that
+// isn't the person's own or that the rules don't accept, a bad signature
+// and a counter regression (which is recorded) are 403. If the answer is
+// lost, read getPR to see whether `deny_id` was recorded.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /prs/{owner}/{repo}/{number}/deny/finish (the `FinishDeny` operationId).
+func (c *ClientWithResponses) FinishDenyWithBodyWithResponse(ctx context.Context, owner string, repo string, number int64, params *FinishDenyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FinishDenyResponse, error) {
+	rsp, err := c.FinishDenyWithBody(ctx, owner, repo, number, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFinishDenyResponse(rsp)
+}
+
+// FinishDenyWithResponse Deny a PR with a fresh WebAuthn assertion
+//
+// Session and fresh assertion only. The body is only the assertion over
+// the challenge from beginDeny; the action is never client-supplied. The
+// begun deny belongs to this session and this PR and is used up by the
+// first attempt, right or wrong. A valid one records one
+// `credential.asserted` and one `deny.recorded` in one transaction, and
+// the GitHub check follows a moment later. It covers every commit the PR
+// has had or gets, so a push since beginDeny doesn't matter. No open deny
+// (ran out, used, another session or PR, or a server restart) is 409
+// invalid_state: call beginDeny again. So is a deny that would now be a
+// repeat. A policy change since beginDeny is 409 conflict. A key that
+// isn't the person's own or that the rules don't accept, a bad signature
+// and a counter regression (which is recorded) are 403. If the answer is
+// lost, read getPR to see whether `deny_id` was recorded.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /prs/{owner}/{repo}/{number}/deny/finish (the `FinishDeny` operationId).
+func (c *ClientWithResponses) FinishDenyWithResponse(ctx context.Context, owner string, repo string, number int64, params *FinishDenyParams, body FinishDenyJSONRequestBody, reqEditors ...RequestEditorFn) (*FinishDenyResponse, error) {
+	rsp, err := c.FinishDeny(ctx, owner, repo, number, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFinishDenyResponse(rsp)
+}
+
 // ExplainHoldWithResponse Explain why a PR is held or what is needed to release it
 //
 // Derives a plain explanation of the PR's latest verified decision from
@@ -10623,6 +11359,72 @@ func ParseGetPRContentResponse(rsp *http.Response) (*GetPRContentResponse, error
 	return response, nil
 }
 
+// ParseBeginDenyResponse parses an HTTP response from a BeginDenyWithResponse call
+func ParseBeginDenyResponse(rsp *http.Response) (*BeginDenyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &BeginDenyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest DenyBeginResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseFinishDenyResponse parses an HTTP response from a FinishDenyWithResponse call
+func ParseFinishDenyResponse(rsp *http.Response) (*FinishDenyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &FinishDenyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest DenyFinishResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseExplainHoldResponse parses an HTTP response from a ExplainHoldWithResponse call
 func ParseExplainHoldResponse(rsp *http.Response) (*ExplainHoldResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -10937,6 +11739,12 @@ type ServerInterface interface {
 	// GetPRContent Get one PR's verified input content for review
 	// (GET /prs/{owner}/{repo}/{number}/content)
 	GetPRContent(w http.ResponseWriter, r *http.Request, owner string, repo string, number int64)
+	// BeginDeny Start denying a PR with a key
+	// (POST /prs/{owner}/{repo}/{number}/deny/begin)
+	BeginDeny(w http.ResponseWriter, r *http.Request, owner string, repo string, number int64, params BeginDenyParams)
+	// FinishDeny Deny a PR with a fresh WebAuthn assertion
+	// (POST /prs/{owner}/{repo}/{number}/deny/finish)
+	FinishDeny(w http.ResponseWriter, r *http.Request, owner string, repo string, number int64, params FinishDenyParams)
 	// ExplainHold Explain why a PR is held or what is needed to release it
 	// (GET /prs/{owner}/{repo}/{number}/explain)
 	ExplainHold(w http.ResponseWriter, r *http.Request, owner string, repo string, number int64, params ExplainHoldParams)
@@ -12013,6 +12821,142 @@ func (siw *ServerInterfaceWrapper) GetPRContent(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// BeginDeny operation middleware
+func (siw *ServerInterfaceWrapper) BeginDeny(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "owner" -------------
+	var owner string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "owner", r.PathValue("owner"), &owner, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "owner", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "repo" -------------
+	var repo string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "repo", r.PathValue("repo"), &repo, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "repo", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "number" -------------
+	var number int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "number", r.PathValue("number"), &number, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "number", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params BeginDenyParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BeginDeny(w, r, owner, repo, number, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// FinishDeny operation middleware
+func (siw *ServerInterfaceWrapper) FinishDeny(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "owner" -------------
+	var owner string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "owner", r.PathValue("owner"), &owner, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "owner", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "repo" -------------
+	var repo string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "repo", r.PathValue("repo"), &repo, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "repo", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "number" -------------
+	var number int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "number", r.PathValue("number"), &number, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "number", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params FinishDenyParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FinishDeny(w, r, owner, repo, number, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ExplainHold operation middleware
 func (siw *ServerInterfaceWrapper) ExplainHold(w http.ResponseWriter, r *http.Request) {
 
@@ -12384,6 +13328,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/prs/{owner}/{repo}/{number}", wrapper.GetPR)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/prs/{owner}/{repo}/{number}/content", wrapper.GetPRContent)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/prs/{owner}/{repo}/{number}/explain", wrapper.ExplainHold)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/prs/{owner}/{repo}/{number}/deny/begin", wrapper.BeginDeny)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/prs/{owner}/{repo}/{number}/deny/finish", wrapper.FinishDeny)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/decisions/{decision_id}", wrapper.GetDecision)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/sign-in/begin", wrapper.BeginSignIn)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/sign-in/finish", wrapper.FinishSignIn)

@@ -46,6 +46,13 @@ var (
 	// ErrKeyWaiting wraps ErrInvalidState when the session's own key is still in
 	// its waiting time and cannot confirm a new key.
 	ErrKeyWaiting = fmt.Errorf("%w: the session's key is still waiting", ErrInvalidState)
+	// ErrDenyRestart wraps ErrInvalidState when this session has no begun deny for
+	// the pull request that can still be signed. One error covers every cause: the
+	// next step is always begin.
+	ErrDenyRestart = fmt.Errorf("%w: start the deny again", ErrInvalidState)
+	// ErrDenyKeyWaiting wraps ErrInvalidState when the only keys the person could
+	// deny with are still in their waiting time.
+	ErrDenyKeyWaiting = fmt.Errorf("%w: the person's key is still waiting", ErrInvalidState)
 	// ErrSyncedKeyNotAllowed and ErrKeyModelNotAllowed wrap ErrForbidden when
 	// the current policy refuses the kind of key being added.
 	ErrSyncedKeyNotAllowed = fmt.Errorf("%w: synced passkey is not allowed by the policy", ErrForbidden)

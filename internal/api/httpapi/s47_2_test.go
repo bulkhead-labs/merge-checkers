@@ -54,8 +54,8 @@ func TestS_47_2_UnbackedOperationsReturnNotImplemented(t *testing.T) {
 	if unimplemented != 0 {
 		t.Fatalf("unimplemented operations = %d, want 0", unimplemented)
 	}
-	if len(table) != 33 {
-		t.Fatalf("operation table = %d, want 33", len(table))
+	if len(table) != 35 {
+		t.Fatalf("operation table = %d, want 35", len(table))
 	}
 
 	// The former M2 stubs and the add-key steps are session-only operations: no
@@ -66,6 +66,8 @@ func TestS_47_2_UnbackedOperationsReturnNotImplemented(t *testing.T) {
 		"BeginAddKey":        {http.MethodPost, "/v1/keys/add/begin"},
 		"ConfirmAddKey":      {http.MethodPost, "/v1/keys/add/confirm"},
 		"FinishAddKey":       {http.MethodPost, "/v1/keys/add/finish"},
+		"BeginDeny":          {http.MethodPost, "/v1/prs/acme/app/1/deny/begin"},
+		"FinishDeny":         {http.MethodPost, "/v1/prs/acme/app/1/deny/finish"},
 	}
 	for name, req := range requests {
 		op, ok := table[name]

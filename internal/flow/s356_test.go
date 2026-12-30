@@ -94,7 +94,7 @@ func (e *s356Env) denyWith(who int, d flowDecisionRow, beforeCommit func()) stri
 	}); err != nil {
 		e.t.Fatalf("RecordAssertion: %v", err)
 	}
-	if _, err := e.flowSvc.RecordDeny(ctx, tx, e.org, "app", action, wire, now); err != nil {
+	if _, err := flow.RecordDeny(ctx, tx, release.NewLog(), e.producer, e.org, "app", action, wire, now); err != nil {
 		e.t.Fatalf("RecordDeny: %v", err)
 	}
 	beforeCommit()

@@ -320,6 +320,160 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /prs/{owner}/{repo}/{number}/deny/begin:
+    post:
+      operationId: beginDeny
+      summary: Start denying a PR with a key
+      description: |
+        Session-only, for a person on the policy's release list with a key the
+        rules accept now, also when they worked on the PR. Returns the exact
+        action for the PR's latest commit and the options to sign it. Nothing
+        is recorded until finishDeny. No decision is needed: a PR can be denied
+        while its checks run, after they pass and after a release. The gate
+        doesn't know about merges, and a deny undoes none. The step runs out
+        after 5 minutes, and each call replaces the one that was open in this
+        session. Someone not on the list, or without a key the rules accept, is
+        403. 409 invalid_state means that the person's key is still in its
+        waiting time, that they already denied this PR and no release has
+        overruled that on its latest commit, that the commit already has 64
+        denies, or that
+        the gate hasn't stored the PR's base branch yet.
+      security:
+        - session: []
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9-]{1,39}$'
+        - name: repo
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9._-]{1,100}$'
+        - name: number
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional idempotency key (1..128 bytes), validated but not replayed; each call replaces the previous step.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DenyBeginRequest'
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - forbidden
+        - invalid_parameter
+        - not_found
+        - invalid_state
+        - chain_invalid
+        - internal
+      responses:
+        '200':
+          description: The action to sign and the WebAuthn request options.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DenyBeginResponse'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /prs/{owner}/{repo}/{number}/deny/finish:
+    post:
+      operationId: finishDeny
+      summary: Deny a PR with a fresh WebAuthn assertion
+      description: |
+        Session and fresh assertion only. The body is only the assertion over
+        the challenge from beginDeny; the action is never client-supplied. The
+        begun deny belongs to this session and this PR and is used up by the
+        first attempt, right or wrong. A valid one records one
+        `credential.asserted` and one `deny.recorded` in one transaction, and
+        the GitHub check follows a moment later. It covers every commit the PR
+        has had or gets, so a push since beginDeny doesn't matter. No open deny
+        (ran out, used, another session or PR, or a server restart) is 409
+        invalid_state: call beginDeny again. So is a deny that would now be a
+        repeat. A policy change since beginDeny is 409 conflict. A key that
+        isn't the person's own or that the rules don't accept, a bad signature
+        and a counter regression (which is recorded) are 403. If the answer is
+        lost, read getPR to see whether `deny_id` was recorded.
+      security:
+        - session: []
+      x-mc-fresh-assertion: true
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9-]{1,39}$'
+        - name: repo
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9._-]{1,100}$'
+        - name: number
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional idempotency key (1..128 bytes), validated but not replayed; a begun deny works once.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssertionApprovalRequest'
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - forbidden
+        - invalid_parameter
+        - not_found
+        - invalid_state
+        - conflict
+        - chain_invalid
+        - internal
+      responses:
+        '200':
+          description: The recorded deny.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DenyFinishResponse'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /decisions/{decision_id}:
     get:
       operationId: getDecision
@@ -1747,6 +1901,106 @@ components:
         overruled:
           type: boolean
           description: Whether a counted release lists this deny.
+    DenyAction:
+      type: object
+      description: Mirrors engine.DenyAction; exactly what a deny signs.
+      required:
+        - action
+        - org
+        - repo
+        - pr
+        - head
+        - base
+        - base_ref
+        - decision
+        - policy_hash
+        - reason
+        - nonce
+        - expires
+      properties:
+        action:
+          type: string
+          enum: [deny]
+        org:
+          type: string
+        repo:
+          type: string
+        pr:
+          type: integer
+          format: int64
+          minimum: 1
+        head:
+          type: string
+        base:
+          type: string
+        base_ref:
+          type: string
+        decision:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: The decision id for this commit, base and policy, whether or not the gate has opened it yet.
+        policy_hash:
+          type: string
+        reason:
+          type: string
+          description: Untrusted text.
+        nonce:
+          type: string
+        expires:
+          type: integer
+          format: int64
+    DenyBeginRequest:
+      type: object
+      required:
+        - reason
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: |
+            Why, in 1 to 500 characters on one line. Only spaces, and control,
+            bidirectional and invisible characters, are refused.
+    DenyBeginResponse:
+      type: object
+      required:
+        - deny_id
+        - action
+        - display
+        - expires_at
+        - options
+      properties:
+        deny_id:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: The id the deny will have once it is recorded.
+        action:
+          $ref: '#/components/schemas/DenyAction'
+        display:
+          type: string
+          description: Plain text of the exact action being signed.
+        expires_at:
+          type: string
+          format: date-time
+        options:
+          $ref: '#/components/schemas/WebAuthnRequestOptions'
+    DenyFinishResponse:
+      type: object
+      required:
+        - deny_id
+        - seq
+        - at
+      properties:
+        deny_id:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        seq:
+          type: integer
+          format: int64
+          description: The sequence number of deny.recorded.
+        at:
+          type: string
+          format: date-time
     OverruledDeny:
       type: object
       required:
@@ -2937,7 +3191,7 @@ components:
             $ref: '#/components/schemas/CredentialSummary'
     AssertionApprovalRequest:
       type: object
-      description: A fresh WebAuthn assertion approving a stored release request or proposal, or confirming a new key.
+      description: A fresh WebAuthn assertion approving a stored release request or proposal, confirming a new key or denying a PR.
       required:
         - assertion
       properties:

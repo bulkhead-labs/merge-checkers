@@ -78,3 +78,25 @@ func Display(action engine.ReleaseAction) string {
 	}
 	return b.String()
 }
+
+// DisplayDeny renders the confirmation text for a deny. Every string value is
+// quoted like in Display; the reason is untrusted text too.
+func DisplayDeny(action engine.DenyAction) string {
+	var b strings.Builder
+	b.WriteString("Deny one pull request.\n")
+	b.WriteString("The deny stays after a new push. Only a release that names it overrules it, for one commit. It doesn't undo a merge.\n")
+	b.WriteString("\n")
+	fmt.Fprintf(&b, "action: %s\n", strconv.Quote(action.Action))
+	fmt.Fprintf(&b, "org: %s\n", strconv.Quote(action.Org))
+	fmt.Fprintf(&b, "repo: %s\n", strconv.Quote(action.Repo))
+	fmt.Fprintf(&b, "pr: %d\n", action.PR)
+	fmt.Fprintf(&b, "head: %s\n", strconv.Quote(action.Head))
+	fmt.Fprintf(&b, "base: %s\n", strconv.Quote(action.Base))
+	fmt.Fprintf(&b, "base_ref: %s\n", strconv.Quote(action.BaseRef))
+	fmt.Fprintf(&b, "decision: %s\n", strconv.Quote(action.Decision))
+	fmt.Fprintf(&b, "policy_hash: %s\n", strconv.Quote(action.PolicyHash))
+	fmt.Fprintf(&b, "reason: %s\n", strconv.Quote(action.Reason))
+	fmt.Fprintf(&b, "nonce: %s\n", strconv.Quote(action.Nonce))
+	fmt.Fprintf(&b, "expires: %s\n", time.Unix(action.Expires, 0).UTC().Format(time.RFC3339))
+	return b.String()
+}

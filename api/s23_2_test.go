@@ -75,6 +75,8 @@ func TestS_23_2_OnlyTheDesignNamedEventStreamExists(t *testing.T) {
 		"revokeKey":              {"post", "/keys/{credential_id}/revoke"},
 		"beginAddKey":            {"post", "/keys/add/begin"},
 		"confirmAddKey":          {"post", "/keys/add/confirm"},
+		"beginDeny":              {"post", "/prs/{owner}/{repo}/{number}/deny/begin"},
+		"finishDeny":             {"post", "/prs/{owner}/{repo}/{number}/deny/finish"},
 		"finishAddKey":           {"post", "/keys/add/finish"},
 		"createReleaseRequest":   {"post", "/release-requests"},
 		"getReleaseRequest":      {"get", "/release-requests/{request_id}"},

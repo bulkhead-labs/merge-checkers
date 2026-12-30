@@ -15,6 +15,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	"github.com/bulkhead-labs/merge-checkers/internal/queue"
 	"github.com/bulkhead-labs/merge-checkers/internal/release"
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
@@ -43,13 +44,14 @@ func (s *Service) ApplyDenies(ctx context.Context, args DenyApplyArgs) error {
 
 // RecordDeny appends a signed deny and queues deny.apply in the caller's
 // transaction, which must already hold the matching credential.asserted. An
-// error means the deny does not verify or was not written: roll tx back.
-func (s *Service) RecordDeny(ctx context.Context, tx pgx.Tx, org, actor string, action engine.DenyAction, assertion facts.ReleaseAssertion, at time.Time) (events.Event, error) {
-	ev, err := release.NewWriter(s.log).AppendDenyRecorded(ctx, tx, org, actor, action, assertion, at)
+// error means the deny does not verify or was not written: roll tx back. log must
+// have the release projectors.
+func RecordDeny(ctx context.Context, tx pgx.Tx, log *events.Log, producer *queue.Client, org, actor string, action engine.DenyAction, assertion facts.ReleaseAssertion, at time.Time) (events.Event, error) {
+	ev, err := release.NewWriter(log).AppendDenyRecorded(ctx, tx, org, actor, action, assertion, at)
 	if err != nil {
 		return events.Event{}, err
 	}
-	if _, err := s.producer.InsertTx(ctx, tx, DenyApplyArgs{
+	if _, err := producer.InsertTx(ctx, tx, DenyApplyArgs{
 		Org: org, Repo: action.Repo, PR: action.PR, Trigger: "deny:" + strconv.FormatInt(ev.Seq, 10),
 	}, nil); err != nil {
 		return events.Event{}, fmt.Errorf("flow: enqueue deny.apply: %w", err)
