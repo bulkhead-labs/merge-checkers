@@ -328,6 +328,8 @@ test("S-364-6 the key confirmation by keyboard, its focus and its fit", async ({
       await page.keyboard.press("Enter");
       await expect(dialog).toHaveCount(0);
       await expect(start).toBeFocused();
+      // The panel keeps what the dialog had found out.
+      await expect(panel).toContainText("This request expired before enough people signed it.");
     });
 
     await test.step("while a result isn't known there is no key button", async () => {
