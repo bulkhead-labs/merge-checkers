@@ -155,9 +155,9 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   missing database.
 - `make race` runs the race detector; it needs a C compiler and is CI-only
   (the build VM has no C compiler), and CI runs it on pushes to `main`, not on
-  PRs (22-minute step cap in the 36-minute `check` job; warm main-push
-  `make race` steps take about 10.5-16.5 minutes and the whole `check` job
-  about 18-26 minutes).
+  PRs (30-minute step cap in the 45-minute `check` job; warm main-push
+  `make race` steps take about 15-19 minutes and the whole `check` job
+  about 25-32 minutes).
 - Secrets in dev and tests go through `sopsagetest` or the `Sealer` with a
   fresh age identity per test (mode 0600). Never put a SOPS/age key or other
   secret key material in env, argv, stdin or a plaintext file; `SOPS_AGE_KEY`
