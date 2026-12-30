@@ -269,6 +269,9 @@ export function useReleaseSigning({
     const current = requestRef.current;
     if (
       !current ||
+      // An answer that arrived but isn't drawn yet: never sign what isn't on screen.
+      !request ||
+      !sameSigning(request, current) ||
       attemptRef.current ||
       changedRef.current ||
       gate.isLocked() ||

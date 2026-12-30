@@ -526,6 +526,23 @@ describe("S-364 the signing hook under a page that opens and closes requests", (
       expect(gate.prompts).toHaveLength(0);
     });
 
+    it("when the request to sign isn't on screen yet", async () => {
+      await mount();
+      await show(OPEN);
+      // The answer with B arrives, and A's button is clicked before B is drawn.
+      const { show: showNext, sign: signShown } = signing;
+      let outcome: SignOutcome | undefined;
+      await gate.act(() => {
+        showNext(B);
+        void signShown().then((result) => (outcome = result));
+      });
+      expect(gate.prompts).toHaveLength(0);
+      expect(outcome).toEqual({ kind: "none" });
+      expect(signing.gate.isLocked()).toBe(false);
+      await sign();
+      expect(gate.prompts.map((prompt) => prompt.digest)).toEqual([B.digest]);
+    });
+
     it("on a second click", async () => {
       await mount();
       await show(OPEN);
