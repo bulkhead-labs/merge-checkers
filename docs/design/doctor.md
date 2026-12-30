@@ -108,5 +108,5 @@
 - Probes for approval of the most recent push and stale approvals, two-factor sign-in, admins and org owners, outside collaborators, deploy keys and other Apps with write access, Actions token defaults, "Actions may create and approve PRs", workflow-run approval for forks and protected environments.
 - Fixes as exact `gh api` calls, and a team scope.
 - `mc doctor --host` checks for the network self-test, gVisor and secrets in environment variables (#151, #152).
-- Recorded responses from the test organization, refreshed nightly (#131, #153).
+- Recorded responses from a live test organization, refreshed nightly (#131, #153).
 - Doctor on a timer (#165).

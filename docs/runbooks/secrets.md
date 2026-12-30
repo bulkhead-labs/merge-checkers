@@ -183,8 +183,8 @@ model_api_key_hosts:  api.deepseek.com, 127.0.0.1:8000
 
 ## Real TPM and YubiKey manual checklist
 
-The build VM has no `/dev/tpmrm0`, age plugins or YubiKey hardware, so the
-automated suite uses a test-only fake plugin that speaks the real age plugin
+The automated test suite has no `/dev/tpmrm0`, age plugins or YubiKey
+hardware, so it uses a test-only fake plugin that speaks the real age plugin
 protocol plus fail-closed cases. Before a release, run this checklist on real
 hardware:
 

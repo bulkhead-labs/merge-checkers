@@ -25,7 +25,7 @@ model and a schema, and PR-Agent would bring Python into the trust boundary.
 
 sqlc is run through `go run
 github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1`, pinned in the Makefile and verified
-by sumdb, so the build VM needs no cgo; its generated output lives in
+by sumdb, so the build needs no cgo; its generated output lives in
 `internal/store/queries` and `make check` fails on drift. oapi-codegen v2.9.0
 is run the same way through `go run` (`make api-gen`), generating the
 `std-http-server`, models and client into `internal/api/apigen/apigen.gen.go`;
@@ -34,7 +34,8 @@ is run the same way through `go run` (`make api-gen`), generating the
 its schema ships as goose migrations `00006_river_001.sql`–`00013_river_008.sql`
 (one per River schema version so each migration is atomic and the enum change
 commits before later use), generated from the pinned module's `rivermigrate`
-SQL with a drift test in `internal/queue`.
+SQL (MPL-2.0; licence text in `db/migrations/LICENSE-River.txt`) with a drift
+test in `internal/queue`.
 
 ### Top-level directories
 

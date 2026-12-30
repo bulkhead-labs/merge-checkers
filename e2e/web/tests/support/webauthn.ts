@@ -10,12 +10,12 @@ import type { CDPSession, Page } from "playwright";
 
 // Pinned browser and package versions. e2e/web/package-lock.json locks
 // playwright 1.66.1, whose browsers.json pins Chromium revision 1260 (the
-// revision cached on the build VM).
+// revision cached for the browser tests).
 export const PLAYWRIGHT_VERSION = "1.66.1";
 export const CHROMIUM_REVISION = "1260";
 
 // Headless Chromium uses the cached chrome-headless-shell, which runs as a
-// non-root user on the build VM.
+// non-root user.
 export const chromiumLaunchOptions = {
   headless: true,
 } as const;

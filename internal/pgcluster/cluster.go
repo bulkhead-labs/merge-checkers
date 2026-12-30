@@ -23,8 +23,8 @@ const (
 	startupTimeout = 30 * time.Second
 
 	// cloneStrategy is the CREATE DATABASE strategy used for template clones.
-	// On the build VM FILE_COPY cloned the tiny template slightly faster than
-	// WAL_LOG (median 10.2ms vs 11.5ms, 15 runs each, 2026-12-19).
+	// FILE_COPY cloned the tiny template slightly faster than WAL_LOG
+	// (median 10.2ms vs 11.5ms, 15 runs each, 2026-12-19).
 	cloneStrategy = "FILE_COPY"
 )
 

@@ -13,8 +13,8 @@ func flatText(s string) string {
 }
 
 // S-303-3: no v0.1 text promises Slack alerts, a Compose deploy, gating real
-// repositories or open-sourcing, and the two unbuilt claims in docs/product.md
-// are marked as not built.
+// repositories or a future open-sourcing, and the two unbuilt claims in
+// docs/product.md are marked as not built.
 func TestS_303_3_DocsDropV01Promises(t *testing.T) {
 	root := repoRoot(t)
 	docs := map[string]string{
@@ -32,6 +32,9 @@ func TestS_303_3_DocsDropV01Promises(t *testing.T) {
 		"Open-sourced at the end, after it gates Bulkhead's",
 		"It will be open-sourced at the end of v0.1",
 		"open source at launch",
+		"open-sourcing",
+		"v0.1, private",
+		"open source in v0.2",
 		"v0.1, MVP: gate a repo",
 		"the person confirms",
 		"(oversized diffs, binaries, vendored code)",
@@ -94,7 +97,7 @@ func TestS_303_3_DocsDropV01Promises(t *testing.T) {
 	if !ok {
 		t.Fatal("docs/product.md roadmap missing \"v0.3:\"")
 	}
-	for _, want := range []string{"real GitHub", "Slack", "Compose deploy", "open-sourcing"} {
+	for _, want := range []string{"real GitHub", "Slack", "Compose deploy"} {
 		if !strings.Contains(block, want) {
 			t.Errorf("docs/product.md v0.2 roadmap block missing %q: %q", want, block)
 		}
@@ -104,13 +107,19 @@ func TestS_303_3_DocsDropV01Promises(t *testing.T) {
 	for _, want := range []string{
 		"v0.1 is the complete product running locally on the fake GitHub",
 		"does not gate real repositories yet",
+		"not production ready",
+		"must not be relied on to protect real repositories yet",
+		"Apache License, Version 2.0",
 	} {
 		if !strings.Contains(readme, want) {
 			t.Errorf("README.md missing %q", want)
 		}
 	}
-	if !strings.Contains(flatText(docs["AGENTS.md"]), "open source in v0.2") {
-		t.Error("AGENTS.md missing \"open source in v0.2\"")
+	agents := flatText(docs["AGENTS.md"])
+	for _, want := range []string{"Apache-2.0", "not production ready"} {
+		if !strings.Contains(agents, want) {
+			t.Errorf("AGENTS.md missing %q", want)
+		}
 	}
 
 	index := flatText(docs["docs/design/README.md"])

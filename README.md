@@ -1,13 +1,17 @@
 # Merge Checkers
 
+**Warning:** Merge Checkers is **not production ready** and must not be relied
+on to protect real repositories yet. It has never run against real GitHub and
+has no supported deployment.
+
 Exit Checkers for code: a required GitHub check that only your own gate can
 pass. Rules, signals and LLM checks on models you pick judge every PR; a PR
 they hold is released only with passkeys or hardware keys, in the gate, never
 in GitHub. Self-hosted, with your own models.
 
-**Status:** v0.1, private; it runs locally only. v0.1 is the complete product
-running locally on the fake GitHub; it does not gate real repositories yet.
-Real GitHub, deployment and open-sourcing are planned for v0.2.
+**Status:** v0.1, open source under Apache-2.0; it runs locally only. v0.1 is
+the complete product running locally on the fake GitHub; it does not gate real
+repositories yet. Real GitHub and deployment are planned for v0.2.
 
 ![A held pull request with its release panel and the reason it is held](docs/images/held-pull-request.png)
 
@@ -35,6 +39,7 @@ The 12-step demo guide is [`docs/demo.md`](docs/demo.md). Changes are in
 - [`docs/runbooks/event-log-mirror.md`](docs/runbooks/event-log-mirror.md): optional off-host event-log mirror deployment, bucket/IAM init, SOPS+age, egress, ClickHouse loading and the local `make e2e-mirror` pipeline
 - [`docs/runbooks/github-app-permissions.md`](docs/runbooks/github-app-permissions.md): GitHub App permissions, including granting the Organization permissions → Rulesets (`organization_rulesets: read`) permission to existing installations
 - [`evals/README.md`](evals/README.md): how to add cases, replay repos and case sets, and run/tune evals
+- [`SECURITY.md`](SECURITY.md): how to report a vulnerability privately
 - [`AGENTS.md`](AGENTS.md): rules for agents (and people)
 
 ## Build
@@ -77,11 +82,11 @@ and `mc serve` returns a 503 `ui_not_built` problem+json for the UI until
 Tests that need Postgres use the pinned, socket-only `pgtest` harness (no root
 or Docker). The first run downloads about 15 MB to `~/.cache/mc/postgres`; later
 runs are offline, and per-task state lives in `.mc/` (gitignored). `make race`
-is CI-only because the build VM has no C compiler.
+is CI-only: it needs a C compiler and runs on pushes to `main`.
 
 `make e2e` builds the real Vite UI (`web`, copied into the embedded assets)
 before running locally with Node and the cached Chromium revision 1260
-(`~/.cache/ms-playwright/chromium_headless_shell-1260` on the build VM): the Go
+(`~/.cache/ms-playwright/chromium_headless_shell-1260`): the Go
 `e2e/stack` tests start stacks through `mc dev`, seed ghfake, run
 `npx --no-install playwright test --reporter=json` in `e2e/web` as a bounded
 subprocess with only the non-secret loopback URLs (`MC_APP_URL` and the M2
@@ -122,9 +127,9 @@ pipeline (pinned `pgsty/silo` MinIO-compatible object store + pinned
 `pgsty/mc` + pinned ClickHouse): real bucket object-lock/Compliance init,
 WORM/IAM denials, a real dev-stack flow, `mc mirror` backfill,
 `mc audit verify --mirror`, `mc doctor --host`, ClickHouse `s3()` load and
-queries, object-store outage/catch-up and incremental loading. Run it under
-the shared heavy lock (`mc-heavy make e2e-mirror`); it is never part of
-`make check`, `make e2e` or `mc dev`. Only allowlisted, secret-scanned
+queries, object-store outage/catch-up and incremental loading. Run it as one
+heavy job at a time (`make e2e-mirror`); it is never part of `make check`,
+`make e2e` or `mc dev`. Only allowlisted, secret-scanned
 evidence under `.mc/e2e-artifacts/mirror-<run>/` is kept and the compose
 project/volumes/run state are cleaned up. See
 [`docs/runbooks/event-log-mirror.md`](docs/runbooks/event-log-mirror.md) for
@@ -377,3 +382,21 @@ CLI can read and edit them with an age key file. In dev and tests, use
 `sopsagetest` or the `Sealer` with a fresh age identity per test (mode 0600).
 Never put a key in env, argv, stdin or a plaintext file; `SOPS_AGE_KEY` is
 ignored by design.
+
+## Licence
+
+Merge Checkers is licensed under the Apache License, Version 2.0. See
+[`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
+
+Bundled third-party material keeps its own licence:
+
+- the UI fonts under `web/src/fonts/` are under the SIL Open Font License 1.1
+  ([`web/src/fonts/licenses/`](web/src/fonts/licenses/));
+- `internal/ghfake/testdata/github-openapi/` is a slice of GitHub's REST API
+  description (`github/rest-api-description`) under the MIT Licence
+  ([`LICENSE.md`](internal/ghfake/testdata/github-openapi/LICENSE.md));
+- the River queue schema in `db/migrations/00006_river_001.sql` through
+  `00013_river_008.sql` is from `riverqueue/river` v0.51.3 under the Mozilla
+  Public License 2.0 ([`db/migrations/LICENSE-River.txt`](db/migrations/LICENSE-River.txt)).
+
+Security issues: see [`SECURITY.md`](SECURITY.md).

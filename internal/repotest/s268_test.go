@@ -7,7 +7,7 @@ import (
 
 // S-268 CI cost controls: draft-first PR CI runs only on ready_for_review, main
 // push runs are never cancelled (#229), and cheaper runners stay an open
-// evaluation for the private phase.
+// evaluation for the public repository.
 
 func TestS_268_1_DraftPRsRunCIOnlyWhenReady(t *testing.T) {
 	ci := ciWorkflow(t)
@@ -160,7 +160,7 @@ func TestS_268_3_DocsDescribeDraftFirstPRsAndRunnerNote(t *testing.T) {
 		"#268",
 		"blacksmith",
 		"free standard github-hosted runners",
-		"shared 8 gib build vm",
+		"public repositories",
 	} {
 		if !strings.Contains(agents, want) {
 			t.Errorf("AGENTS.md missing %q", want)
@@ -195,7 +195,6 @@ func TestS_268_3_DocsDescribeDraftFirstPRsAndRunnerNote(t *testing.T) {
 		"never cancelled",
 		"Blacksmith",
 		"free standard GitHub-hosted runners",
-		"shared 8 GiB build VM",
 	} {
 		if !strings.Contains(where, want) {
 			t.Errorf("docs/design/build-and-ci.md Where the work runs missing %q", want)

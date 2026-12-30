@@ -429,7 +429,8 @@ func TestS_115_MirrorDeployRunbookAndE2E(t *testing.T) {
 		"Athena",
 		"Rotation",
 		"Restore",
-		"mc-heavy make e2e-mirror",
+		"make e2e-mirror",
+		"one heavy job at a time",
 		".mc/e2e-artifacts/mirror-",
 		"Troubleshooting",
 		"never",
@@ -492,7 +493,7 @@ func TestS_115_MirrorDeployRunbookAndE2E(t *testing.T) {
 		t.Error("Makefile vet lost the e2e tag vet")
 	}
 	script := readRepoFile(t, filepath.Join("scripts", "mirror-e2e.sh"))
-	for _, want := range []string{"set -euo pipefail", "docker compose version", "openssl", "free -m", "2048", "TMPDIR=/var/tmp", "mc-heavy make e2e-mirror", "go test -tags mirrore2e", "-count=1", "-timeout 30m", "./e2e/mirror/...", "down --volumes --remove-orphans", "trap", "mktemp -d /var/tmp/mc-mirror-e2e", "rm -rf", "MC_MIRROR_E2E_RUN_ID", "cleanup()", "cleanup.env", "MC_MIRROR_E2E_ADMIN_ENV_FILE=$cleanup_env", ".mc/mirror-e2e/$RUN_ID", "kill_process_group", "stop_devstack", "set -m", "volume ls -q", "network ls -q", "label=com.docker.compose.project"} {
+	for _, want := range []string{"set -euo pipefail", "docker compose version", "openssl", "free -m", "2048", "TMPDIR=/var/tmp", "one heavy job at a time", "go test -tags mirrore2e", "-count=1", "-timeout 30m", "./e2e/mirror/...", "down --volumes --remove-orphans", "trap", "mktemp -d /var/tmp/mc-mirror-e2e", "rm -rf", "MC_MIRROR_E2E_RUN_ID", "cleanup()", "cleanup.env", "MC_MIRROR_E2E_ADMIN_ENV_FILE=$cleanup_env", ".mc/mirror-e2e/$RUN_ID", "kill_process_group", "stop_devstack", "set -m", "volume ls -q", "network ls -q", "label=com.docker.compose.project"} {
 		if !strings.Contains(script, want) {
 			t.Errorf("scripts/mirror-e2e.sh missing %q", want)
 		}

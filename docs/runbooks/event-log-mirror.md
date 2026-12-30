@@ -529,17 +529,17 @@ The required full MinIO-compatible + ClickHouse pipeline runs on demand
 locally (Docker required; optional and **never** part of `make check`, `make
 e2e` or `mc dev`). It pulls/caches the pinned images (about 350 MB compressed
 downloads on first pull; ~1 GB disk) and caps containers at ~1.5 GiB total
-(512 MiB Silo + 1 GiB ClickHouse). Run one heavy job at a time under the
-shared lock and keep `MemAvailable >= 2 GiB`:
+(512 MiB Silo + 1 GiB ClickHouse). Run one heavy job at a time and keep
+`MemAvailable >= 2 GiB`:
 
 ```sh
-mc-heavy make e2e-mirror
-# equivalent: flock ~/.local/state/mc-heavy.lock -c 'make e2e-mirror'
+make e2e-mirror
+# on a shared machine, hold a lock while it runs, for example under flock
 ```
 
 `scripts/mirror-e2e.sh` checks Docker, Docker Compose v2, Go, `openssl`,
 `free`, `awk` and `sed` (`MemAvailable >= 2048 MiB`, refusing otherwise),
-exports `TMPDIR=/var/tmp` (disk-backed; never `/tmp`), prints the `mc-heavy`
+exports `TMPDIR=/var/tmp` (disk-backed; never `/tmp`), prints the heavy-job
 reminder, creates a unique per-run state directory `.mc/mirror-e2e/<run>/`
 (mode 0700) with subdirectories for certs/ClickHouse config (mode 0755 so the
 container users can traverse them), two fresh mode-0600 age identities
@@ -643,8 +643,8 @@ docker compose -f deploy/compose/compose.mirror.yaml --profile mirror-e2e config
 
 Troubleshooting:
 
-- **Refuses to start (MemAvailable < 2 GiB):** wait/clean per shared-VM rules;
-  check `free -m`; stop stale stacks/compose projects.
+- **Refuses to start (MemAvailable < 2 GiB):** free memory or stop stale
+  stacks/compose projects; check `free -m`.
 - **Image pull/manifest error:** network/registry issue or changed digest;
   confirm `docker manifest inspect <tag>@sha256:<approved digest>` and do not
   substitute a tag-only image. First pull downloads ~350 MB.

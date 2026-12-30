@@ -54,7 +54,7 @@ MCP); M4, M5, M7 and the Slack alerts in M6 are v0.2, run it for real.
 | M2 | Keys | a held PR is released with a key for one commit, and a new push holds it again | Done |
 | M3 | Model checks | the seeded set is held on two open-weight models | Done |
 | M4 | Secrets and deploy | a fresh VM reaches advisory mode in 10 minutes, the self-test passes, and no secret is in plaintext | In progress |
-| M5 | Real GitHub | the nightly run passes on the test org and reports parity | In progress |
+| M5 | Real GitHub | the nightly run passes on a live test organization and reports parity | In progress |
 | M6 | Alerts and MCP | an agent fixes a doctor finding through MCP, and its settings change waits for a key | In progress |
 | M7 | Dogfood and launch | it gates Bulkhead's repos and holds every seeded PR | Planned |
 
