@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,6 +17,8 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/flow"
+	"github.com/bulkhead-labs/merge-checkers/internal/release"
+	"github.com/bulkhead-labs/merge-checkers/internal/signer"
 )
 
 // GitHub creates a success, its answer is lost, and then GitHub refuses every
@@ -177,20 +180,41 @@ func TestS356_17_SweepFindsASuccessBehindAFailure(t *testing.T) {
 				e.waitCheck(head, "main", "failure", "Denied")
 				e.idle()
 			}
-			lose.Store(true)
-			e.overrule(1, d, id, time.Hour)
-			e.waitCheck(head, "main", "success", title)
 			e.s187StopQueues()
-			e.dropJobs()
+			// The signer sees the release before the app records the pass.
+			now := time.Now().UTC().Truncate(time.Second)
+			nonce, _ := release.NewNonce()
+			seedFlowReleaseApproval(t, e.flowEnv, e.people[1], engine.ReleaseAction{
+				Action: "release", Org: d.Org, Repo: d.Repo, PR: d.PR, Head: d.Head, Base: d.Base, BaseRef: d.BaseRef,
+				Decision: d.ID, PolicyHash: d.PolicyHash, Nonce: nonce, Expires: now.Unix() + 600, Overrules: id,
+			}, now)
+			lose.Store(true)
+			if _, err := e.signerClient.Settle(context.Background(), signer.SettleRequest{
+				Org: d.Org, Repo: d.Repo, PR: d.PR, Head: d.Head, Base: d.Base, BaseRef: d.BaseRef, PolicyHash: d.PolicyHash, DecisionID: d.ID,
+			}); err == nil {
+				t.Fatal("settle with a lost answer succeeded")
+			}
 			lose.Store(false)
-			next := e.fake.Push(t, "alice", "acme", "app", branch, map[string]any{"docs/next.md": "next\n"}, "next")
+			e.waitCheck(head, "main", "success", title)
+			if !deniedFirst {
+				e.deny(0, d)
+				e.combine(d.ID)
+			}
+			e.dropJobs()
+			// The decision is recorded as stopped, so only the check itself is left
+			// to do.
+			want := []string{facts.DenySubject(d.Repo, d.PR)}
+			if got, err := e.flowSvc.DeniedPRsWithWork(context.Background()); err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("PRs with work = %v, %v, want %v", got, err, want)
+			}
+			if deniedFirst {
+				// A second deny isn't on the release, so it stops the commit again.
+				e.deny(0, d)
+			}
+			e.fake.Push(t, "alice", "acme", "app", branch, map[string]any{"docs/next.md": "next\n"}, "next")
 			if err := e.ingestSvc.IngestPR(context.Background(), "acme/app", d.PR); err != nil {
 				t.Fatal(err)
 			}
-			// A second deny isn't on the release, so it stops the commit again.
-			d.Head = next
-			d.ID = engine.DecisionID(engine.Key{Org: d.Org, Repo: d.Repo, Head: next, Base: d.Base, BaseRef: d.BaseRef, PolicyHash: d.PolicyHash})
-			e.deny(0, d)
 			e.dropJobs()
 			e.sweep()
 			e.startQueues(time.Now)
