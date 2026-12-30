@@ -101,7 +101,14 @@ e2e: e2e-browser-check web web-e2e-deps
 
 e2e-browser: e2e-browser-check web web-e2e-deps
 	@echo "==> e2e-browser"
-	@MC_E2E_BROWSER="$(if $(MC_E2E_BROWSER),$(MC_E2E_BROWSER),chromium)" MC_E2E_ONLY_BROWSER=1 go test -tags e2e -count=1 -timeout 20m -json ./e2e/... | go run ./internal/tools/noskip
+	@if [ "$(if $(MC_E2E_BROWSER),$(MC_E2E_BROWSER),chromium)" = webkit ]; then \
+	  for i in 1 2 3 4 5 6 7 8; do \
+	    echo "==> e2e-browser WebKit repeat $$i of 8"; \
+	    MC_E2E_BROWSER="webkit" MC_E2E_ONLY_BROWSER=1 go test -tags e2e -count=1 -timeout 20m -json ./e2e/... | go run ./internal/tools/noskip || exit 1; \
+	  done; \
+	else \
+	  MC_E2E_BROWSER="$(if $(MC_E2E_BROWSER),$(MC_E2E_BROWSER),chromium)" MC_E2E_ONLY_BROWSER=1 go test -tags e2e -count=1 -timeout 20m -json ./e2e/... | go run ./internal/tools/noskip; \
+	fi
 
 e2e-mirror:
 	@echo "==> e2e-mirror"
