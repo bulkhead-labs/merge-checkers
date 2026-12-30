@@ -640,6 +640,35 @@ func (s *Service) ApproveProposal(ctx context.Context, p Principal, proposalID s
 		return apigen.Proposal{}, err
 	}
 	now := s.now().UTC().Truncate(time.Microsecond)
+	view, err := approveProposalTx(ctx, tx, p, proposalID, assertion, decoded, now)
+	if err != nil {
+		if errors.Is(err, keys.ErrCounterRegression) {
+			if err := tx.Commit(ctx); err != nil {
+				return apigen.Proposal{}, fmt.Errorf("api: commit proposal credential.counter_regression: %w", err)
+			}
+			return apigen.Proposal{}, ErrForbidden
+		}
+		return apigen.Proposal{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return apigen.Proposal{}, fmt.Errorf("api: commit proposal approval: %w", err)
+	}
+	return view, nil
+}
+
+// approveProposalTx is the approval itself, inside the caller's transaction:
+// it checks the assertion from the session's credential over the proposal
+// digest, records credential.asserted and proposal.approved, and applies the
+// proposal when this approval meets the quorum and applies_at has passed. The
+// returned proposal shows whether it applied.
+//
+// The caller must have authorized the session, taken the org head lock in tx,
+// decoded assertion into decoded and read now after the lock. It commits on
+// success and rolls back on error, with one exception: an error matching
+// keys.ErrCounterRegression (also ErrForbidden) means
+// credential.counter_regression is the only thing written in this function,
+// and the caller must commit so that it stays on record.
+func approveProposalTx(ctx context.Context, tx pgx.Tx, p Principal, proposalID string, assertion facts.ReleaseAssertion, decoded decodedReleaseAssertion, now time.Time) (apigen.Proposal, error) {
 	v, err := proposals.LoadVerified(ctx, tx, p.Org, proposalID)
 	if err != nil {
 		return apigen.Proposal{}, mapProposalLoadError(err)
@@ -718,10 +747,7 @@ func (s *Service) ApproveProposal(ctx context.Context, p Principal, proposalID s
 	})
 	if verifyErr != nil {
 		if errors.Is(verifyErr, keys.ErrCounterRegression) {
-			if err := tx.Commit(ctx); err != nil {
-				return apigen.Proposal{}, fmt.Errorf("api: commit proposal credential.counter_regression: %w", err)
-			}
-			return apigen.Proposal{}, ErrForbidden
+			return apigen.Proposal{}, fmt.Errorf("%w: %w", ErrForbidden, verifyErr)
 		}
 		switch {
 		case errors.Is(verifyErr, keys.ErrCredentialNotFound),
@@ -789,9 +815,6 @@ func (s *Service) ApproveProposal(ctx context.Context, p Principal, proposalID s
 	view, err := proposalView(final, now)
 	if err != nil {
 		return apigen.Proposal{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return apigen.Proposal{}, fmt.Errorf("api: commit proposal approval: %w", err)
 	}
 	return view, nil
 }
