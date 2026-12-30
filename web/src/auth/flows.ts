@@ -335,8 +335,9 @@ export const LATEST_STATE_NOT_LOADED =
 /** "changed": the reload worked but signs something else, which the page says itself. */
 export type ReloadResult = "shown" | "changed" | "failed";
 
-export function withReloadResult(message: string, reloaded: ReloadResult): string {
-  if (reloaded === "changed") {
+/** No result means the failure needed no reload. */
+export function withReloadResult(message: string, reloaded?: ReloadResult): string {
+  if (!reloaded || reloaded === "changed") {
     return message;
   }
   return `${message} ${reloaded === "shown" ? LATEST_STATE_SHOWN : LATEST_STATE_NOT_LOADED}`;
