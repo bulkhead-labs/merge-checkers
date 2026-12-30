@@ -428,11 +428,8 @@
   overflow-y: auto;
 }
 
-.key-confirmation-message:empty {
-  display: none;
-}
-
-.key-confirmation-message > * {
+.key-confirmation-message > .problem-banner,
+.key-confirmation-message > [role="status"] > * {
   margin: 0 0 8px;
 }
 

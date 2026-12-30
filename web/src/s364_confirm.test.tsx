@@ -137,6 +137,11 @@ const OTHER: ReleaseRequest = { ...OPEN, digest: "Z".repeat(43), display: "anoth
 const CHANGED = "What your key would sign has changed. Close this and start again.";
 const MOVED_ON =
   "This pull request changed, so this can't be signed any more. Close this and read what changed.";
+const EXPIRED =
+  "This request expired before enough people signed it. Close this and start again.";
+const ALREADY = "This is already released. There's nothing left to sign.";
+const COMPLETE = "Release complete: 1 of 1 people approved this exact action.";
+const REFUSED = "Nothing was released. You're not allowed to release this.";
 const HINT = "Couldn't check for changes. The gate checks again when you sign.";
 const LIVE_OFF =
   "Live updates are off, so this page may not notice a change. The gate checks again when you sign.";
@@ -377,14 +382,39 @@ describe("S-364-3 nothing is signed once it isn't what the dialog says", () => {
     await event("release.recorded");
     await gate.request(REQUEST).drop();
     await answerPage({ detail: RELEASED_PR });
-    await expectBlocked("This is already released. There's nothing left to sign.");
+    await expectBlocked(ALREADY);
   });
 
   it("S-364-T7 the request expires", async () => {
     await openDialog();
     await advance(601_000);
     await answerReread({ ...OPEN, status: "expired" });
-    await expectBlocked("This request expired. Nothing was released. Close this and start again.");
+    await expectBlocked(EXPIRED);
+  });
+
+  it.each([
+    { name: "the page read it", detail: RELEASED_PR, text: ALREADY },
+    { name: "the page's reread failed", detail: null, text: EXPIRED },
+  ])("never says nothing was released once a new request released it: $name", async ({ detail, text }) => {
+    await openDialog();
+    await advance(601_000);
+    await gate.request(REQUEST).json({ ...OPEN, status: "expired" });
+    if (detail) {
+      await answerPage({ detail, viewer: null });
+    } else {
+      await gate.request(PR).problem(500, "internal");
+    }
+    await expectBlocked(text);
+    expect(gate.text).not.toContain("Nothing was released");
+  });
+
+  it("says a release counted even when the pull request changed after it", async () => {
+    await openDialog();
+    await event("release.recorded");
+    await answerReread({ ...RELEASED, status: "superseded" }, { detail: PUSHED, viewer: null });
+    await expectBlocked(
+      "Release complete: 1 of 1 people approved this exact action. The pull request has changed since. Close this and read what changed.",
+    );
   });
 
   it("names one reason, the one that matters most", async () => {
@@ -433,10 +463,162 @@ describe("S-364-4 closing the key prompt, and a lost answer", () => {
     await then();
     const text = `${UNCONFIRMED} We couldn't load the latest state. Close this and use Refresh before you try again.`;
     expect(said()).toContain(text);
-    // It stays when the reread after it works.
+    expect(keyButton()).toBeNull();
+    // Only the part that the reread after it makes untrue goes.
     await answerReread(OPEN);
-    expect(said()).toContain(text);
+    expect(said()).toContain(UNCONFIRMED);
     expect(said()).not.toContain(HINT);
+    expect(keyButton()?.textContent).toBe("Release with your key");
+  });
+
+  /** Signs, loses the answer, and loses every read after it too. */
+  const loseEverything = async () => {
+    await openDialog();
+    await signAndSend();
+    await gate.request(APPROVE, "POST").drop();
+    await gate.request(REQUEST).problem(500, "internal");
+    await gate.request(REQUEST).problem(500, "internal");
+    await gate.request(PR).problem(500, "internal");
+    await gate.request(`${PR}/explain`).problem(500, "internal");
+  };
+  const close = () => clickId(TEST_IDS.keyConfirmationClose);
+  const start = () => clickId(TEST_IDS.releaseStartButton);
+  const refresh = () => gate.act(() => click(buttonNamed(gate.page, "Refresh")));
+
+  it("offers no key while the result isn't known, and the panel keeps saying so", async () => {
+    await loseEverything();
+    expect(keyButton()).toBeNull();
+    expect(closeButton()?.textContent).toBe("Close");
+    await close();
+    expect(panel()).toContain(UNCONFIRMED);
+
+    // Neither a failed new start nor a failed Refresh makes it known.
+    await start();
+    expect(panel()).toContain(UNCONFIRMED);
+    await gate.request("/release-requests", "POST").problem(500, "internal");
+    expect(panel()).toContain(`${UNCONFIRMED} problem internal`);
+    await refresh();
+    await gate.request(PR).problem(500, "internal");
+    await gate.request(`${PR}/content`).problem(500, "internal");
+    await gate.request(`${PR}/explain`).problem(500, "internal");
+    // Nor a page that can't say who may sign.
+    await refresh();
+    await answerPage({ viewer: null });
+    expect(panel()).toContain(UNCONFIRMED);
+    expect(gate.text).not.toContain("Nothing was signed");
+    await refresh();
+    await answerPage();
+    expect(panel()).toBe("Release\nYou can release it.");
+  });
+
+  it.each([
+    { name: "your signature", request: { ...RELEASED, status: "open" as const, quorum: TWO.quorum }, text: "You've signed. Waiting for someone else." },
+    { name: "the release", request: RELEASED, text: COMPLETE },
+  ])("starting again after a lost answer shows $name", async ({ request, text }) => {
+    await loseEverything();
+    await close();
+    await start();
+    await gate.request("/release-requests", "POST").json(request, 201);
+    await expectBlocked(text);
+    expect(gate.text).not.toContain(UNCONFIRMED);
+  });
+
+  it.each([
+    { name: "the release", answers: { detail: RELEASED_PR, viewer: null }, state: "released" },
+    { name: "the signature", answers: { viewer: "already_signed" }, state: "already_signed" },
+  ])("the panel lets $name speak once the page shows it", async ({ answers, state }) => {
+    await loseEverything();
+    await close();
+    await event("release.recorded");
+    await answerPage(answers);
+    expect(panelState()).toBe(state);
+    expect(gate.text).not.toContain(UNCONFIRMED);
+  });
+
+  it("drops the advice to try again, and the line itself on closing, once the page shows the release", async () => {
+    await loseEverything();
+    await event("release.recorded");
+    await gate.request(REQUEST).problem(500, "internal");
+    await answerPage({ detail: RELEASED_PR, viewer: null });
+    await expectBlocked(ALREADY);
+    expect(said()).toContain(UNCONFIRMED);
+    await close();
+    expect(panelState()).toBe("released");
+    expect(gate.text).not.toContain(UNCONFIRMED);
+  });
+
+  it("the panel takes a failed start back once the page shows the release", async () => {
+    await openPage();
+    await start();
+    await gate.request("/release-requests", "POST").problem(500, "internal");
+    expect(panel()).toContain("problem internal");
+    await event("release.recorded");
+    await answerPage({ detail: RELEASED_PR, viewer: null });
+    expect(panel()).not.toContain("problem internal");
+  });
+
+  it("a Refresh that began before the answer was lost doesn't settle it", async () => {
+    await openDialog();
+    await signAndSend();
+    await close();
+    await answerPage();
+    await refresh();
+    await gate.request(APPROVE, "POST").drop();
+    await answerPage();
+    expect(panel()).toContain(UNCONFIRMED);
+  });
+
+  it.each([
+    { name: "lost", fail: () => gate.request(APPROVE, "POST").drop(), text: UNCONFIRMED },
+    { name: "refused", fail: () => gate.request(APPROVE, "POST").problem(403, "forbidden"), text: REFUSED },
+    { name: "too late", fail: () => gate.request(APPROVE, "POST").problem(409, "conflict"), text: "This release request changed. problem conflict" },
+  ])("closing while the page looks up why says the answer at once: $name", async ({ fail, text }) => {
+    await openDialog();
+    await signAndSend();
+    await fail();
+    await close();
+    expect(panel()).toContain(text);
+    expect(panel()).not.toContain(SENT);
+  });
+
+  it.each([
+    { name: "Nothing was signed", attempt: async () => { await sign(); await gate.prompts[0]!.cancel(); }, line: NOTHING_SIGNED },
+    {
+      name: "Nothing was released",
+      attempt: async () => {
+        await signAndSend();
+        await gate.request(APPROVE, "POST").problem(403, "forbidden");
+        await gate.request(`${PR}/explain`).problem(500, "internal");
+      },
+      line: REFUSED,
+    },
+  ])("takes '$name' back once a reread shows the release or a new decision", async ({ attempt, line }) => {
+    const facts: Array<[() => Promise<void>, string]> = [
+      [() => answerReread(RELEASED), COMPLETE],
+      [async () => { await gate.request(REQUEST).drop(); await answerPage({ detail: RELEASED_PR, viewer: null }); }, ALREADY],
+      [() => answerReread(OPEN, { detail: PUSHED, viewer: null }), MOVED_ON],
+      [() => answerReread({ ...OPEN, status: "expired" }), EXPIRED],
+    ];
+    for (const [answer, text] of facts) {
+      await openDialog();
+      await attempt();
+      await answerReread(OPEN);
+      expect(said()).toContain(line);
+      await event("release.recorded");
+      await answer();
+      await expectBlocked(text);
+      expect(said()).not.toContain(line);
+      await gate.close();
+      gate = new FakeGate();
+    }
+  });
+
+  it("an error is an alert of its own, not inside the status line", async () => {
+    await openDialog();
+    await sign();
+    await gate.prompts[0]!.cancel();
+    const live = findAll(dialog()!, (el) => ["status", "alert"].includes(el.getAttribute("role") ?? ""));
+    expect(live.filter((el) => el.textContent.includes(NOTHING_SIGNED))).toHaveLength(1);
   });
 
   it("S-364-T12 gives the reason for a refusal, and never swaps what a reload found", async () => {
@@ -490,6 +672,118 @@ describe("S-364-5 warnings about what can't be read show without opening anythin
     expect(said()).toContain(warning);
     expect(gate.text.split(warning)).toHaveLength(3);
     expect(keyButton()).not.toBeNull();
+  });
+
+  const runs = (findings_truncated: boolean) => ({
+    detail: decided({
+      verdicts: [{ check: "ci", kind: "deny", seq: 3, run: { run_id: "r1" } }],
+    } as unknown as Partial<NonNullable<PRDetail["decision"]>>),
+    content: { ...CONTENT, runs: [{ run_id: "r1", check: "ci", findings: [], findings_truncated }] } as unknown as PRContent,
+  });
+  const patch = (added: string[]) =>
+    `diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -0,0 +1,${added.length} @@\n${added.map((line) => `+${line}`).join("\n")}\n`;
+  const withDiff = (text: string) => withContent({ diff: { ...CONTENT.diff, text } });
+  // [as the page says it, as the dialog says it, the answers]
+  const inOtherWords: Array<[string, string, Parameters<typeof answerPage>[0]]> = [
+    [`The description has ${HIDDEN}`, `The description has ${HIDDEN}`, withContent({ body: `a${BIDI}b` })],
+    ["Body was truncated for display.", "The description was truncated for display.", withContent({ body_truncated: true })],
+    [
+      "1 line has hidden or direction-changing characters and is marked.",
+      "In the diff, 1 line has hidden or direction-changing characters and is marked.",
+      withDiff(patch([`a${BIDI}b`])),
+    ],
+    [
+      "Line numbers aren't available for this diff.",
+      "Line numbers aren't available for this diff.",
+      withDiff("@@ -1,9 +1,9 @@\n-x\n+y\n"),
+    ],
+    ["Findings were capped for display at 200 entries.", "Findings were capped for display at 200 entries.", runs(true)],
+  ];
+
+  it.each(inOtherWords)("%s", async (onThePage, inTheDialog, answers) => {
+    await openDialog(OPEN, answers);
+    expect(gate.text).toContain(onThePage);
+    expect(said()).toContain(inTheDialog);
+  });
+
+  it("says no more than it has to when nothing is wrong", async () => {
+    await openDialog(OPEN, runs(false));
+    expect(findAll(dialog()!, (el) => el.getAttribute("data-tone") !== null)).toEqual([]);
+  });
+
+  it("says how much of a long diff the page shows, until the reader shows all", async () => {
+    const lines = Array.from({ length: 2100 }, (_, index) => (index === 2050 ? `a${BIDI}b` : "x"));
+    const past = "In the diff, 1 line has hidden or direction-changing characters and is marked.";
+    await openPage(withDiff(patch(lines)));
+    for (const all of [false, true]) {
+      if (all) {
+        await clickId(TEST_IDS.keyConfirmationClose);
+        await gate.act(() => click(buttonNamed(gate.page, "Show all")));
+      }
+      await clickId(TEST_IDS.releaseStartButton);
+      await gate.request("/release-requests", "POST").json(OPEN, 201);
+      expect(said().includes(past)).toBe(all);
+      expect(said().includes(`${past} 1 of them is past the lines shown.`)).toBe(!all);
+      expect(said().some((line) => /^Showing 2,000 of [\d,]+ lines of the diff on this page\.$/.test(line))).toBe(!all);
+    }
+    // A Refresh draws the first lines again, so it says so again.
+    await clickId(TEST_IDS.keyConfirmationClose);
+    await gate.act(() => click(buttonNamed(gate.page, "Refresh")));
+    await answerPage(withDiff(patch(lines)));
+    expect(buttonNamed(gate.page, "Show all")).not.toBeNull();
+  });
+
+  it("repeats every warning the page draws when everything is wrong at once", async () => {
+    await openPage();
+    await event();
+    await answerPage({ detail: PUSHED, viewer: null });
+    await event();
+    await answerPage({
+      detail: { ...PUSHED, decision: { ...PUSHED.decision!, verdicts: runs(true).detail.decision!.verdicts } },
+      viewer: null,
+      content: {
+        ...runs(true).content,
+        title: `Edit${BIDI} CI`,
+        title_truncated: true,
+        body: `a${BIDI}b`,
+        body_truncated: true,
+        diff: { state: "ok", text: `@@ -1,9 +1,9 @@\n-x\n+y${BIDI}\n`, truncated: true },
+      },
+    });
+    const { decision, head } = { decision: PUSHED.decision!.decision_id, head: PUSHED.decision!.head_sha };
+    // Read before the dialog exists, so these are the page's own lines.
+    const technical = findAll(byId("pr-technical-details")!, () => true);
+    const drawn = [
+      ...new Set(
+        findAll(byId("pr-detail")!, (el) =>
+          /(^| )(warning-banner|hint)( |$)/.test(el.getAttribute("class") ?? ""),
+        )
+          .filter((el) => !technical.includes(el))
+          .map((el) => el.textContent)
+          .filter((line) => !line.startsWith("Commit ")),
+      ),
+    ];
+    await clickId(TEST_IDS.releaseStartButton);
+    await gate.request("/release-requests", "POST").json({ ...OPEN, action: { ...OPEN.action, decision, head } }, 201);
+    const words = (line: string) =>
+      line.replace(/^In the diff, /, "").replace("The description was truncated", "Body was truncated");
+    const dialogLines = said().map(words);
+    expect(drawn.length).toBeGreaterThanOrEqual(9);
+    for (const line of drawn) {
+      expect(dialogLines).toContain(line);
+    }
+  });
+
+  it("adds what the page starts to warn about while it is open, and keeps the rest", async () => {
+    await openDialog(OPEN, withContent({ title_truncated: true }));
+    await event("pr.input");
+    const input = { ...DETAIL.input!, input_hash: "0".repeat(64) };
+    await answerReread(OPEN, {
+      detail: { ...DETAIL, input },
+      content: { ...CONTENT, input_hash: input.input_hash, body: `a${BIDI}b` },
+    });
+    expect(said()).toContain("Title was truncated for display.");
+    expect(said()).toContain(`The description has ${HIDDEN}`);
   });
 
   it.each([
@@ -588,6 +882,94 @@ describe("S-364-T2, T6 and T10 a live reread that fails", () => {
       expect(said()).not.toContain(line);
     },
   );
+
+  const chainInvalidAt: Array<{ at: string; before: () => Promise<void>; after: () => Promise<void> }> = [
+    { at: REQUEST, before: async () => undefined, after: () => answerPage() },
+    {
+      at: PR,
+      before: async () => undefined,
+      after: async () => {
+        await gate.request(`${PR}/explain`).json(explain("can_sign"));
+        await gate.request(REQUEST).json(OPEN);
+      },
+    },
+    {
+      at: `${PR}/explain`,
+      before: () => gate.request(PR).json(DETAIL),
+      after: () => gate.request(REQUEST).json(OPEN),
+    },
+  ];
+
+  it.each(chainInvalidAt)(
+    "keeps the event-log warning from $at until that read works again, also when reopened",
+    async ({ at, before, after }) => {
+      await openDialog();
+      await event();
+      await before();
+      await gate.request(at).problem(500, "chain_invalid");
+      await after();
+      expect(said()).toContain(LIVE_UNHEALTHY_MESSAGE);
+
+      const failAll = async () => {
+        for (const read of [REQUEST, PR, `${PR}/explain`]) {
+          for (const pending of gate.waiting(read)) {
+            await pending.problem(500, "internal");
+          }
+        }
+      };
+      await event();
+      await failAll();
+      expect(said()).toContain(LIVE_UNHEALTHY_MESSAGE);
+      expect(said()).not.toContain(HINT);
+
+      await clickId(TEST_IDS.keyConfirmationClose);
+      await clickId(TEST_IDS.releaseStartButton);
+      await gate.request("/release-requests", "POST").json(OPEN, 201);
+      expect(said()).toContain(LIVE_UNHEALTHY_MESSAGE);
+      // The answer it opened with isn't a reread, so a bad request is read again at once.
+      expect(gate.waiting(REQUEST)).toHaveLength(at === REQUEST ? 1 : 0);
+      await failAll();
+      expect(said()).toContain(LIVE_UNHEALTHY_MESSAGE);
+      await event();
+      await answerReread(OPEN);
+      expect(said()).not.toContain(LIVE_UNHEALTHY_MESSAGE);
+    },
+  );
+
+  it("keeps the event-log warning while the read that reported it only fails", async () => {
+    await openDialog();
+    await event();
+    await gate.request(REQUEST).json(OPEN);
+    await gate.request(PR).json(DETAIL);
+    await gate.request(`${PR}/explain`).problem(500, "chain_invalid");
+    await event();
+    await answerReread(OPEN, { viewer: null });
+    expect(said()).toContain(LIVE_UNHEALTHY_MESSAGE);
+    // The same through an explicit Refresh.
+    await clickId(TEST_IDS.keyConfirmationClose);
+    await gate.act(() => click(buttonNamed(gate.page, "Refresh")));
+    await answerPage({ viewer: null });
+    await clickId(TEST_IDS.releaseStartButton);
+    await gate.request("/release-requests", "POST").json(OPEN, 201);
+    expect(said()).toContain(LIVE_UNHEALTHY_MESSAGE);
+    // The content is read again until it answers, too.
+    await event();
+    const newer = { ...DETAIL, input: { ...DETAIL.input!, input_hash: "0".repeat(64) } };
+    await gate.request(REQUEST).json(OPEN);
+    await gate.request(PR).json(newer);
+    await gate.request(`${PR}/explain`).json(explain("can_sign"));
+    await gate.request(`${PR}/content`).problem(500, "chain_invalid");
+    expect(said()).toContain(LIVE_UNHEALTHY_MESSAGE);
+    await event();
+    await gate.request(REQUEST).json(OPEN);
+    await gate.request(PR).json(newer);
+    await gate.request(`${PR}/explain`).json(explain("can_sign"));
+    await gate.request(`${PR}/content`).problem(500, "internal");
+    expect(said()).toContain(LIVE_UNHEALTHY_MESSAGE);
+    await event();
+    await answerReread(OPEN, { detail: newer, content: { ...CONTENT, input_hash: "0".repeat(64) } });
+    expect(said()).not.toContain(LIVE_UNHEALTHY_MESSAGE);
+  });
 
   it("S-364-T10 says that live updates are off, or that the log is unhealthy", async () => {
     await openDialog();

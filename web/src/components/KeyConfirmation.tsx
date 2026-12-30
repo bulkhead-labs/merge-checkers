@@ -5,6 +5,7 @@ import { Callout } from "./Callout";
 import { Details } from "./Details";
 import { Dialog } from "./Dialog";
 import { FieldList } from "./FieldList";
+import { ProblemBanner } from "./ProblemBanner";
 import { SignedFields, type SignedFieldRow } from "./SignedFields";
 import { TextBlock } from "./TextBlock";
 
@@ -25,7 +26,9 @@ export interface KeyConfirmationProps {
   children?: ReactNode;
   /** Exactly what the key signs, shown in a closed section. */
   signs: { rows: SignedFieldRow[]; text: string; digest: string };
-  /** An error or the state, beside the buttons. */
+  /** What failed, beside the buttons. It is an alert of its own. */
+  error?: string | null;
+  /** The state, below the error. */
   message?: ReactNode;
   /** "blocked": this can't be signed any more, so there is no key button. */
   phase: "ready" | "prompt" | "sending" | "blocked";
@@ -46,6 +49,7 @@ export function KeyConfirmation({
   warnings = [],
   children,
   signs,
+  error,
   message,
   phase,
   actionLabel,
@@ -73,8 +77,10 @@ export function KeyConfirmation({
       returnFocus={returnFocus}
       actions={
         <>
-          <div className="key-confirmation-message" role="status">
-            {message}
+          <div className="key-confirmation-message">
+            {/* Not inside the status: screen readers would read it twice. */}
+            <ProblemBanner message={error} />
+            <div role="status">{message}</div>
           </div>
           <Button ref={closeRef} data-testid={TEST_IDS.keyConfirmationClose} onClick={onClose}>
             {phase === "ready" || phase === "prompt" ? "Cancel" : "Close"}

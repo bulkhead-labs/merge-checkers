@@ -327,6 +327,9 @@ export interface SigningFailure {
   status?: number;
 }
 
+/** Said when the result isn't known. It holds until a read of the record succeeds. */
+export const SIGNATURE_UNCONFIRMED = "We couldn't confirm that your signature arrived.";
+
 /** Added to a failure message once the reload that follows it has settled. */
 export const LATEST_STATE_SHOWN = "The latest state is shown.";
 export const LATEST_STATE_NOT_LOADED =
@@ -345,8 +348,9 @@ export function withReloadResult(message: string, reloaded?: ReloadResult): stri
 
 /**
  * Shared failure copy for a signing attempt. Cancelled/timed-out key prompts
- * say nothing was signed; a network failure or 5xx after the prompt says the
- * signature could not be confirmed and never claims nothing was signed. It
+ * say nothing was signed; a network failure, a 5xx or an unreadable answer
+ * after the prompt says the signature could not be confirmed and never claims
+ * nothing was signed. It
  * says nothing about the state on screen: callers add withReloadResult.
  */
 export function signingFailure(error: unknown): SigningFailure {
@@ -377,10 +381,11 @@ export function signingFailure(error: unknown): SigningFailure {
       status,
     };
   }
-  if (status === undefined || status === 0 || status >= 500) {
+  // Below 400 the gate said yes, but its answer was cut off or unreadable.
+  if (status === undefined || status < 400 || status >= 500) {
     return {
       kind: "unconfirmed",
-      message: "We couldn't confirm that your signature arrived.",
+      message: SIGNATURE_UNCONFIRMED,
       status,
     };
   }

@@ -1,4 +1,11 @@
 import type { PRContent, PRContentRun, PRDetail } from "../api/client";
+import {
+  diffNotices,
+  parseDiff,
+  placeFindings,
+  type DiffNotices,
+  type ParsedDiff,
+} from "./diff";
 import { textHasHiddenCharacters } from "./text";
 
 /**
@@ -80,11 +87,6 @@ export function notLoadedNotice(matched: MatchedContent, ending = ". Use Refresh
   return `The latest ${list} aren't loaded${ending}`;
 }
 
-export const TITLE_HIDDEN = "The title has hidden or direction-changing characters.";
-export const TITLE_TRUNCATED = "Title was truncated for display.";
-export const DIFF_TRUNCATED = "The diff was truncated for display at the gate's 1 MiB cap.";
-export const NO_INPUT = "No recorded input for this pull request.";
-
 /** Why there is no diff to read, or null when there is one. */
 export function diffStateText(state: PRContent["diff"]["state"]): string | null {
   switch (state) {
@@ -114,18 +116,149 @@ export function otherCommitWarning(detail: PRDetail, matched: MatchedContent): s
     : null;
 }
 
+/** A finding of one of this decision's checks. */
+export type CheckFinding = PRContentRun["findings"][number] & { check: string };
+
+/** Every finding behind a verdict on the page; a marker's number is its place here. */
+export function pageFindings(matched: MatchedContent): CheckFinding[] {
+  return [...matched.runs].flatMap(([check, run]) =>
+    run.findings.map((finding) => ({ ...finding, check })),
+  );
+}
+
+/** The diff as the page draws it, and where its findings go. */
+export interface PageDiff {
+  parsed: ParsedDiff | null;
+  markingsEnabled: boolean;
+  /** For each of `pageFindings`, its line in the diff or -1; empty without marks. */
+  placement: number[];
+  notices: DiffNotices | null;
+}
+
+export function readPageDiff(
+  detail: PRDetail,
+  matched: MatchedContent,
+  showAll: boolean,
+): PageDiff {
+  const { diff } = matched;
+  const parsed = diff?.diff.state === "ok" ? parseDiff(diff.diff.text) : null;
+  const markingsEnabled = Boolean(
+    detail.decision && diff && !otherCommitWarning(detail, matched),
+  );
+  const findings = pageFindings(matched);
+  const placement = parsed && markingsEnabled ? placeFindings(parsed, findings) : [];
+  return {
+    parsed,
+    markingsEnabled,
+    placement,
+    notices:
+      parsed &&
+      diffNotices(
+        parsed,
+        placement.filter((index) => index >= 0),
+        findings.length,
+        showAll,
+      ),
+  };
+}
+
+/** One warning: as the page says it, and as a confirmation over the page does. */
+export interface PageWarning {
+  page: string;
+  dialog: string;
+}
+
 /**
- * What the page says is missing, cut off or hidden in the title and the diff.
- * A confirmation covers the page, so it repeats these.
+ * Everything the page says is missing, cut off, hidden or not as expected in the
+ * title, the description, the findings, the diff and its commits. The page takes
+ * each of its lines from here and the confirmation repeats them all, so a new
+ * warning goes here and nowhere else.
  */
-export function readingWarnings(detail: PRDetail, matched: MatchedContent): string[] {
+export type PageWarnings = Record<
+  | "changed"
+  | "notLoaded"
+  | "titleHidden"
+  | "titleTruncated"
+  | "bodyHidden"
+  | "bodyTruncated"
+  | "findingsTruncated"
+  | "noInput"
+  | "diffState"
+  | "otherCommit"
+  | "diffHidden"
+  | "diffTruncated"
+  | "diffUnnumbered"
+  | "diffShort",
+  PageWarning | null
+>;
+
+export function pageWarnings(
+  detail: PRDetail,
+  matched: MatchedContent,
+  view: { changed: boolean; diff: PageDiff },
+): PageWarnings {
   const { text, diff } = matched;
-  return [
-    text && textHasHiddenCharacters(text.title) ? TITLE_HIDDEN : null,
-    text?.title_truncated ? TITLE_TRUNCATED : null,
-    notLoadedNotice(matched, " on this page."),
-    diff ? diffStateText(diff.diff.state) : matched.inputLoaded ? NO_INPUT : null,
-    otherCommitWarning(detail, matched),
-    diff?.diff.truncated ? DIFF_TRUNCATED : null,
-  ].filter((line) => line !== null);
+  const { notices } = view.diff;
+  const when = (shown: unknown, page: string | null, dialog = page): PageWarning | null =>
+    shown && page && dialog ? { page, dialog } : null;
+  const heldRuns = (detail.decision?.verdicts ?? [])
+    .filter((verdict) => verdict.kind !== "pass")
+    .map((verdict) => matched.runs.get(verdict.check));
+  return {
+    changed: when(view.changed, changedText(detail, matched)),
+    notLoaded: when(true, notLoadedNotice(matched), notLoadedNotice(matched, " on this page.")),
+    titleHidden: when(
+      text && textHasHiddenCharacters(text.title),
+      "The title has hidden or direction-changing characters.",
+    ),
+    titleTruncated: when(text?.title_truncated, "Title was truncated for display."),
+    bodyHidden: when(
+      text && textHasHiddenCharacters(text.body),
+      "The description has hidden or direction-changing characters.",
+    ),
+    bodyTruncated: when(
+      text?.body_truncated,
+      "Body was truncated for display.",
+      "The description was truncated for display.",
+    ),
+    findingsTruncated: when(
+      heldRuns.some((run) => run?.findings_truncated),
+      "Findings were capped for display at 200 entries.",
+    ),
+    noInput: when(!diff && matched.inputLoaded, "No recorded input for this pull request."),
+    diffState: when(diff, diff && diffStateText(diff.diff.state)),
+    otherCommit: when(diff, otherCommitWarning(detail, matched)),
+    diffHidden: when(
+      notices,
+      notices?.hidden ?? null,
+      notices?.hidden ? `In the diff, ${notices.hidden}` : null,
+    ),
+    diffTruncated: when(
+      diff?.diff.truncated,
+      "The diff was truncated for display at the gate's 1 MiB cap.",
+    ),
+    diffUnnumbered: when(notices, notices?.unnumbered ?? null),
+    diffShort: when(
+      notices,
+      notices?.short ?? null,
+      notices?.short ? `${notices.short} of the diff on this page.` : null,
+    ),
+  };
+}
+
+/** The warnings as a confirmation over the page says them. */
+export function dialogWarnings(warnings: PageWarnings): string[] {
+  return Object.values(warnings).flatMap((warning) => (warning ? [warning.dialog] : []));
+}
+
+/** Says the reader is looking at a commit only when its diff is on the page. */
+function changedText(detail: PRDetail, content: MatchedContent): string | null {
+  const decision = detail.decision;
+  if (!decision) {
+    return null;
+  }
+  const shown = contentIsComplete(content) && content.diff?.head === decision.head_sha;
+  return `This pull request changed while you were reading. ${
+    shown ? "You're now looking at" : "The decision shown is for"
+  } commit ${decision.head_sha.slice(0, 7)}.`;
 }

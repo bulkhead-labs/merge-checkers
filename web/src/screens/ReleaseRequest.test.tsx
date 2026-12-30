@@ -283,7 +283,7 @@ describe("S-258-5 signing panel states and signers", () => {
         session={SESSION}
       />,
     );
-    expect(html).toContain("This request expired. Nothing was released.");
+    expect(html).toContain("This request expired before enough people signed it.");
     expect(html).toContain('href="/prs/acme/app/7"');
     expect(html).toContain("Back to the pull request");
     expect(html).not.toContain(`data-testid="${TEST_IDS.releaseApproveButton}"`);

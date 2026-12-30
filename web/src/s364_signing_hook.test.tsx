@@ -6,7 +6,7 @@
  * on screen, or none.
  */
 import { byTestId, click, miniWindow } from "./testing/miniDom";
-import { FakeGate } from "./testing/gate";
+import { FakeGate, PERSON_ID } from "./testing/gate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiClient, ReleaseRequest } from "./api/client";
 import type { WebAuthnClient } from "./auth/webauthn";
@@ -79,7 +79,9 @@ describe("S-364 the release page keeps its behaviour on the shared signing hook"
     await advance(1_000);
     expect(gate.waiting(PATH)).toHaveLength(1);
     await gate.request(PATH).json({ ...OPEN, status: "expired" });
-    expect(gate.text).toContain("This request expired. Nothing was released.");
+    expect(gate.text).toContain("This request expired before enough people signed it.");
+    // Another request may have released the pull request since.
+    expect(gate.text).not.toContain("Nothing was released");
     expect(signButton()).toBeNull();
     await advance(3_600_000);
     expect(gate.waiting(PATH)).toHaveLength(0);
@@ -131,6 +133,9 @@ describe("S-364 the release page keeps its behaviour on the shared signing hook"
     expect(refusal()).toBe(
       "We couldn't confirm that your signature arrived. We couldn't load the latest state. Use Refresh before you try again.",
     );
+    // The signature may have counted, so nobody signs again until a read says.
+    expect(signButton()?.hasAttribute("disabled")).toBe(true);
+    await gate.request(PATH).json(OPEN);
     expect(signButton()?.hasAttribute("disabled")).toBe(false);
   });
 });
@@ -163,6 +168,7 @@ describe("S-364 the signing hook under a page that opens and closes requests", (
   function Probe(props: Partial<UseReleaseSigningOptions> & { client: ApiClient; webauthn: WebAuthnClient }) {
     signing = useReleaseSigning({
       storage: null,
+      personId: PERSON_ID,
       onUnauthorized: () => {
         signIns += 1;
       },
@@ -315,7 +321,7 @@ describe("S-364 the signing hook under a page that opens and closes requests", (
       {
         name: "no answer",
         answer: () => gate.request(APPROVE, "POST").drop(),
-        outcome: { kind: "failed", message: UNCONFIRMED },
+        outcome: { kind: "unconfirmed", message: UNCONFIRMED },
       },
       {
         name: "401",
@@ -391,6 +397,20 @@ describe("S-364 the signing hook under a page that opens and closes requests", (
       expect(view()).toEqual({ ...IDLE, request: B, busy: true });
       expect(signing.gate.isLocked()).toBe(true);
     });
+  });
+
+  it.each([
+    { name: "the reload after a conflict", fail: () => gate.request(APPROVE, "POST").problem(409, "conflict"), kind: "failed" },
+    { name: "the reload after a lost answer", fail: () => gate.request(APPROVE, "POST").drop(), kind: "unconfirmed" },
+    { name: "the reason for a refusal", fail: () => gate.request(APPROVE, "POST").problem(403, "forbidden"), kind: "failed" },
+  ])("S-364-N2 closing tells the caller at once, without waiting for $name", async ({ fail, kind }) => {
+    await mount();
+    await show(OPEN);
+    const result = await signAndTouch();
+    await fail();
+    expect(result.outcome).toBeUndefined();
+    await reset();
+    expect(result.outcome?.kind).toBe(kind);
   });
 
   describe("S-364-N3 closing during the key prompt", () => {
@@ -543,6 +563,41 @@ describe("S-364 the signing hook under a page that opens and closes requests", (
       expect(gate.prompts.map((prompt) => prompt.digest)).toEqual([B.digest]);
     });
 
+    it("while the result of an earlier signature isn't known", async () => {
+      await mount();
+      await show(OPEN);
+      const first = await signAndTouch();
+      await gate.request(APPROVE, "POST").drop();
+      await gate.request(PATH).problem(500, "internal");
+      expect(first.outcome).toEqual({ kind: "unconfirmed", message: expect.any(String) });
+      // Neither a failed read nor one that shows something else settles it.
+      for (const answer of [
+        () => gate.request(PATH).problem(500, "internal"),
+        () => gate.request(PATH).problem(500, "chain_invalid"),
+        () => gate.request(PATH).json(OTHER),
+      ]) {
+        await answer();
+        expect(signing.unconfirmed).toBe(true);
+        expect((await sign()).outcome).toEqual({ kind: "none" });
+        await reread();
+      }
+      expect(gate.prompts).toHaveLength(1);
+      await gate.request(PATH).json(OPEN);
+      expect(signing.unconfirmed).toBe(false);
+      // Taking it off screen says that the result wasn't known; a new start is clean.
+      await show(B);
+      await signAndTouch();
+      await gate.request(`${B_PATH}/approve`, "POST").drop();
+      await gate.request(B_PATH).drop();
+      let ended: string | null = null;
+      await gate.act(() => (ended = signing.reset()));
+      expect(ended).toBe("unconfirmed");
+      await gate.act(() => (ended = signing.reset()));
+      expect(ended).toBeNull();
+      await show(OPEN);
+      expect(signing.unconfirmed).toBe(false);
+    });
+
     it("on a second click", async () => {
       await mount();
       await show(OPEN);
@@ -571,8 +626,15 @@ describe("S-364 the signing hook under a page that opens and closes requests", (
       expect(signing.busy).toBe(false);
       expect(signing.failure).toEqual(
         status === 409
-          ? { message: "This release request changed. problem conflict", reloaded: "failed" }
-          : { message: "Nothing was released. You're not allowed to release this." },
+          ? {
+              kind: "conflict",
+              message: "This release request changed. problem conflict",
+              reloaded: "failed",
+            }
+          : {
+              kind: "refused",
+              message: "Nothing was released. You're not allowed to release this.",
+            },
       );
     });
 

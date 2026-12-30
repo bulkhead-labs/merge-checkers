@@ -37,7 +37,7 @@ import { TechnicalDetails } from "../components/TechnicalDetails";
 import { TextBlock } from "../components/TextBlock";
 import { matchStarterChange } from "../policy/setup";
 import { personName } from "../lib/prwords";
-import { sameSigning } from "../lib/signing";
+import { failureAfterRead, sameSigning, type SigningFailureLine } from "../lib/signing";
 import { textHasHiddenCharacters } from "../lib/text";
 import { createRefreshGate, LIVE_REQUEST_TIMEOUT_MS, useEvents } from "../lib/useEvents";
 import { usePeopleNames } from "../lib/usePeopleNames";
@@ -710,6 +710,8 @@ export interface ProposalScreenProps {
   error?: string | null;
   notice?: string | null;
   changed?: boolean;
+  /** An answer was lost and the proposal hasn't been read since. */
+  unconfirmed?: boolean;
   inviteState?: ProposalInviteState;
   policyState?: ProposalPolicyState;
   keyContext?: KeyContext;
@@ -731,6 +733,7 @@ export function ProposalScreen({
   error = null,
   notice = null,
   changed = false,
+  unconfirmed = false,
   inviteState = { kind: "idle" },
   policyState = { kind: "idle" },
   keyContext = { kind: "idle" },
@@ -785,6 +788,7 @@ export function ProposalScreen({
           error={error}
           notice={notice}
           changed={changed}
+          unconfirmed={unconfirmed}
           inviteState={inviteState}
           policyState={policyState}
           keyContext={keyContext}
@@ -808,6 +812,7 @@ function LoadedProposal({
   error,
   notice,
   changed,
+  unconfirmed,
   inviteState,
   policyState,
   keyContext,
@@ -825,6 +830,7 @@ function LoadedProposal({
   error: string | null;
   notice: string | null;
   changed: boolean;
+  unconfirmed: boolean;
   inviteState: ProposalInviteState;
   policyState: ProposalPolicyState;
   keyContext: KeyContext;
@@ -984,7 +990,7 @@ function LoadedProposal({
             className="button button-primary"
             data-testid={TEST_IDS.proposalApproveButton}
             onClick={onApprove}
-            disabled={busy || Boolean(approveBlock) || changed}
+            disabled={busy || Boolean(approveBlock) || changed || unconfirmed}
           >
             {busy ? "Waiting for your key…" : "Approve with your key"}
           </button>
@@ -1239,7 +1245,10 @@ export function ProposalPage({
 }: ProposalPageProps) {
   const [view, setView] = useState<ProposalView>({ kind: "loading" });
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<SigningFailureLine | null>(null);
+  // An answer was lost and no read of the proposal has succeeded since: the
+  // signature may have counted, so nobody signs again until one does.
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const [signed, setSigned] = useState(false);
   const [invite, setInvite] = useState<ProposalInviteState>({ kind: "idle" });
   const [policyState, setPolicyState] = useState<ProposalPolicyState>({ kind: "idle" });
@@ -1322,6 +1331,20 @@ export function ProposalPage({
     setView({ kind: "loaded", proposal: next });
   }, []);
 
+  const personId = session.person.person_id;
+  /** Applies a read that signs the same thing, and drops what it makes untrue. */
+  const applyRead = useCallback(
+    (before: Proposal, next: Proposal) => {
+      const signedBy = (proposal: Proposal) =>
+        proposal.approvals.some((approval) => approval.person_id === personId);
+      const settled = next.status !== "pending" || (signedBy(next) && !signedBy(before));
+      applyProposal(next);
+      setUnconfirmed(false);
+      setFailure((line) => failureAfterRead(line, "shown", settled));
+    },
+    [applyProposal, personId],
+  );
+
   const load = useCallback(async () => {
     if (gate.isLocked()) {
       return;
@@ -1336,7 +1359,8 @@ export function ProposalPage({
     refreshNames();
     setView({ kind: "loading" });
     setChanged(false);
-    setError(null);
+    setFailure(null);
+    setUnconfirmed(false);
     setSigned(false);
     setPolicyState({ kind: "idle" });
     try {
@@ -1396,13 +1420,18 @@ export function ProposalPage({
       if (!sameSigning(current, next)) {
         // Never swap what is being signed; keep the old view and block Sign.
         setChanged(true);
+        setFailure((line) => failureAfterRead(line, "changed", false));
         return;
       }
-      applyProposal(next);
+      applyRead(current, next);
     } catch (err) {
-      if (err instanceof FlowError && err.status === 401 && gate.isCurrent(token)) {
+      if (!gate.isCurrent(token)) {
+        return;
+      }
+      if (err instanceof FlowError && err.status === 401) {
         onUnauthorized();
       }
+      setFailure((line) => failureAfterRead(line, "failed", false));
       // Keep the old data on a quiet refresh failure.
     }
   };
@@ -1433,7 +1462,7 @@ export function ProposalPage({
           setChanged(true);
           return "changed";
         }
-        applyProposal(fresh);
+        applyRead(current, fresh);
         await loadPolicy(fresh, seq);
         return "shown";
       } catch (reloadErr) {
@@ -1443,7 +1472,7 @@ export function ProposalPage({
         return "failed";
       }
     },
-    [client, proposalId, onUnauthorized, applyProposal, loadPolicy],
+    [client, proposalId, onUnauthorized, applyRead, loadPolicy],
   );
 
   const onApprove = useCallback(async () => {
@@ -1451,6 +1480,7 @@ export function ProposalPage({
       view.kind !== "loaded" ||
       busy ||
       changed ||
+      unconfirmed ||
       gate.isLocked() ||
       view.proposal.status !== "pending"
     ) {
@@ -1459,36 +1489,38 @@ export function ProposalPage({
     const current = view.proposal;
     gate.lock();
     setBusy(true);
-    setError(null);
+    setFailure(null);
     setSigned(false);
     try {
       const updated = await approveProposalFlow(current, { client, webauthn, storage });
       applyProposal(updated);
       setSigned(true);
     } catch (err) {
-      const failure = classifyProposalApprovalFailure(err);
-      if (failure === "unauthorized") {
+      if (classifyProposalApprovalFailure(err) === "unauthorized") {
         onUnauthorized();
         return;
       }
       const sf = signingFailure(err);
       // Says "the latest state is shown" only once it is.
       const failAndReload = async (message: string) => {
-        setError(message);
-        setError(withReloadResult(message, await reloadAfterFailure(current)));
+        setFailure({ kind: sf.kind, message });
+        const reloaded = await reloadAfterFailure(current);
+        setFailure({ kind: sf.kind, message, reloaded });
       };
       if (sf.kind === "unconfirmed") {
+        setUnconfirmed(true);
         await failAndReload(sf.message);
       } else if (sf.kind === "refused") {
-        setError(
-          `${sf.message} Your account or key is not allowed to approve this proposal. Sign out and sign in with a different key that can approve it.`,
-        );
+        setFailure({
+          kind: sf.kind,
+          message: `${sf.message} Your account or key is not allowed to approve this proposal. Sign out and sign in with a different key that can approve it.`,
+        });
       } else if (sf.kind === "conflict") {
         await failAndReload(`This approval was already submitted (replay refused). ${sf.message}`);
       } else if (sf.kind === "invalid_state") {
         await failAndReload(`This proposal changed or is no longer open. ${sf.message}`);
       } else {
-        setError(sf.message);
+        setFailure({ kind: sf.kind, message: sf.message });
       }
     } finally {
       setBusy(false);
@@ -1498,6 +1530,7 @@ export function ProposalPage({
     view,
     busy,
     changed,
+    unconfirmed,
     client,
     webauthn,
     storage,
@@ -1612,9 +1645,10 @@ export function ProposalPage({
       session={session}
       names={names}
       busy={busy}
-      error={error}
+      error={failure ? withReloadResult(failure.message, failure.reloaded) : null}
       notice={signed && view.kind === "loaded" ? proposalApprovalNotice(view.proposal) : null}
       changed={changed}
+      unconfirmed={unconfirmed}
       inviteState={invite}
       policyState={policyState}
       keyContext={keyContext}

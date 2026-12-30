@@ -85,6 +85,18 @@ export function requestMatchesPage(action: ReleaseAction, detail: PRDetail): boo
   );
 }
 
+/** An expired request can't say whether another one released the pull request. */
+export const REQUEST_EXPIRED = "This request expired before enough people signed it.";
+
+/** True when the request, or a decision the page read, shows that this was released. */
+export function isReleased(request: ReleaseRequest, detail: PRDetail): boolean {
+  return (
+    request.status === "released" ||
+    request.quorum.satisfied ||
+    (detail.decision?.decision_id === request.action.decision && detail.decision.passes === true)
+  );
+}
+
 export interface ReleaseBlock {
   tone: "good" | "warning";
   text: string;
@@ -93,7 +105,8 @@ export interface ReleaseBlock {
 /**
  * Why this request can't be signed from the pull request page any more, or null.
  * The gate decides in any case; this keeps the page from offering a signature
- * that can't count, or that isn't for what is on screen.
+ * that can't count, or that isn't for what is on screen. What was released comes
+ * before what ran out, so no line says that nothing happened when something did.
  */
 export function releaseBlock(
   request: ReleaseRequest,
@@ -106,26 +119,27 @@ export function releaseBlock(
       text: "What your key would sign has changed. Close this and start again.",
     };
   }
-  if (status === "superseded" || !requestMatchesPage(request.action, page.detail)) {
+  const movedOn = status === "superseded" || !requestMatchesPage(request.action, page.detail);
+  if (status === "released" || quorum.satisfied) {
+    const complete = `Release complete: ${quorum.approved_people} of ${quorum.required_people} people approved this exact action.`;
+    return movedOn
+      ? {
+          tone: "warning",
+          text: `${complete} The pull request has changed since. Close this and read what changed.`,
+        }
+      : { tone: "good", text: complete };
+  }
+  if (movedOn) {
     return {
       tone: "warning",
       text: "This pull request changed, so this can't be signed any more. Close this and read what changed.",
     };
   }
-  if (status === "expired") {
-    return {
-      tone: "warning",
-      text: "This request expired. Nothing was released. Close this and start again.",
-    };
-  }
-  if (status === "released" || quorum.satisfied) {
-    return {
-      tone: "good",
-      text: `Release complete: ${quorum.approved_people} of ${quorum.required_people} people approved this exact action.`,
-    };
-  }
-  if (page.detail.decision?.passes === true) {
+  if (isReleased(request, page.detail)) {
     return { tone: "good", text: "This is already released. There's nothing left to sign." };
+  }
+  if (status === "expired") {
+    return { tone: "warning", text: `${REQUEST_EXPIRED} Close this and start again.` };
   }
   if (hasSigned(request, page.personId)) {
     return { tone: "good", text: "You've signed. Waiting for someone else." };

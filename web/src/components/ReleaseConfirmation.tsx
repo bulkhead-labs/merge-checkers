@@ -2,40 +2,40 @@ import type { PRDetail, ReleaseRequest, Session } from "../api/client";
 import { personName } from "../lib/prwords";
 import {
   hasSigned,
+  isReleased,
   releaseActionRows,
   releaseBlock,
   releaseSentence,
+  requestMatchesPage,
 } from "../lib/releasewords";
+import { claimsNothing, type SigningFailureLine } from "../lib/signing";
 import { textHasHiddenCharacters } from "../lib/text";
 import type { LiveFeedStatus } from "../lib/useEvents";
-import type { ReleaseSigningFailure } from "../lib/useReleaseSigning";
 import { KeyConfirmation, type KeyWarning } from "./KeyConfirmation";
 import { LIVE_UNHEALTHY_MESSAGE } from "./LiveStatus";
-import { ProblemBanner } from "./ProblemBanner";
 
 const GATE_CHECKS = "The gate checks again when you sign.";
-
-/** What the reader had on the page when they chose Release. It isn't signed. */
-export interface ReleaseReading {
-  title: string | null;
-  warnings: string[];
-}
 
 export interface ReleaseConfirmationProps {
   request: ReleaseRequest;
   session: Session;
   names: Record<string, string> | null;
-  reading: ReleaseReading;
+  /** The title on the page when the reader chose Release. It isn't signed. */
+  title: string | null;
+  /** What the page warned about then, and warns about now. */
+  pageWarnings: string[];
   /** The pull request as the page last read it. */
   detail: PRDetail;
   /** A reread found that the request would sign something else. */
   changed: boolean;
-  /** How the last reread of the page and the request went. */
+  /** The worse of the page's and the request's last reread. */
   reread: "ok" | "failed" | "chain_invalid";
   live: LiveFeedStatus;
   busy: boolean;
   sending: boolean;
-  failure: ReleaseSigningFailure | null;
+  failure: SigningFailureLine | null;
+  /** An answer was lost and the request hasn't been read since. */
+  unconfirmed: boolean;
   onConfirm: () => void;
   onClose: () => void;
   returnFocus?: () => HTMLElement | null;
@@ -46,7 +46,8 @@ export function ReleaseConfirmation({
   request,
   session,
   names,
-  reading,
+  title,
+  pageWarnings,
   detail,
   changed,
   reread,
@@ -54,6 +55,7 @@ export function ReleaseConfirmation({
   busy,
   sending,
   failure,
+  unconfirmed,
   onConfirm,
   onClose,
   returnFocus,
@@ -71,7 +73,7 @@ export function ReleaseConfirmation({
       ? [{ id: "event-log", tone: "bad" as const, content: LIVE_UNHEALTHY_MESSAGE }]
       : []),
     ...[
-      ...reading.warnings,
+      ...pageWarnings,
       ...(textHasHiddenCharacters(`${action.org}/${action.repo}`)
         ? ["The repository name has hidden or direction-changing characters."]
         : []),
@@ -81,19 +83,23 @@ export function ReleaseConfirmation({
     ].map((content) => ({ id: content, tone: "warning" as const, content })),
   ];
 
-  const notReloaded = failure?.reloaded === "failed";
+  // The page can know of a release or a new decision before the request does.
+  const released = isReleased(request, detail);
+  const outdated =
+    failure !== null &&
+    claimsNothing(failure.kind) &&
+    (released || !requestMatchesPage(action, detail));
+  const notReloaded = failure?.reloaded === "failed" && !released;
+  const error =
+    failure && !outdated
+      ? `${failure.message}${
+          notReloaded
+            ? " We couldn't load the latest state. Close this and use Refresh before you try again."
+            : ""
+        }`
+      : null;
   const message = (
     <>
-      <ProblemBanner
-        message={
-          failure &&
-          `${failure.message}${
-            notReloaded
-              ? " We couldn't load the latest state. Close this and use Refresh before you try again."
-              : ""
-          }`
-        }
-      />
       {block ? (
         <p className={`key-confirmation-block tone-${block.tone}`}>{block.text}</p>
       ) : (
@@ -114,9 +120,9 @@ export function ReleaseConfirmation({
   return (
     <KeyConfirmation
       title={
-        reading.title ? (
+        title ? (
           <>
-            Release “<bdi>{reading.title}</bdi>”?
+            Release “<bdi>{title}</bdi>”?
           </>
         ) : (
           <>
@@ -176,8 +182,19 @@ export function ReleaseConfirmation({
         text: request.display,
         digest: request.digest,
       }}
+      error={error}
       message={message}
-      phase={block ? "blocked" : sending ? "sending" : busy ? "prompt" : "ready"}
+      phase={
+        block
+          ? "blocked"
+          : sending
+            ? "sending"
+            : busy
+              ? "prompt"
+              : unconfirmed
+                ? "blocked"
+                : "ready"
+      }
       actionLabel="Release with your key"
       onConfirm={onConfirm}
       onClose={onClose}

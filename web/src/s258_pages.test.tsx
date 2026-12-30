@@ -322,7 +322,18 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
     expect(textOf(TEST_IDS.errorBanner)).toBe(
       "We couldn't confirm that your signature arrived. We couldn't load the latest state. Use Refresh before you try again.",
     );
+    // It may have counted, so nobody signs again until a read works.
+    expect(signDisabled()).toBe(true);
+    await gate.request(path("a")).problem(500, "internal");
+    expect(signDisabled()).toBe(true);
+    await clickId(page.sign);
+    expect(gate.prompts).toHaveLength(1);
+    await event(page.event);
     await gate.request(path("a")).json(record("a"));
+    expect(signDisabled()).toBe(false);
+    expect(textOf(TEST_IDS.errorBanner)).toBe(
+      "We couldn't confirm that your signature arrived. The latest state is shown.",
+    );
 
     await signAndDrop();
     await gate.request(path("a")).json(record("a", ONE_OF_TWO));
@@ -330,6 +341,26 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
       "We couldn't confirm that your signature arrived. The latest state is shown.",
     );
     expect(gate.text).toContain("1 / 2 people approved");
+    // Nor once a later read has failed: the state on screen may be old by then.
+    await gate.request(path("a")).drop();
+    expect(textOf(TEST_IDS.errorBanner)).toBe("We couldn't confirm that your signature arrived.");
+  });
+
+  it("takes 'Nothing was signed' back once the reader's signature shows", async () => {
+    await openLoaded();
+    await clickId(page.sign);
+    await gate.prompts[0]!.cancel();
+    await gate.request(path("a")).json(record("a"));
+    expect(gate.text).toContain("Nothing was signed.");
+    await event(page.event);
+    await gate.request(path("a")).json(record("a", ONE_OF_TWO));
+    expect(gate.text).toContain("1 / 2 people approved");
+    expect(gate.text).not.toContain("Nothing was signed.");
+    // It is about this attempt, so an older signature doesn't hide it.
+    await clickId(page.sign);
+    await gate.prompts[1]!.cancel();
+    await gate.request(path("a")).json(record("a", ONE_OF_TWO));
+    expect(gate.text).toContain("Nothing was signed.");
   });
 
   it("reloads after both kinds of 409 and is honest when that fails", async () => {
