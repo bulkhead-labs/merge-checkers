@@ -81,6 +81,12 @@ test("S-259-11 unknown setup status and stored invites", async ({ browser }) => 
       const page = await context.newPage();
       await mockSetupStatus(page, 200, { setup_required: false });
       await setStoredInvite(page, OLD_INVITE);
+      // The fragment below only differs from the address already on screen, so
+      // it stays in the same document. The screen reads a fragment when it
+      // mounts and subscribes to later fragment changes only after mount, so
+      // wait until it has rendered and handled the setup answer first, as a
+      // person pasting a link into the address bar would (#358).
+      await expect(page.getByText(CLAIMED)).toBeVisible({ timeout: 15_000 });
       for (const fragment of ["#code=short", "#token=short"]) {
         await page.goto(origin + "/create-organization" + fragment, {
           waitUntil: "domcontentloaded",
