@@ -29,6 +29,27 @@ func DraftReleaseRequested(actor string, p facts.ReleaseRequested) (events.Draft
 	}, nil
 }
 
+// DraftDenyRecorded builds a deny.recorded draft with subject "<repo>#<pr>" and
+// exactly one assertion in the WebAuthnAssertion wire shape.
+func DraftDenyRecorded(actor string, action engine.DenyAction, assertion facts.ReleaseAssertion) (events.Draft, error) {
+	if err := facts.ValidateDenyAction(action); err != nil {
+		return events.Draft{}, err
+	}
+	raw, err := jcs.Marshal(assertion)
+	if err != nil {
+		return events.Draft{}, fmt.Errorf("release: marshal assertion: %w", err)
+	}
+	if _, err := facts.DecodeReleaseAssertion(raw); err != nil {
+		return events.Draft{}, fmt.Errorf("release: assertion: %w", err)
+	}
+	return events.Draft{
+		Type:    facts.TypeDenyRecorded,
+		Actor:   actor,
+		Subject: facts.DenySubject(action.Repo, action.PR),
+		Payload: facts.DenyRecorded{Action: action, Assertions: []json.RawMessage{raw}},
+	}, nil
+}
+
 // DraftReleaseRecorded builds a release.recorded draft with subject
 // decisionID and exactly one assertion in the WebAuthnAssertion wire shape.
 func DraftReleaseRecorded(actor, decisionID string, action engine.ReleaseAction, assertion facts.ReleaseAssertion) (events.Draft, error) {

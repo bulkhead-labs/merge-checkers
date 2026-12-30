@@ -112,6 +112,8 @@ export interface PolicyFormState {
     /** True when the loaded base policy stored aaguids as null/omitted. */
     aaguids_null: boolean;
     request_ttl_seconds: string;
+    /** No editor field yet: kept so saving another edit does not drop it. */
+    denies_required?: number;
   };
 }
 
@@ -306,6 +308,7 @@ export function policyToForm(policy: PolicyDocument): PolicyFormState {
         release.request_ttl_seconds !== undefined && release.request_ttl_seconds !== 0
           ? String(release.request_ttl_seconds)
           : "",
+      denies_required: release.denies_required,
     },
   };
 }
@@ -655,6 +658,9 @@ function buildRelease(form: PolicyFormState, issues: PolicyIssue[]): PolicyRelea
   );
   if (ttl !== undefined && ttl !== 0) {
     release.request_ttl_seconds = ttl;
+  }
+  if (form.release.denies_required) {
+    release.denies_required = form.release.denies_required;
   }
   return release;
 }

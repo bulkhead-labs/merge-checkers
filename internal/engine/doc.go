@@ -6,12 +6,17 @@
 // package, so they cannot disagree about an outcome.
 //
 // Every Go zero value is the strict one: OutcomeHeld, VerdictError,
-// ModeRequired and an incomplete initiator list. Any input Decide cannot
+// ModeRequired, an incomplete initiator list and unknown denies. Any input Decide cannot
 // validate yields OutcomeHeld with Valid false and is never releasable or
 // passing. A release never edits a verdict: Outcome is computed from verdicts
 // alone, and Released is separate. An incomplete initiator list refuses every
 // release with initiators_incomplete unless the policy turns the initiator rule
 // off.
+//
+// A deny is a person's signed no. Denies whose distinct people reach the needed
+// number stop the change whatever the checks say, and only a release that lists
+// them gets past. Outcome stays the checks' answer; Decision.Deny says the
+// rest. A subject whose denies are not known never passes.
 //
 // Signature verification is the caller's job (WebAuthn assertion, nonce
 // single-use and expiry against the verifier's clock). The engine checks the

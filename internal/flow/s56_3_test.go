@@ -246,7 +246,7 @@ func flowDecide(t *testing.T, e *flowEnv, decisionID string) engine.Decision {
 	class := changeclass.Classify(in.Policy, in.Snapshot)
 	return engine.Decide(in.Policy, in.Verdicts, verified.Releases, facts.NewSubject(engine.Key{
 		Org: d.Org, Repo: d.Repo, Head: d.Head, Base: d.Base, BaseRef: d.BaseRef, PolicyHash: d.PolicyHash,
-	}, d.PR, class, in.Snapshot))
+	}, d.PR, class, in.Snapshot, []engine.Deny{}))
 }
 
 func flowSeedPersonPolicy(t *testing.T, e *flowEnv, people []flowKeyPerson, mutate func(*engine.Policy)) engine.Policy {
@@ -712,7 +712,7 @@ func TestS_56_3_SettleArgsUniquenessDiscriminator(t *testing.T) {
 	if got := tags(reflect.TypeOf(signer.SettleRequest{})); !reflect.DeepEqual(got, wantTarget) {
 		t.Errorf("signer.SettleRequest tags = %v, want %v", got, wantTarget)
 	}
-	wantArgs := append(append([]string(nil), wantTarget...), "passes")
+	wantArgs := append(append([]string(nil), wantTarget...), "passes", "trigger,omitempty")
 	if got := tags(reflect.TypeOf(flow.SettleArgs{})); !reflect.DeepEqual(got, wantArgs) {
 		t.Errorf("SettleArgs tags = %v, want %v", got, wantArgs)
 	}

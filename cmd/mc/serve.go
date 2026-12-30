@@ -264,6 +264,7 @@ func serveWorkers(flowSvc *flow.Service, sweeper *proposals.Sweeper, watcher *wa
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &flow.OpenWorker{Svc: flowSvc})
 	river.AddWorker(workers, &flow.CombineWorker{Svc: flowSvc})
+	river.AddWorker(workers, &flow.DenyApplyWorker{Svc: flowSvc})
 	river.AddWorker(workers, &flow.SettleWorker{Svc: flowSvc})
 	river.AddWorker(workers, &flow.SweepWorker{Svc: flowSvc})
 	river.AddWorker(workers, &proposals.SweepWorker{Svc: sweeper})

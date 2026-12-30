@@ -52,7 +52,9 @@
       "pr": 7,
       "class": "ordinary",
       "initiators": null,
-      "initiators_complete": true
+      "initiators_complete": true,
+      "denies": null,
+      "denies_known": true
     },
     "verdicts": [
       {
@@ -117,6 +119,7 @@
     ],
     "releasable": true,
     "released": false,
-    "releases": []
+    "releases": [],
+    "deny": "none"
   }
 }

@@ -164,3 +164,28 @@ JOIN public.events e ON e.org_id = r.org_id AND e.seq = r.seq
 WHERE r.org_id = $1
   AND r.check_id = $2::text
   AND e.at >= $3::timestamptz;
+
+-- name: LastPostOnCommit :one
+-- The last thing the signer wrote about the GitHub check on one commit and base
+-- branch, a success it was about to post or a post GitHub accepted, since the
+-- org's first deny. Without a deny there is no row.
+SELECT d.decision_id, ss.type, ss.seq
+FROM public.decisions d
+JOIN public.events ss ON ss.org_id = d.org_id AND ss.type IN ('signer.settled', 'signer.posting')
+    AND ss.subject = d.decision_id AND ss.writer = 'mc_signer'
+WHERE d.org_id = $1 AND lower(d.repo) = lower(sqlc.arg(repo)::text) AND d.head_sha = $2 AND d.base_ref = $3
+  AND ss.seq > (SELECT min(fd.seq) FROM public.events fd WHERE fd.org_id = $1 AND fd.type = 'deny.recorded')
+ORDER BY ss.seq DESC
+LIMIT 1;
+
+-- name: ListDecisionsOnCommit :many
+SELECT org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
+       class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq, base_ref
+FROM public.decisions
+WHERE org_id = $1 AND lower(repo) = lower($2::text) AND head_sha = $3
+ORDER BY recorded_seq DESC NULLS LAST, decision_id;
+
+-- name: ListHeadsDecidedForPR :many
+SELECT DISTINCT head_sha FROM public.decisions
+WHERE org_id = $1 AND lower(repo) = lower(sqlc.arg(repo)::text) AND pr = $2
+ORDER BY head_sha;

@@ -251,7 +251,7 @@ func TestS_49_3_NewPushPastInitiatorCap(t *testing.T) {
 	if keyB.PolicyHash != engine.HashPolicy(policy) || engine.DecisionID(keyB) != idB {
 		t.Errorf("decision key for head B does not match decision.opened subject")
 	}
-	subj := facts.NewSubject(keyB, int64(pr), engine.ClassOrdinary, snap)
+	subj := facts.NewSubject(keyB, int64(pr), engine.ClassOrdinary, snap, []engine.Deny{})
 	if subj.InitiatorsComplete {
 		t.Error("subject built from head B snapshot has InitiatorsComplete=true, want false")
 	}

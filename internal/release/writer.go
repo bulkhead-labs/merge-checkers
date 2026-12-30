@@ -62,6 +62,33 @@ func (w *Writer) AppendReleaseRequested(ctx context.Context, tx pgx.Tx, org, act
 	return w.appendOne(ctx, tx, org, draft)
 }
 
+// AppendDenyRecorded appends deny.recorded at at (the signing time) and then
+// verifies it exactly as every later reader will. A deny that does not verify is
+// an error for every decision it covers, so one must never be committed: on an
+// error the caller must roll tx back. The matching credential.asserted must
+// already be in tx.
+func (w *Writer) AppendDenyRecorded(ctx context.Context, tx pgx.Tx, org, actor string, action engine.DenyAction, assertion facts.ReleaseAssertion, at time.Time) (events.Event, error) {
+	if at.IsZero() {
+		return events.Event{}, errors.New("release: deny.recorded event time is required")
+	}
+	if action.Org != org {
+		return events.Event{}, errors.New("release: deny.recorded action org does not match event org")
+	}
+	draft, err := DraftDenyRecorded(actor, action, assertion)
+	if err != nil {
+		return events.Event{}, err
+	}
+	draft.At = at.UTC().Truncate(time.Microsecond)
+	ev, err := w.appendOne(ctx, tx, org, draft)
+	if err != nil {
+		return events.Event{}, err
+	}
+	if _, err := LoadDenies(ctx, tx, org, action.Repo, action.Head, ev.Seq+1); err != nil {
+		return events.Event{}, fmt.Errorf("release: deny.recorded does not verify: %w", err)
+	}
+	return ev, nil
+}
+
 // AppendReleaseRecorded validates the action binding and one assertion, and
 // appends release.recorded at at (the signing time signed_at).
 func (w *Writer) AppendReleaseRecorded(ctx context.Context, tx pgx.Tx, org, actor, decisionID string, action engine.ReleaseAction, assertion facts.ReleaseAssertion, at time.Time) (events.Event, error) {

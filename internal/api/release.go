@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 	"unicode"
@@ -218,7 +219,15 @@ func (s *Service) CreateReleaseRequest(ctx context.Context, p Principal, decisio
 		return apigen.ReleaseRequest{}, false, ErrChainInvalid
 	}
 	class := changeclass.Classify(in.Policy, in.Snapshot)
-	subject := facts.NewSubject(key, row.Pr, class, in.Snapshot)
+	denies, err := loadDenies(ctx, tx, p.Org, row.Repo, row.HeadSha, math.MaxInt64)
+	if err != nil {
+		return apigen.ReleaseRequest{}, false, err
+	}
+	if engine.DeniesStop(denies) {
+		// A new request can't list the denies yet, so it could never count.
+		return apigen.ReleaseRequest{}, false, ErrInvalidState
+	}
+	subject := facts.NewSubject(key, row.Pr, class, in.Snapshot, denies)
 	d := engine.Decide(in.Policy, in.Verdicts, verified.Releases, subject)
 	if !d.Valid || !d.Releasable || d.Passes() {
 		return apigen.ReleaseRequest{}, false, ErrInvalidState
@@ -259,6 +268,7 @@ func (s *Service) CreateReleaseRequest(ctx context.Context, p Principal, decisio
 				snapshot:   in.Snapshot,
 				verdicts:   in.Verdicts,
 				verified:   verified,
+				denies:     denies,
 				now:        now,
 				superseded: false,
 			})
@@ -302,6 +312,7 @@ func (s *Service) CreateReleaseRequest(ctx context.Context, p Principal, decisio
 		snapshot:   in.Snapshot,
 		verdicts:   in.Verdicts,
 		verified:   verified,
+		denies:     denies,
 		now:        now,
 		superseded: false,
 	})
@@ -398,6 +409,10 @@ func (s *Service) loadReleaseRequestViewTx(ctx context.Context, tx pgx.Tx, org, 
 	if verifyNow.Unix() > action.Expires {
 		verifyNow = time.Unix(action.Expires, 0).UTC()
 	}
+	denies, err := loadDenies(ctx, tx, org, action.Repo, action.Head, math.MaxInt64)
+	if err != nil {
+		return apigen.ReleaseRequest{}, err
+	}
 
 	if superseded {
 		policy, err := facts.PolicyByHash(ctx, tx, org, action.PolicyHash)
@@ -464,6 +479,7 @@ func (s *Service) loadReleaseRequestViewTx(ctx context.Context, tx pgx.Tx, org, 
 			snapshot:   historicalSnap,
 			verdicts:   verdicts,
 			verified:   verified,
+			denies:     denies,
 			now:        now,
 			superseded: true,
 		})
@@ -497,6 +513,7 @@ func (s *Service) loadReleaseRequestViewTx(ctx context.Context, tx pgx.Tx, org, 
 		snapshot:   in.Snapshot,
 		verdicts:   in.Verdicts,
 		verified:   verified,
+		denies:     denies,
 		now:        now,
 		superseded: false,
 	})
@@ -537,6 +554,7 @@ type releaseViewInput struct {
 	snapshot   facts.PRSnapshot
 	verdicts   []engine.Verdict
 	verified   release.Verified
+	denies     []engine.Deny
 	now        time.Time
 	superseded bool
 }
@@ -555,7 +573,7 @@ func buildReleaseRequestView(in releaseViewInput) (apigen.ReleaseRequest, error)
 		PolicyHash: in.action.PolicyHash,
 	}
 	class := changeclass.Classify(in.policy, in.snapshot)
-	subject := facts.NewSubject(key, in.action.PR, class, in.snapshot)
+	subject := facts.NewSubject(key, in.action.PR, class, in.snapshot, in.denies)
 	d := engine.Decide(in.policy, in.verdicts, in.verified.Releases, subject)
 	approvedPeople := 0
 	satisfied := false
@@ -787,7 +805,14 @@ func loadReleaseContext(ctx context.Context, tx pgx.Tx, org string, action engin
 		return releaseContext{}, ErrChainInvalid
 	}
 	class := changeclass.Classify(in.Policy, in.Snapshot)
-	subject := facts.NewSubject(key, action.PR, class, in.Snapshot)
+	denies, err := loadDenies(ctx, tx, org, action.Repo, action.Head, math.MaxInt64)
+	if err != nil {
+		return releaseContext{}, err
+	}
+	if engine.DeniesStop(denies) {
+		return releaseContext{}, ErrInvalidState
+	}
+	subject := facts.NewSubject(key, action.PR, class, in.Snapshot, denies)
 	d := engine.Decide(in.Policy, in.Verdicts, verified.Releases, subject)
 	if !d.Valid || !d.Releasable || d.Passes() {
 		return releaseContext{}, ErrInvalidState

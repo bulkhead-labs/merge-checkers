@@ -87,6 +87,11 @@ func LatestSnapshotWithSeq(ctx context.Context, tx pgx.Tx, org, repo string, pr 
 // SnapshotBefore loads and verifies the pr.snapshot that was the latest one
 // for (repo, pr) when the event at seq was appended.
 func SnapshotBefore(ctx context.Context, tx pgx.Tx, org, repo string, pr, seq int64) (PRSnapshot, error) {
+	snap, _, err := snapshotBeforeWithSeq(ctx, tx, org, repo, pr, seq)
+	return snap, err
+}
+
+func snapshotBeforeWithSeq(ctx context.Context, tx pgx.Tx, org, repo string, pr, seq int64) (PRSnapshot, int64, error) {
 	snapSubject := fmt.Sprintf("%s#%d", repo, pr)
 	row, err := queries.New(tx).LatestEventByTypeSubjectBefore(ctx, queries.LatestEventByTypeSubjectBeforeParams{
 		OrgID:   org,
@@ -96,11 +101,12 @@ func SnapshotBefore(ctx context.Context, tx pgx.Tx, org, repo string, pr, seq in
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return PRSnapshot{}, fmt.Errorf("pr.snapshot %q before seq %d: %w", snapSubject, seq, ErrNotFound)
+			return PRSnapshot{}, 0, fmt.Errorf("pr.snapshot %q before seq %d: %w", snapSubject, seq, ErrNotFound)
 		}
-		return PRSnapshot{}, fmt.Errorf("facts: load pr.snapshot before seq %d: %w", seq, err)
+		return PRSnapshot{}, 0, fmt.Errorf("facts: load pr.snapshot before seq %d: %w", seq, err)
 	}
-	return decodeSnapshotRow(row, org, repo, pr)
+	snap, err := decodeSnapshotRow(row, org, repo, pr)
+	return snap, row.Seq, err
 }
 
 // SnapshotAtSeq loads and verifies the exact pr.snapshot event at seq for
@@ -747,7 +753,13 @@ func validateRunRecorded(r RunRecorded) error {
 // payload.
 func DecodeDecisionRecorded(body []byte) (DecisionRecorded, error) {
 	var d DecisionRecorded
-	if err := decodePayload(body, []string{"decision_id", "class", "outcome", "valid", "complete", "passes", "reasons"}, &d); err != nil {
+	required := []string{"decision_id", "class", "outcome", "valid", "complete", "passes", "reasons"}
+	if err := decodePayloadWithOptional(body, required, []string{"deny"}, &d, func(obj map[string]any) error {
+		if v, ok := obj["deny"]; ok && v != DecisionDenyStops && v != DecisionDenyOverruled {
+			return errors.New("deny must be stops or overruled when present")
+		}
+		return nil
+	}); err != nil {
 		return DecisionRecorded{}, err
 	}
 	if err := validateDecisionRecorded(d); err != nil {
@@ -776,6 +788,9 @@ func validateDecisionRecorded(d DecisionRecorded) error {
 	}
 	if d.Passes && (!d.Valid || !d.Complete) {
 		return errors.New("passes requires a valid, complete approved or released held/pending decision")
+	}
+	if (d.Deny == DecisionDenyStops && d.Passes) || (d.Deny == DecisionDenyOverruled && !d.Passes) {
+		return errors.New("deny does not match passes")
 	}
 	return nil
 }

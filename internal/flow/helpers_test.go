@@ -67,6 +67,7 @@ type flowOptions struct {
 	maxRetryDelay     time.Duration
 	sweepPhaseTimeout time.Duration
 	appMaxConns       int32
+	wrapGitHub        func(http.Handler) http.Handler
 }
 
 type flowEnv struct {
@@ -135,7 +136,12 @@ func newEnv(t *testing.T, opts flowOptions) *flowEnv {
 		opts.clock = time.Now
 	}
 	db := pgtest.NewDB(t)
-	fake := ghfaketest.Start(t)
+	var fake *ghfaketest.Env
+	if opts.wrapGitHub != nil {
+		fake = ghfaketest.StartWithHandler(t, ghfake.Config{}, opts.wrapGitHub)
+	} else {
+		fake = ghfaketest.Start(t)
+	}
 	fake.CreateOrg(t, "acme")
 	fake.CreateRepo(t, "acme", "app", true)
 	alice, aliceTok := fake.User(t, "alice")
@@ -351,6 +357,7 @@ func (e *flowEnv) startQueues(clock func() time.Time) {
 	serveWorkers := river.NewWorkers()
 	river.AddWorker(serveWorkers, &flow.OpenWorker{Svc: e.flowSvc})
 	river.AddWorker(serveWorkers, &flow.CombineWorker{Svc: e.flowSvc})
+	river.AddWorker(serveWorkers, &flow.DenyApplyWorker{Svc: e.flowSvc})
 	river.AddWorker(serveWorkers, &flow.SettleWorker{Svc: e.flowSvc})
 	river.AddWorker(serveWorkers, &flow.SweepWorker{Svc: e.flowSvc})
 	river.AddWorker(serveWorkers, &checkrun.RescueOnlyWorker{})

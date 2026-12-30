@@ -36,6 +36,7 @@ const (
 	PurposeRelease  = "release"
 	PurposeProposal = "proposal"
 	PurposeRevoke   = "revoke"
+	PurposeDeny     = "deny"
 )
 
 // GateRPConfigured is the payload of gate.rp_configured. Subject is the rp_id.

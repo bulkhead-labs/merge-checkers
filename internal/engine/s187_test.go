@@ -34,7 +34,7 @@ func TestS1879_LegacyKeyNeverPasses(t *testing.T) {
 	if got := DecisionID(key); got != oldID {
 		t.Fatalf("legacy DecisionID = %s, want %s", got, oldID)
 	}
-	s := Subject{Key: key, PR: 7, Class: ClassOrdinary, InitiatorsComplete: true}
+	s := Subject{Key: key, PR: 7, Class: ClassOrdinary, InitiatorsComplete: true, DeniesKnown: true}
 	v := Verdict{Check: "secrets", Decision: oldID, Kind: VerdictPass, At: 10, Run: "run"}
 	d := Decide(p, []Verdict{v}, nil, s)
 	if d.Valid || d.Passes() || !hasReason(d.Reasons, "invalid_input") {
@@ -76,11 +76,11 @@ func TestS1879_LegacyKeyNeverPasses(t *testing.T) {
 
 	// A release signed for one base_ref never counts for another base_ref on
 	// the same head/base SHA.
-	sMain := Subject{Key: mainKey, PR: 7, Class: ClassOrdinary, InitiatorsComplete: true}
+	sMain := Subject{Key: mainKey, PR: 7, Class: ClassOrdinary, InitiatorsComplete: true, DeniesKnown: true}
 	vDeny := Verdict{Check: "secrets", Decision: DecisionID(mainKey), Kind: VerdictDeny, At: 10, Run: "run"}
 	testsMain := Verdict{Check: "tests", Decision: DecisionID(mainKey), Kind: VerdictPass, At: 10, Run: "run-tests"}
 	actMain := testAction(sMain, "nonce-main", 300)
-	sDev := Subject{Key: devKey, PR: 7, Class: ClassOrdinary, InitiatorsComplete: true}
+	sDev := Subject{Key: devKey, PR: 7, Class: ClassOrdinary, InitiatorsComplete: true, DeniesKnown: true}
 	vDev := Verdict{Check: "secrets", Decision: DecisionID(devKey), Kind: VerdictDeny, At: 10, Run: "run"}
 	testsDev := Verdict{Check: "tests", Decision: DecisionID(devKey), Kind: VerdictPass, At: 10, Run: "run-tests"}
 	actDev := testAction(sDev, "nonce-dev", 300)
@@ -118,7 +118,7 @@ func TestS18710_UnencodableBaseRefIsHeldWithReason(t *testing.T) {
 		}
 		id := DecisionID(key)
 		v := Verdict{Check: "tests", Decision: id, Kind: VerdictPass, At: 10, Run: "run"}
-		d := Decide(p, []Verdict{v}, nil, Subject{Key: key, PR: 1, Class: ClassOrdinary})
+		d := Decide(p, []Verdict{v}, nil, Subject{Key: key, PR: 1, Class: ClassOrdinary, DeniesKnown: true})
 		if encodable {
 			if !d.Valid || !d.Passes() {
 				t.Errorf("encodable base_ref %q decision = valid:%v passes:%v reasons:%v", baseRef, d.Valid, d.Passes(), d.Reasons)

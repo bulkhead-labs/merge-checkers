@@ -138,7 +138,7 @@ func (b *s57Base) verifyAndDecide() (engine.Decision, []engine.Release, error) {
 		return engine.Decision{}, nil, err
 	}
 	class := changeclass.Classify(in.Policy, in.Snapshot)
-	subject := facts.NewSubject(b.key, 1, class, in.Snapshot)
+	subject := facts.NewSubject(b.key, 1, class, in.Snapshot, []engine.Deny{})
 	return engine.Decide(in.Policy, in.Verdicts, releases, subject), releases, nil
 }
 

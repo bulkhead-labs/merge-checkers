@@ -54,6 +54,9 @@ func ValidateReleaseAction(a engine.ReleaseAction) error {
 	if a.Expires < 1 || a.Expires > MaxSafeInteger {
 		return errors.New("expires is out of range")
 	}
+	if _, ok := engine.ParseOverrules(a.Overrules); !ok {
+		return errors.New("overrules must be sorted, unique deny ids joined by commas")
+	}
 	if _, err := a.Digest(); err != nil {
 		return fmt.Errorf("action digest cannot be computed: %v", err)
 	}

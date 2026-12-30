@@ -116,7 +116,7 @@ func TestS1879_OldEventsReplayAndVerifyButNeverPass(t *testing.T) {
 		t.Errorf("old decision key = %+v id=%s", opened.Key, engine.DecisionID(opened.Key))
 	}
 	// Old decisions never pass.
-	subj := facts.NewSubject(oldKey, 1, engine.ClassOrdinary, snap)
+	subj := facts.NewSubject(oldKey, 1, engine.ClassOrdinary, snap, []engine.Deny{})
 	v := engine.Verdict{Check: "review", Decision: oldID, Kind: engine.VerdictPass, At: 1, Run: "run"}
 	d := engine.Decide(p, []engine.Verdict{v}, nil, subj)
 	if d.Valid || d.Passes() {

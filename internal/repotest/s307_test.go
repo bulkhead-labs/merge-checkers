@@ -44,6 +44,10 @@ func s307StrictType(typ string) any {
 		return &facts.ReleaseRequested{}
 	case facts.TypeReleaseRecorded:
 		return &facts.ReleaseRecorded{}
+	case facts.TypeDenyRecorded:
+		return &facts.DenyRecorded{}
+	case facts.TypeSignerPosting:
+		return &facts.PostingFact{}
 	case facts.TypeSignerSettled:
 		return &facts.SettledFact{}
 	case facts.TypeAPITokenIssued:

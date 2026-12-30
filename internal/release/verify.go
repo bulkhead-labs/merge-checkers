@@ -3,6 +3,7 @@ package release
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -34,6 +35,7 @@ type Verified struct {
 type releaseGroup struct {
 	action engine.ReleaseAction
 	sigs   []engine.Signature
+	keep   bool
 }
 
 // Verify turns release.recorded facts into engine releases with verified
@@ -48,6 +50,20 @@ type releaseGroup struct {
 // poisons other actions for the same decision. Every verifier or fact error
 // fails closed.
 func Verify(ctx context.Context, tx pgx.Tx, org, decisionID string, records []facts.ReleaseRecord, now time.Time) (Verified, error) {
+	return verifyReleases(ctx, tx, org, decisionID, records, now, 0)
+}
+
+// VerifyCounted is Verify for a decision that is recorded as passing at passSeq
+// (0 means it is not). Releases recorded before that are judged as they stood
+// then, because that pass already counted them: an action that expired, a key
+// that was revoked or a GitHub account that was linked again since does not undo
+// them. Every other release is judged as of now, so a key revoked before the
+// pass was recorded never helps a decision to pass.
+func VerifyCounted(ctx context.Context, tx pgx.Tx, org, decisionID string, records []facts.ReleaseRecord, now time.Time, passSeq int64) (Verified, error) {
+	return verifyReleases(ctx, tx, org, decisionID, records, now, passSeq)
+}
+
+func verifyReleases(ctx context.Context, tx pgx.Tx, org, decisionID string, records []facts.ReleaseRecord, now time.Time, passSeq int64) (Verified, error) {
 	if len(records) == 0 {
 		return Verified{Releases: []engine.Release{}, Approvals: []Approval{}}, nil
 	}
@@ -74,12 +90,27 @@ func Verify(ctx context.Context, tx pgx.Tx, org, decisionID string, records []fa
 			index[action] = gi
 			groups = append(groups, &releaseGroup{action: action})
 		}
+		var countedAt int64
+		if rec.Seq < passSeq {
+			countedAt = passSeq
+		}
+		keep := countedAt != 0 || now.Unix() <= action.Expires
+		groups[gi].keep = groups[gi].keep || keep
 		for i, raw := range rec.Assertions {
-			sig, err := verifyAssertion(ctx, tx, org, decisionID, rp, action, digest, rec.At, raw)
+			decoded, err := facts.DecodeReleaseAssertion(raw)
 			if err != nil {
 				return Verified{}, fmt.Errorf("verify releases: seq %d assertion %d: %w", rec.Seq, i, err)
 			}
-			groups[gi].sigs = append(groups[gi].sigs, sig)
+			sig, err := verifyAssertion(ctx, tx, org, rp, signedAssertion{
+				assertion: decoded, purpose: facts.PurposeRelease, action: decisionID,
+				nonce: action.Nonce, digest: digest, signedAt: rec.At, countedAt: countedAt,
+			})
+			if err != nil {
+				return Verified{}, fmt.Errorf("verify releases: seq %d assertion %d: %w", rec.Seq, i, err)
+			}
+			if keep {
+				groups[gi].sigs = append(groups[gi].sigs, sig)
+			}
 			approvals = append(approvals, Approval{
 				PersonID:     sig.Person,
 				CredentialID: sig.Credential,
@@ -90,9 +121,8 @@ func Verify(ctx context.Context, tx pgx.Tx, org, decisionID string, records []fa
 		}
 	}
 	out := make([]engine.Release, 0, len(groups))
-	nowUnix := now.Unix()
 	for _, g := range groups {
-		if nowUnix > g.action.Expires {
+		if !g.keep {
 			continue
 		}
 		out = append(out, engine.Release{Action: g.action, Signatures: g.sigs})
@@ -100,11 +130,25 @@ func Verify(ctx context.Context, tx pgx.Tx, org, decisionID string, records []fa
 	return Verified{Releases: out, Approvals: approvals}, nil
 }
 
-func verifyAssertion(ctx context.Context, tx pgx.Tx, org, decisionID string, rp facts.GateRPConfigured, action engine.ReleaseAction, digest [32]byte, signedAt time.Time, raw []byte) (engine.Signature, error) {
-	decoded, err := facts.DecodeReleaseAssertion(raw)
-	if err != nil {
-		return engine.Signature{}, err
-	}
+// signedAssertion is one stored assertion and what it must have signed.
+// purpose, action and nonce name its single credential.asserted entry. seq is
+// set only for a deny: it is the deny.recorded event, and the key and person
+// facts are then judged as they were at that event. countedAt is set only for a
+// release that a recorded pass already counted: it is the seq of that pass, and
+// the key and GitHub link are judged as they were then.
+type signedAssertion struct {
+	assertion facts.ReleaseAssertion
+	purpose   string
+	action    string
+	nonce     string
+	digest    [32]byte
+	signedAt  time.Time
+	seq       int64
+	countedAt int64
+}
+
+func verifyAssertion(ctx context.Context, tx pgx.Tx, org string, rp facts.GateRPConfigured, in signedAssertion) (engine.Signature, error) {
+	decoded := in.assertion
 	credID, err := facts.DecodeCanonicalBase64URL(decoded.CredentialID, 1, 1023)
 	if err != nil {
 		return engine.Signature{}, fmt.Errorf("credential_id %w", err)
@@ -113,16 +157,34 @@ func verifyAssertion(ctx context.Context, tx pgx.Tx, org, decisionID string, rp 
 	if err != nil {
 		return engine.Signature{}, fmt.Errorf("load credential state: %w", err)
 	}
-	if state.Revoked {
+	if in.seq == 0 && state.Revoked && (in.countedAt == 0 || state.RevokedSeq < in.countedAt) {
 		return engine.Signature{}, fmt.Errorf("credential was revoked before settle")
+	}
+	if in.seq != 0 && state.Revoked && state.RevokedSeq <= in.seq {
+		return engine.Signature{}, fmt.Errorf("credential was revoked before signing")
 	}
 	enrolled := state.Enrolled
 	if _, err := facts.LatestPersonAdded(ctx, tx, org, enrolled.PersonID); err != nil {
 		return engine.Signature{}, fmt.Errorf("load person: %w", err)
 	}
-	link, err := facts.LatestPersonLink(ctx, tx, org, enrolled.PersonID)
-	if err != nil {
-		return engine.Signature{}, fmt.Errorf("load person link: %w", err)
+	// The GitHub link feeds the initiator rule, which a deny does not have.
+	var link facts.PersonGitHubLinked
+	if in.seq == 0 {
+		before := int64(math.MaxInt64)
+		if in.countedAt != 0 {
+			before = in.countedAt
+		}
+		if link, err = facts.PersonLinkBefore(ctx, tx, org, enrolled.PersonID, before); err != nil {
+			return engine.Signature{}, fmt.Errorf("load person link: %w", err)
+		}
+	} else {
+		removed, err := facts.PersonRemovedBefore(ctx, tx, org, enrolled.PersonID, in.seq)
+		if err != nil {
+			return engine.Signature{}, err
+		}
+		if removed {
+			return engine.Signature{}, fmt.Errorf("person was removed before signing")
+		}
 	}
 	publicKey, err := facts.DecodeCanonicalBase64URL(enrolled.PublicKey, 1, 1024)
 	if err != nil {
@@ -138,7 +200,7 @@ func verifyAssertion(ctx context.Context, tx pgx.Tx, org, decisionID string, rp 
 	prev := uint32(0)
 	for _, entry := range state.Assertions {
 		p := entry.Payload
-		if p.Nonce == action.Nonce && p.Purpose == facts.PurposeRelease && p.Action == decisionID {
+		if p.Nonce == in.nonce && p.Purpose == in.purpose && p.Action == in.action {
 			matches++
 			if matches == 1 {
 				baseline = prev
@@ -148,10 +210,13 @@ func verifyAssertion(ctx context.Context, tx pgx.Tx, org, decisionID string, rp 
 		prev = uint32(p.SignCount)
 	}
 	if matches == 0 {
-		return engine.Signature{}, fmt.Errorf("no matching credential.asserted entry for nonce and decision")
+		return engine.Signature{}, fmt.Errorf("no matching credential.asserted entry for nonce and action")
 	}
 	if matches > 1 {
-		return engine.Signature{}, fmt.Errorf("more than one credential.asserted entry matches nonce and decision")
+		return engine.Signature{}, fmt.Errorf("more than one credential.asserted entry matches nonce and action")
+	}
+	if in.seq != 0 && match.Seq >= in.seq {
+		return engine.Signature{}, fmt.Errorf("credential.asserted entry is not before the event it belongs to")
 	}
 
 	authData, err := facts.DecodeCanonicalBase64URL(decoded.AuthenticatorData, 1, 4096)
@@ -184,7 +249,7 @@ func verifyAssertion(ctx context.Context, tx pgx.Tx, org, decisionID string, rp 
 	expect := webauthn.Expect{
 		RPID:      rp.RPID,
 		Origin:    rp.Origin,
-		Challenge: digest,
+		Challenge: in.digest,
 	}
 	assertion := webauthn.Assertion{
 		CredentialID:      credID,
@@ -208,11 +273,11 @@ func verifyAssertion(ctx context.Context, tx pgx.Tx, org, decisionID string, rp 
 		Person:         enrolled.PersonID,
 		GitHubID:       link.GitHubID,
 		Credential:     enrolled.CredentialID,
-		Digest:         digest,
+		Digest:         in.digest,
 		UserVerified:   res.UserVerified,
 		BackupEligible: res.BackupEligible,
 		AAGUID:         enrolled.AAGUID,
 		UsableAfter:    enrolled.UsableAfter,
-		SignedAt:       signedAt.Unix(),
+		SignedAt:       in.signedAt.Unix(),
 	}, nil
 }

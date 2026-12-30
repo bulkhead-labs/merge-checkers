@@ -119,13 +119,14 @@ people query are projections written in the same transaction.
 ### Facts the flow reads
 
 - **Decision facts:** `pr.snapshot` and `pr.input` carry `base_ref` (omitted on legacy rows without it); the decision key and signed release action carry `base_ref` (omitted when empty on legacy events so old ids/digests verify, while `engine.Decide` rejects empty `base_ref` so old decisions never pass). `policy.version`, `pr.snapshot`, `pr.input`,
-  `decision.opened`, `decision.recorded`, `release.requested` and
-  `release.recorded` are written by `mc_app`; `run.recorded` and
+  `decision.opened`, `decision.recorded`, `release.requested`,
+  `release.recorded` and `deny.recorded` are written by `mc_app`; `run.recorded` and
   `verdict.recorded` are written by `mc_worker` for normal checks (the serve
   recovery sweep still records `run_lost` rows as `mc_app`; legacy `mc_app`
-  rows stay valid for both); `signer.settled` is written by `mc_signer`. The
-  signer reads only the policy, snapshot, verdicts and releases;
-  `release.requested` and the flow facts are app-only and documented under
+  rows stay valid for both); `signer.settled` and `signer.posting` are written by `mc_signer`. The
+  signer reads the policy, snapshot, verdicts, releases and denies, and, to judge
+  a success already on GitHub again, `decision.opened` and `decision.recorded`;
+  `release.requested` and the other flow facts are app-only and documented under
   "App-written facts the signer does not read". `release.requested` projects into `release_requests` (migration
   `00017_release_requests.sql`) in the same transaction and `events.Replay`
   rebuilds it byte for byte; `mc_signer` has SELECT only. The envelope, exact payload fields and
@@ -138,6 +139,9 @@ people query are projections written in the same transaction.
   the expected writer; any failure is an error, never a skip. The signer never
   reads `pr.input`; ingest and reconcile validate it through the same strict
   loader. A settle does not walk the whole chain (`mc audit verify` does).
+  Migration `00025_deny_purpose.sql` adds the indexes that find a denied PR's
+  events and decisions by commit: `events(org_id, type, lower(subject))` and
+  `decisions(org_id, head_sha)`.
 
 ### Entities
 
@@ -152,6 +156,7 @@ people query are projections written in the same transaction.
 | verdict | pass, deny, grey or error, with findings tied to diff lines |
 | decision | the combined outcome for (org, repo, head, base, base branch, policy), unique per key; recorded once when complete or held |
 | release | key signatures releasing one decision for one commit |
+| deny | one key signature stopping a pull request, with the reason; read from the log, no table of its own |
 | blob | content-addressed bytes in `blobs` (SHA-256 checked in the database, insert-only); Postgres in v0.1, S3 later behind `blob.Store` |
 
 ### Packages

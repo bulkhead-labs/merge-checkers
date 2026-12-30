@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
@@ -75,7 +76,23 @@ func (s *Service) combine(ctx context.Context, args DecisionCombineArgs, complet
 	if engine.DecisionID(key) != row.DecisionID {
 		return errors.New("flow: decision row id does not match its key")
 	}
-	d, _, err := release.DecideLatest(ctx, tx, key, row.Pr, s.clock())
+	// Appends to the org's log are serialized by its head lock. Taking it before
+	// reading means the recorded result covers every deny and release up to it.
+	if err := lockHead(ctx, tx, row.OrgID); err != nil {
+		return err
+	}
+	var prev facts.DecisionRecorded
+	var passSeq int64
+	if row.RecordedSeq.Valid {
+		prev, err = facts.LoadDecisionRecorded(ctx, tx, row.OrgID, row.DecisionID, row.RecordedSeq.Int64)
+		if err != nil {
+			return fmt.Errorf("flow: load previous decision.recorded: %w", err)
+		}
+		if prev.Passes {
+			passSeq = row.RecordedSeq.Int64
+		}
+	}
+	d, _, err := release.DecideLatest(ctx, tx, key, row.Pr, s.clock(), passSeq)
 	if err != nil {
 		if !errors.Is(err, release.ErrUnverified) && (errors.Is(err, facts.ErrStale) || errors.Is(err, facts.ErrNotFound)) {
 			// A newer decision exists or will; this one settles nothing.
@@ -87,25 +104,25 @@ func (s *Service) combine(ctx context.Context, args DecisionCombineArgs, complet
 		return fmt.Errorf("flow: decide from latest facts: %w", err)
 	}
 	passes := d.Passes()
+	deny := facts.RecordedDeny(d.Deny)
 
 	if row.RecordedSeq.Valid {
-		prev, err := facts.LoadDecisionRecorded(ctx, tx, row.OrgID, row.DecisionID, row.RecordedSeq.Int64)
-		if err != nil {
-			return fmt.Errorf("flow: load previous decision.recorded: %w", err)
-		}
-		if passes == prev.Passes {
+		// On a stopped commit the checks may still be running, so their result
+		// is recorded again when it changes.
+		if passes == prev.Passes && deny == prev.Deny &&
+			(deny == "" || (d.Outcome == prev.Outcome && d.Complete == prev.Complete)) {
 			if err := callComplete(ctx, tx, complete); err != nil {
 				return err
 			}
 			return tx.Commit(ctx)
 		}
-		if prev.Passes && !passes {
+		if prev.Passes && !passes && d.Deny != engine.DenyStops {
 			return errors.New("flow: decision previously passed but recomputation no longer passes")
 		}
-		// A release flipped Passes false -> true: append a second
-		// decision.recorded and enqueue a settle for the released state.
+		// A release or a deny changed the result: append another
+		// decision.recorded and enqueue a settle for the new state.
 	} else {
-		settleable := d.Complete || d.Outcome == engine.OutcomeHeld
+		settleable := d.Complete || d.Outcome == engine.OutcomeHeld || d.Deny == engine.DenyStops
 		if !settleable {
 			if err := callComplete(ctx, tx, complete); err != nil {
 				return err
@@ -114,7 +131,7 @@ func (s *Service) combine(ctx context.Context, args DecisionCombineArgs, complet
 		}
 	}
 
-	if _, err := s.log.Append(ctx, tx, row.OrgID, events.Draft{
+	recorded, err := s.log.Append(ctx, tx, row.OrgID, events.Draft{
 		Type:    facts.TypeDecisionRecorded,
 		Actor:   ActorApp,
 		Subject: row.DecisionID,
@@ -126,8 +143,10 @@ func (s *Service) combine(ctx context.Context, args DecisionCombineArgs, complet
 			Complete:   d.Complete,
 			Passes:     passes,
 			Reasons:    append([]engine.Reason(nil), d.Reasons...),
+			Deny:       deny,
 		},
-	}); err != nil {
+	})
+	if err != nil {
 		return fmt.Errorf("flow: append decision.recorded: %w", err)
 	}
 	// A base_ref is valid for the log but may be too long to encode as a
@@ -146,6 +165,7 @@ func (s *Service) combine(ctx context.Context, args DecisionCombineArgs, complet
 			PolicyHash: row.PolicyHash,
 			DecisionID: row.DecisionID,
 			Passes:     passes,
+			Trigger:    "recorded:" + strconv.FormatInt(recorded[len(recorded)-1].Seq, 10),
 		}, nil); err != nil {
 			return fmt.Errorf("flow: enqueue settle: %w", err)
 		}

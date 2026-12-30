@@ -113,6 +113,10 @@ type ReleaseRule struct {
 	// the policy JSON when zero so existing policy bytes and hashes stay
 	// identical.
 	RequestTTLSeconds int64 `json:"request_ttl_seconds,omitempty"`
+	// DeniesRequired is how many distinct people must deny a change to stop
+	// it. Zero or omitted means 1; it is omitted from the policy JSON when zero
+	// so existing policy bytes and hashes stay identical.
+	DeniesRequired int `json:"denies_required,omitempty"`
 }
 
 // Policy is the complete policy document hashed by HashPolicy. ClassPaths
@@ -174,6 +178,15 @@ func (p Policy) ReleaseRequestTTL() int64 {
 		return DefaultReleaseRequestTTLSeconds
 	}
 	return p.Release.RequestTTLSeconds
+}
+
+// DeniesNeeded returns how many distinct people must deny a change to stop it:
+// 1 when release.denies_required is omitted or zero.
+func (p Policy) DeniesNeeded() int {
+	if p.Release.DeniesRequired == 0 {
+		return 1
+	}
+	return p.Release.DeniesRequired
 }
 
 // DefaultPolicy returns a policy with weight 1 on every check, Hold=1 and
@@ -322,6 +335,9 @@ func ValidatePolicy(p Policy) error {
 	}
 	if p.Release.Required < 1 || p.Release.Required > len(p.Release.Approvers) {
 		return fmt.Errorf("engine: release requires %d people, out of range 1..%d", p.Release.Required, len(p.Release.Approvers))
+	}
+	if n := p.Release.DeniesRequired; n < 0 || n > len(p.Release.Approvers) {
+		return fmt.Errorf("engine: release denies_required %d out of range 0..%d", n, len(p.Release.Approvers))
 	}
 	for _, a := range p.Release.AAGUIDs {
 		if a == "" {

@@ -6,7 +6,7 @@ reads and recomputes the decision with `internal/engine`. This spec is the
 contract #15 (ingest), #22 (decision) and M2 (release verification) write and
 read; the envelope and hash chain are in [`event-log.md`](event-log.md).
 
-The four signer-read app-written fact types below are written by `mc_app`
+The signer-read app-written fact types below are written by `mc_app`
 (and `verdict.recorded` may also be written by `mc_worker`) and read through
 an additive index on `events(org_id, type, subject)`
 (`00002_events_subject_index.sql`). The signer reads only the rows it needs for
@@ -15,7 +15,17 @@ one settle, in one `REPEATABLE READ, READ ONLY` transaction:
 - the latest `policy.version` event for the org (highest `seq`);
 - the latest `pr.snapshot` event for the subject `"<repo>#<pr>"`;
 - every `verdict.recorded` event for the decision id;
-- every `release.recorded` event for the decision id.
+- every `release.recorded` event for the decision id;
+- every `deny.recorded` event for the org, and for each denied PR of the
+  repository every `pr.snapshot` event that contains the commit's SHA or whose
+  hash is wrong;
+- every `policy.version` event since the policy in force at the earliest deny on
+  the commit;
+- the seq of the org's first `deny.recorded` event and, after it, the latest
+  `signer.settled` or `signer.posting` event for the commit and base branch;
+- when the request is stale, the `decision.opened` and `decision.recorded` events
+  of the decision whose success the check may still show, and the newest
+  `pr.snapshot` for that decision's commit and base.
 
 ## Row checks
 
@@ -28,8 +38,9 @@ on any mismatch (never skips a row):
 3. the copied columns (`org_id`, `seq`, `at`, `type`, `actor`, `subject`,
    `writer`) equal the decoded body;
 4. `writer` is `mc_app` (`policy.version`, `pr.snapshot`, `verdict.recorded`,
-   `release.recorded`), `mc_worker` (`verdict.recorded` only), or `mc_signer`
-   (`signer.settled`);
+   `release.recorded`, `deny.recorded`, `decision.opened`,
+   `decision.recorded`), `mc_worker` (`verdict.recorded` only), or `mc_signer`
+   (`signer.settled`, `signer.posting`);
 5. the payload has exactly the fields below, decoded with
    `DisallowUnknownFields` and no trailing data.
 
@@ -192,6 +203,41 @@ boundary against a database writer.
   approver membership, initiator rule, incomplete initiators and distinct
   people) and the quorum. Credential and assertion facts are in
   [`key-events.md`](key-events.md).
+- `action.overrules` is optional: the ids of the denies this release overrules,
+  64 lowercase hex characters each, sorted, unique and joined by `,`. It is part
+  of the signed digest and omitted when empty, so an ordinary release keeps its
+  exact bytes.
+
+### `deny.recorded`
+
+- Subject: `"<repo>#<pr>"`. Writer: `mc_app`.
+- Payload: `{"action": <engine.DenyAction>, "assertions": [<WebAuthnAssertion>]}`
+  with exactly one assertion.
+- `action` has exactly `action` (`"deny"`), `org`, `repo`, `pr`, `head`, `base`,
+  `base_ref`, `decision`, `policy_hash`, `reason`, `nonce` and `expires`.
+  `decision` must be `engine.DecisionID` of the key fields, `nonce` is 32 random
+  bytes in canonical unpadded base64url, and `reason` is 1 to 500 characters of
+  valid UTF-8 that are not all spaces, with no control, bidirectional or
+  invisible characters. The reason is untrusted text.
+- The signed challenge is `sha256(JCS(action))`. Its lowercase hex is the deny id.
+  A second event with the same id is invalid.
+- The signature must be made within 5 minutes: the event's `at` is not after
+  `expires`, and `expires` is at most 5 minutes after `at`.
+- The app writes the assertion as `credential.asserted` with purpose `deny`,
+  action equal to the deny id and the action's nonce, earlier in the same
+  transaction. A reader requires exactly that one entry, before the deny, and
+  uses the counter accepted before it as the baseline.
+- A deny is judged as of its own event: `policy_hash` is the policy in force, the
+  person is on its release list and not removed, and the key passes the policy's
+  key rules (user verification, synced passkeys, AAGUID, enrollment delay) and
+  was not revoked. Later changes don't undo it. The initiator rule does not apply.
+- It covers every head that the PR's `pr.snapshot` events name, and `action.head`,
+  for every base branch. Repository names match without case.
+- There is no table for denies. The projector verifies the payload on append and
+  on replay, and every reader loads and verifies the events. Any row that can't
+  be verified is an error, never "no deny". A `pr.snapshot` of a denied PR with a
+  wrong hash is an error for every commit of the repository, because it may have
+  named any of them.
 
 ### `pr.input` (ingest fact, not read by the signer)
 
@@ -372,15 +418,20 @@ row checks and strict envelope rules as the facts above.
 ```
 
 - This is the app's combined view at the moment the decision was recorded.
-  It is appended on the first record and again only when a release flips
-  `passes` from false to true; `outcome` never changes on release and a
-  decision that previously passed never flips back to false (recomputation
-  fails closed). Readers use the latest `decision.recorded` at the decisions
+  It is appended on the first record and again when a release flips
+  `passes` from false to true, when `deny` changes, or, while `deny` is set, when
+  `outcome` or `complete` changes. `outcome` never changes on a release or a deny.
+  Only a deny flips `passes` from true to false; any other recomputation that
+  loses a recorded pass fails closed.
+- `deny` is optional: `"stops"` when denies stop the commit, `"overruled"` when a
+  release overrules them, and omitted otherwise. The `person_denied` reason is
+  present in both cases. A stopped decision may be recorded before it is complete.
+- Readers use the latest `decision.recorded` at the decisions
   row's `recorded_seq`; older records stay in the log. A decision is recorded
-  when it is complete or already held; held is monotone, so a hold settles
+  when it is complete, already held or stopped by denies; held is monotone, so a hold settles
   early and a later verdict cannot change it. `passes` is true only for a
-  valid, complete approved decision, or a valid, complete held/pending
-  decision released by keys. The signer recomputes from the signer-read facts
+  valid, complete approved decision that no deny stops, or a valid, complete
+  held, pending or denied decision released by keys. The signer recomputes from the signer-read facts
   and never trusts these fields.
 
 ### `release.requested`
@@ -463,7 +514,7 @@ columns, expected writer, strict payload) and fail closed: any mismatch is
 `policy.version`, `pr.snapshot` and `pr.input` are likewise read only through
 the strict loaders. No API read writes events or projections.
 
-## Signer-written fact
+## Signer-written facts
 
 ### `signer.settled`
 
@@ -490,11 +541,28 @@ with title `Error` on a current key, and records `recompute_error` as the
 reason; with no recomputed decision, `class` is the empty string and `outcome`
 is `held`.
 
+### `signer.posting`
+
+- Writer: `mc_signer`; subject: the decision id; actor: `signer`.
+- Appended before the signer posts a success, in its own transaction, when the org
+  has a `deny.recorded` event. It says that the check may show a success from here
+  on, whatever happens to the post. No failure has one, and neither does a post in
+  an org without denies. A retry of the same post doesn't append it again.
+- Payload: `{"decision_id": "<decision id>", "key": <as in signer.settled>}`.
+- It is not a result: `signer.settled` still says what GitHub accepted.
+
+After the org's first deny, a check is known to be failing only when the latest of
+these two events for its org, repository (without case), head SHA and `base_ref`
+is a verified `signer.settled` with `passes: false` and `conclusion: failure`.
+
+### Repeated settles
+
 A repeated settle for facts whose latest `signer.settled` already matches the
 recomputed key (including `base_ref`), class, outcome, passes, conclusion and
 reasons, is at or after the latest `decision.recorded`, and has no later
 `signer.settled` on the same org, repository, head SHA and `base_ref` under
-another decision with a different policy hash returns that existing settlement
+another decision with a different policy hash (and, for a failure in an org with a
+deny, is what makes the check known to be failing) returns that existing settlement
 (including `check_run_id`) without posting another check run or appending
 another `signer.settled` event. This makes retries and the periodic recovery
 sweep idempotent; after a crash between the check-run post and this append,
@@ -504,7 +572,7 @@ different policy hash (a reinstated historical policy after rollback) still
 allows this decision to re-post its fail-closed conclusion. A later settlement
 for another `base_ref` posts a different per-base check name, so it neither
 blocks nor gets overwritten by this decision (#187 PR2 closed the shared-head
-bypass). If the append fails after a
+bypass). If a post gets no answer, or the append fails after a
 post succeeds (including the fail-closed failure post), the signer remembers
 that org, repository, head and `base_ref` for the life of the process and
 skips this guard for that key until a post is recorded, so the next settle
@@ -516,13 +584,16 @@ existing held settlement without posting or appending again.
 
 ## Staleness
 
-The signer refuses a settle with HTTP 409 `stale` and posts nothing when the
+The signer refuses a settle with HTTP 409 `stale` when the
 request's `policy_hash` is not the latest `policy.version` subject, or its
 `head`/`base`/`base_ref` differ from the latest `pr.snapshot` for
 `(repo, pr)`. This stops a replay for a moved base, a retarget to another base
 branch at the same SHA, or an old policy from putting `success` back on the
-same head SHA. A missing current policy or snapshot is `404 not_found` and
-posts nothing. A missing, malformed or over-long `base_ref` is
+same head SHA. A missing current policy or snapshot is `404 not_found`.
+Neither posts anything, with one exception: when denies stop the commit or can't
+be verified, its check isn't known to be failing, and the last success written
+down since the org's first deny no longer passes or there is none, the signer posts `failure` and appends `signer.settled` with it, then
+gives the same answer. It never posts a success for a stale request. A missing, malformed or over-long `base_ref` is
 `400 invalid_request` before any fact is read or check posted. The app's
 settle client treats `400 invalid_request` as terminal like `404`/`409`, so a
 deterministic refusal does not exhaust River retries or loop through the
@@ -553,8 +624,8 @@ and posts that per-base check run with `status: completed` and `external_id`
 equal to the decision id. Conclusion is `success` only when the recomputed
 decision satisfies `Decision.Passes()` and its id equals the request's
 `decision_id`; every other outcome or failure on a current key posts
-`failure`, never `neutral`. Fixed titles are `Approved`, `Released`, `Held`,
-`Pending`, `Needs a person` and `Error`, followed by
+`failure`, never `neutral`. Fixed titles are `Approved`, `Released`,
+`Released, overrules a deny`, `Denied`, `Held`, `Pending`, `Needs a person` and `Error`, followed by
 ` (base <7-char base SHA>)` so the gated commit is visible under the check
 name; the summary has lines `base_ref: <code span>`, `base_sha: ...` (full),
 `decision_id: ...` and `reason_codes: ...` (sorted, deduplicated or `none`).

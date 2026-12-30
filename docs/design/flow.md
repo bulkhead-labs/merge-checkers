@@ -10,11 +10,11 @@ One pass takes a PR from ingest through one run per check to a combined decision
     events, writes its projections and inserts the next job in one
     transaction. The live `events.Log` carries a `pr.input` enqueuer (only on
     the live log, never on `Replay`) that inserts `decision.open`. Serve's
-    `decide` queue runs `decision.open` and `decision.combine`; the `checks`
+    `decide` queue runs `decision.open`, `decision.combine` and `deny.apply`; the `checks`
     queue runs `check.run` in the worker; the `settle` queue runs `settle` in
     serve; `runs.sweep` is periodic in serve. Job args carry identifiers and
     the org only, never secrets, outcomes or snapshots. Critical flow jobs
-    (`decision.open`, `decision.combine`, `settle`) allow 20 attempts with the
+    (`decision.open`, `decision.combine`, `deny.apply`, `settle`) allow 20 attempts with the
     queue's bounded exponential backoff (1s base doubling to a 5-minute cap);
     `check.run` keeps its 2-attempt budget. For the 20-attempt plans the 19
     retry delays add up to about 58.5 minutes (511s plus 10 x 300s), plus
@@ -42,7 +42,12 @@ One pass takes a PR from ingest through one run per check to a combined decision
     verdict or an existing pending/completed `check.run` job, so a replay
     racing a completing check cannot enqueue a redundant job after the
     pending-only unique slot is freed. Missing policy or snapshot
-    records nothing (no decision, so the required check stays missing).
+    records nothing (no decision, so the required check stays missing). Before
+    any of that, in a transaction of its own, it enqueues `deny.apply` when the
+    commit has a deny, or when its denies or the snapshot can't be verified:
+    another PR may already have a success on that commit, and nothing that keeps
+    the decision from opening may lose the job. An org without denies costs one
+    lookup. If the PR moves between the two transactions, it starts again.
   - **`check.run`** loads the decision and the exact snapshot event by
     `snapshot_seq` (re-verifying hash, writer and strict payload), loads the
     decision's policy by hash, dispatches rule checks to the registry's runner
@@ -69,11 +74,15 @@ One pass takes a PR from ingest through one run per check to a combined decision
     shared `internal/release.Verify` (failing closed on any verifier or fact
     error) and recomputes with `engine.Decide` including the verified releases.
     It appends `decision.recorded` on the first record when the decision is
-    settleable (complete, or held), and later only when a release flips
-    `Passes()` from false to true (the outcome stays the same; a previous pass never
-    flips back to false and fails closed). Equal `Passes()` is a no-op; a stale
+    settleable (complete, held or stopped by denies), and later only when a release flips
+    `Passes()` from false to true (the outcome stays the same), when denies
+    start or stop holding the commit, or when the checks on a stopped commit give
+    another result. Only a deny takes a recorded pass away; any other
+    recomputation that no longer passes is an error. It takes the org head lock
+    before it reads, so a deny or release can't land between reading and
+    recording. Otherwise equal `Passes()` is a no-op; a stale
     decision (newer policy, head, base or base_ref) is a no-op. It enqueues `settle` only
-    on the first record or on that flip, with an app-only `passes` discriminator
+    on the first record or on such a change, with an app-only `passes` discriminator
     in `SettleArgs` (unique by args over pending River states, so the held
     `passes:false` and released `passes:true` jobs coexist, repeat combine
     adds none and a discarded settle can be re-enqueued). An approval enqueues
@@ -81,10 +90,31 @@ One pass takes a PR from ingest through one run per check to a combined decision
     release trigger argument so a combine job already running cannot swallow
     the approval. Recording `decision.recorded` and enqueueing `settle` happen
     in the same transaction; `decisions.recorded_seq` advances to the newest
-    record.
+    record. The settle carries that record's seq as an app-only trigger, so a
+    settle that is already running can't swallow it.
+  - **`deny.apply`** applies the denies on one PR to every commit the PR has
+    pointed at. A signed deny enqueues it in the transaction that appends
+    `deny.recorded`, with a trigger argument per deny so a running job can't
+    swallow a second one. Each commit has a transaction of its own, so one that
+    fails never holds back the others. For each commit it enqueues:
+    - `settle` for every GitHub check on the commit, one per base branch the gate
+      has a decision for, whether or not that decision is still current. A check
+      is left alone only when the log proves that it is failing, or when the last
+      success the signer wrote down still counts ([the signer](signer.md) says what
+      proves it). It never waits for combine, which may be unable
+      to record anything. The one exception is a current decision that verifies
+      and passes on its latest facts, because the signer would pass it again; and
+    - `decision.combine` for the current decisions, so the record says what the
+      check says. The signer may post the same failure twice.
+
+    A row that can't be read is a reason to ask the signer, never a reason to
+    stop; only a database that doesn't answer is retried. When a snapshot of the
+    denied PR doesn't verify, nobody can tell which commit it named, so every
+    commit of the repository whose check isn't known to be failing is handled. `deny.apply`
+    decides nothing: combine and the signer each judge the denies again.
   - **`settle`** sends the signer only the eight `SettleTarget` identifiers
     from the decision row (including `base_ref`; the `passes` discriminator
-    and combine trigger never cross that boundary); 200, 400, 404 and 409 are
+    and the triggers never cross that boundary); 200, 400, 404 and 409 are
     terminal, while network errors and 5xx retry with the bounded exponential
     schedule up to 20 attempts.
     The signer reloads verified facts, recomputes with the shared release
@@ -95,7 +125,8 @@ One pass takes a PR from ingest through one run per check to a combined decision
     `decision.recorded`, and no later `signer.settled` exists on the same org,
     repository, head SHA and `base_ref` under another decision with a
     different policy hash, it returns that settlement (including
-    `check_run_id`) without posting a duplicate check run or appending a
+    `check_run_id`; once the org has a deny, a failure must also be the last thing
+    the signer wrote about the check) without posting a duplicate check run or appending a
     duplicate event. Duplicate
     retries and recovery re-enqueues therefore converge on one current check
     post and event, a signer that fails after posting but before recording its
@@ -105,8 +136,8 @@ One pass takes a PR from ingest through one run per check to a combined decision
     narrowed to `(org, repo, head, base_ref)`: a later settlement for another
     `base_ref` posts a different per-base check name and neither blocks nor
     replaces this decision. When a check run
-    is posted but recording its `signer.settled` fails (including the
-    fail-closed path), the signer remembers that org/repo/head/base_ref for
+    is sent but no `signer.settled` is recorded (GitHub's answer is lost or the
+    append fails, including on the fail-closed path), the signer remembers that org/repo/head/base_ref for
     the life of the process and skips the idempotency guard for that key
     until a post is recorded, so the next settle re-posts instead of leaving
     GitHub on the unrecorded failure while the log still shows an older
@@ -115,16 +146,18 @@ One pass takes a PR from ingest through one run per check to a combined decision
     by another signer replica (not supported in v0.1: only one signer replica
     is allowed until a DB advisory lock replaces the in-process lock), still
     falls back to the guard and fails closed (two faults are required to reach
-    it).
+    it). Once the org has a deny, that memory isn't needed to take a success away,
+    because the signer writes `signer.posting` first.
   - **`runs.sweep`** runs every minute in serve as the flow recovery sweep.
-    Each phase (`decision.open`, unrecorded, settle, release combine) has its
+    Each phase (`decision.open`, unrecorded, settle, release combine, denies) has its
     own 10-second budget inside the sweep job's 1-minute timeout so a slow
     phase cannot starve later phases. A phase that exhausts its budget returns
     an error that joins any row errors already collected, so the sweep job
     fails instead of hiding it, and later phases still run. The error is stored
     only on the job row (`river_job.errors`): River's own logger is off, so
     nothing reaches the service log;
-    the next sweep restarts that phase from the beginning and re-scans the
+    the next sweep restarts that phase from the beginning (the denies phase goes
+    on where it stopped) and re-scans the
     candidates (already-recovered work is skipped by idempotency), so a
     persistently slow phase leaves an error on every sweep. Candidate queries are
     keyset-paged in 100-row batches (batching bounds rows per query, while the
@@ -150,7 +183,8 @@ One pass takes a PR from ingest through one run per check to a combined decision
       when all checks have verdicts or an early held verdict exists; past
       `RunDeadline` (10 minutes) a check with no verdict and no live
       `check.run` still gets an `error` verdict (`run_lost`, with a matching
-      `run.recorded`) and a combine;
+      `run.recorded`) and a combine. A decision recorded as stopped by denies
+      before its checks finished is handled the same way;
     - a current recorded decision whose latest `signer.settled` at or after
       the latest `decision.recorded` is missing, has the other `passes`
       value, or is followed by a later `signer.settled` on the same org,
@@ -177,7 +211,7 @@ One pass takes a PR from ingest through one run per check to a combined decision
       no-op every minute. When a cross-policy later settlement does exist,
       settle is enqueued even if the recorded `passes` can no longer be
       produced, so the current policy's held result replaces the other
-      policy's check on the head; and
+      policy's check on the head;
     - a current recorded decision with a `release.recorded` event after its
       latest `decision.recorded` whose release combine never completed (for
       example a discarded `release:<seq>` job) gets a recovery
@@ -185,7 +219,20 @@ One pass takes a PR from ingest through one run per check to a combined decision
       combine is pending. Completed River jobs are pruned after River's
       completed-job retention period (24h by default), so a release that
       never flips a current decision can be recombined at most about once per
-      retention period.
+      retention period; and
+    - a denied PR, open or closed, goes through the same steps as `deny.apply`
+      when a check on one of its commits isn't known to be failing, when a current decision
+      on one isn't recorded as stopped, or when one of its rows has a wrong hash.
+      One query picks those PRs for a page of 100, so PRs that are already
+      stopped everywhere cost no work of their own and add no jobs. The phase
+      goes on after the last PR it looked at and then starts over, so every
+      denied PR is reached however long the list is or however slow one PR is.
+      That position is kept in memory; after a restart it begins at the first
+      PR. A deny whose subject can't be read covers every commit of the org whose
+      check isn't known to be failing. A PR whose denies are overruled or below
+      the number is looked at in every sweep, which adds no jobs; and
+    - when a recorded pass has a fact that can't be read or verified, `settle` is
+      enqueued until a failure is recorded, and then no more.
     Re-settling is safe because the signer recomputes from verified facts;
     the sweep never appends events itself except the existing `run_lost`
     verdicts, so recovery cannot add duplicate decision or settlement events.

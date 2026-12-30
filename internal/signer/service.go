@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
@@ -97,9 +98,9 @@ func (l *lockSet) lock(key string) func() {
 	}
 }
 
-// markUnrecordedPost remembers that a check run was posted for the head and
+// markUnrecordedPost remembers that a check run was sent for the head and
 // base branch name but the signer.settled event recording it was not
-// appended. The idempotency guard is skipped for that (org, repo, head,
+// appended yet. The idempotency guard is skipped for that (org, repo, head,
 // base_ref) until a post is recorded, so a later recompute cannot leave
 // GitHub showing the unrecorded post.
 func unrecordedKey(org, repo, head, baseRef string) string {
@@ -146,18 +147,21 @@ func (s *Service) appendSettled(ctx context.Context, org string, settled facts.S
 		return fmt.Errorf("signer: begin settled fact: %w", err)
 	}
 	defer tx.Rollback(context.Background())
-	log := events.NewLog()
-	log.Clock = func() time.Time { return time.Now().UTC() }
-	if _, err := log.Append(ctx, tx, org, events.Draft{
-		Type:    facts.TypeSignerSettled,
-		Actor:   "signer",
-		Subject: settled.DecisionID,
-		Payload: settled,
-	}); err != nil {
-		return fmt.Errorf("signer: append signer.settled: %w", err)
+	if err := appendSigner(ctx, tx, org, events.Draft{Type: facts.TypeSignerSettled, Subject: settled.DecisionID, Payload: settled}); err != nil {
+		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("signer: commit signer.settled: %w", err)
+	}
+	return nil
+}
+
+func appendSigner(ctx context.Context, tx pgx.Tx, org string, draft events.Draft) error {
+	log := events.NewLog()
+	log.Clock = func() time.Time { return time.Now().UTC() }
+	draft.Actor = "signer"
+	if _, err := log.Append(ctx, tx, org, draft); err != nil {
+		return fmt.Errorf("signer: append %s: %w", draft.Type, err)
 	}
 	return nil
 }
@@ -225,6 +229,9 @@ func checkTitle(title, baseSHA string) string {
 // id. Every other outcome is failure; neutral is never returned.
 func conclusionFor(d engine.Decision, requestedID string) (conclusion, title string) {
 	if d.Passes() && d.ID == requestedID {
+		if d.Deny == engine.DenyOverruled {
+			return "success", "Released, overrules a deny"
+		}
 		if d.Released {
 			return "success", "Released"
 		}
@@ -232,6 +239,9 @@ func conclusionFor(d engine.Decision, requestedID string) (conclusion, title str
 	}
 	if !d.Valid || d.ID != requestedID {
 		return "failure", "Error"
+	}
+	if d.Deny == engine.DenyStops {
+		return "failure", "Denied"
 	}
 	switch d.Outcome {
 	case engine.OutcomeHeld:

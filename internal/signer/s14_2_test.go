@@ -191,7 +191,7 @@ func TestS_14_2_PinnedConclusionMapping(t *testing.T) {
 	p.Release.Approvers = []string{"alice"}
 	key := engine.Key{Org: "acme", Repo: "app", Head: "0123456789abcdef0123456789abcdef01234567", Base: "fedcba9876543210fedcba9876543210fedcba98", BaseRef: "main", PolicyHash: engine.HashPolicy(p)}
 	id := engine.DecisionID(key)
-	subj := engine.Subject{Key: key, PR: 1, Class: engine.ClassOrdinary, Initiators: []int64{101}, InitiatorsComplete: true}
+	subj := engine.Subject{Key: key, PR: 1, Class: engine.ClassOrdinary, Initiators: []int64{101}, InitiatorsComplete: true, DeniesKnown: true}
 	verdict := func(kind engine.VerdictKind) []engine.Verdict {
 		return []engine.Verdict{makeVerdict(id, "review", kind, 100)}
 	}
@@ -213,7 +213,7 @@ func TestS_14_2_PinnedConclusionMapping(t *testing.T) {
 	needsPolicy.Release.Approvers = []string{"alice"}
 	needsKey := engine.Key{Org: "acme", Repo: "app", Head: key.Head, Base: key.Base, BaseRef: "main", PolicyHash: engine.HashPolicy(needsPolicy)}
 	needsID := engine.DecisionID(needsKey)
-	needsSubj := engine.Subject{Key: needsKey, PR: 1, Class: engine.ClassOrdinary, Initiators: []int64{101}, InitiatorsComplete: true}
+	needsSubj := engine.Subject{Key: needsKey, PR: 1, Class: engine.ClassOrdinary, Initiators: []int64{101}, InitiatorsComplete: true, DeniesKnown: true}
 	needsPerson := engine.Decide(needsPolicy, []engine.Verdict{
 		makeVerdict(needsID, "review", engine.VerdictPass, 100),
 		makeVerdict(needsID, "tests", engine.VerdictGrey, 100),

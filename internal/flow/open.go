@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
@@ -13,6 +15,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	"github.com/bulkhead-labs/merge-checkers/internal/release"
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
 
@@ -42,6 +45,13 @@ func (s *Service) Open(ctx context.Context, args DecisionOpenArgs) error {
 func (s *Service) open(ctx context.Context, args DecisionOpenArgs, complete completeFunc) error {
 	if args.Org == "" || args.Repo == "" || args.PR <= 0 {
 		return errors.New("flow: decision.open args are incomplete")
+	}
+	// The PR may have moved onto a commit that already passed, or a denied one,
+	// whether or not a decision can be opened now. This commits on its own, so
+	// nothing that stops the decision from opening can lose it.
+	deniesSeq, err := s.enqueueDenyApply(ctx, args)
+	if err != nil {
+		return err
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -73,6 +83,14 @@ func (s *Service) open(ctx context.Context, args DecisionOpenArgs, complete comp
 			return tx.Commit(ctx)
 		}
 		return err
+	}
+	if snapSeq != deniesSeq {
+		// The PR moved since its denies were looked at, and the job for that push
+		// may have been dropped as a copy of this one.
+		if err := tx.Rollback(ctx); err != nil {
+			return fmt.Errorf("flow: open rollback: %w", err)
+		}
+		return s.open(ctx, args, complete)
 	}
 	in, err := facts.LatestInput(ctx, tx, args.Org, args.Repo, args.PR)
 	if err != nil {
@@ -205,4 +223,49 @@ func (s *Service) open(ctx context.Context, args DecisionOpenArgs, complete comp
 		return fmt.Errorf("flow: commit decision.open: %w", err)
 	}
 	return nil
+}
+
+// enqueueDenyApply queues deny.apply when the PR's latest commit has a deny, or
+// when that can't be told because a row does not verify. It returns the seq of
+// the snapshot it looked at, or 0 when there is none it can read. An org without
+// denies costs one lookup.
+func (s *Service) enqueueDenyApply(ctx context.Context, args DecisionOpenArgs) (int64, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("flow: open denies begin: %w", err)
+	}
+	defer tx.Rollback(context.Background())
+	snap, seq, err := facts.LatestSnapshotWithSeq(ctx, tx, args.Org, args.Repo, args.PR)
+	if errors.Is(err, facts.ErrNotFound) {
+		return 0, nil
+	}
+	if err != nil && release.DatabaseUnavailable(err) {
+		return 0, err
+	}
+	readable := err == nil
+	anyDeny, err := queries.New(tx).OrgHasDeny(ctx, args.Org)
+	if err != nil {
+		return 0, fmt.Errorf("flow: look for denies: %w", err)
+	}
+	if !anyDeny {
+		return seq, nil
+	}
+	if readable {
+		denies, err := release.LoadDenies(ctx, tx, args.Org, args.Repo, snap.Head, math.MaxInt64)
+		if err != nil && !errors.Is(err, release.ErrUnverified) {
+			return 0, err
+		}
+		if err == nil && len(denies) == 0 {
+			return seq, nil
+		}
+	}
+	if _, err := s.producer.InsertTx(ctx, tx, DenyApplyArgs{
+		Org: args.Org, Repo: args.Repo, PR: args.PR, Trigger: "open:" + strconv.FormatInt(seq, 10),
+	}, nil); err != nil {
+		return 0, fmt.Errorf("flow: enqueue deny.apply: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("flow: commit deny.apply: %w", err)
+	}
+	return seq, nil
 }

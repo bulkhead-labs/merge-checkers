@@ -382,6 +382,45 @@ func (q *Queries) InsertVerdict(ctx context.Context, arg InsertVerdictParams) er
 	return err
 }
 
+const lastPostOnCommit = `-- name: LastPostOnCommit :one
+SELECT d.decision_id, ss.type, ss.seq
+FROM public.decisions d
+JOIN public.events ss ON ss.org_id = d.org_id AND ss.type IN ('signer.settled', 'signer.posting')
+    AND ss.subject = d.decision_id AND ss.writer = 'mc_signer'
+WHERE d.org_id = $1 AND lower(d.repo) = lower($4::text) AND d.head_sha = $2 AND d.base_ref = $3
+  AND ss.seq > (SELECT min(fd.seq) FROM public.events fd WHERE fd.org_id = $1 AND fd.type = 'deny.recorded')
+ORDER BY ss.seq DESC
+LIMIT 1
+`
+
+type LastPostOnCommitParams struct {
+	OrgID   string
+	HeadSha string
+	BaseRef string
+	Repo    string
+}
+
+type LastPostOnCommitRow struct {
+	DecisionID string
+	Type       string
+	Seq        int64
+}
+
+// The last thing the signer wrote about the GitHub check on one commit and base
+// branch, a success it was about to post or a post GitHub accepted, since the
+// org's first deny. Without a deny there is no row.
+func (q *Queries) LastPostOnCommit(ctx context.Context, arg LastPostOnCommitParams) (LastPostOnCommitRow, error) {
+	row := q.db.QueryRow(ctx, lastPostOnCommit,
+		arg.OrgID,
+		arg.HeadSha,
+		arg.BaseRef,
+		arg.Repo,
+	)
+	var i LastPostOnCommitRow
+	err := row.Scan(&i.DecisionID, &i.Type, &i.Seq)
+	return i, err
+}
+
 const listDecisionsForPR = `-- name: ListDecisionsForPR :many
 SELECT d.org_id, d.decision_id, d.repo, d.pr, d.head_sha, d.base_sha, d.policy_hash,
        d.class, d.snapshot_seq, d.input_hash, d.opened_seq, d.outcome, d.complete,
@@ -440,6 +479,89 @@ func (q *Queries) ListDecisionsForPR(ctx context.Context, arg ListDecisionsForPR
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDecisionsOnCommit = `-- name: ListDecisionsOnCommit :many
+SELECT org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
+       class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq, base_ref
+FROM public.decisions
+WHERE org_id = $1 AND lower(repo) = lower($2::text) AND head_sha = $3
+ORDER BY recorded_seq DESC NULLS LAST, decision_id
+`
+
+type ListDecisionsOnCommitParams struct {
+	OrgID   string
+	Column2 string
+	HeadSha string
+}
+
+func (q *Queries) ListDecisionsOnCommit(ctx context.Context, arg ListDecisionsOnCommitParams) ([]Decision, error) {
+	rows, err := q.db.Query(ctx, listDecisionsOnCommit, arg.OrgID, arg.Column2, arg.HeadSha)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Decision
+	for rows.Next() {
+		var i Decision
+		if err := rows.Scan(
+			&i.OrgID,
+			&i.DecisionID,
+			&i.Repo,
+			&i.Pr,
+			&i.HeadSha,
+			&i.BaseSha,
+			&i.PolicyHash,
+			&i.Class,
+			&i.SnapshotSeq,
+			&i.InputHash,
+			&i.OpenedSeq,
+			&i.Outcome,
+			&i.Complete,
+			&i.Valid,
+			&i.RecordedSeq,
+			&i.BaseRef,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listHeadsDecidedForPR = `-- name: ListHeadsDecidedForPR :many
+SELECT DISTINCT head_sha FROM public.decisions
+WHERE org_id = $1 AND lower(repo) = lower($3::text) AND pr = $2
+ORDER BY head_sha
+`
+
+type ListHeadsDecidedForPRParams struct {
+	OrgID string
+	Pr    int64
+	Repo  string
+}
+
+func (q *Queries) ListHeadsDecidedForPR(ctx context.Context, arg ListHeadsDecidedForPRParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listHeadsDecidedForPR, arg.OrgID, arg.Pr, arg.Repo)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var head_sha string
+		if err := rows.Scan(&head_sha); err != nil {
+			return nil, err
+		}
+		items = append(items, head_sha)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

@@ -31,13 +31,18 @@ type Key struct {
 // change class and the GitHub ids of the people who authored, pushed to or
 // approved the PR. InitiatorsComplete is true only when that list is known to
 // be complete; the zero value, false, means the list may be incomplete, so the
-// default initiator rule refuses every release.
+// default initiator rule refuses every release. Denies are the verified denies
+// that cover the commit, whichever PR they were made on; DeniesKnown is true
+// only when they were all read and verified, and the zero value, false, never
+// passes.
 type Subject struct {
 	Key                Key         `json:"key"`
 	PR                 int64       `json:"pr"`
 	Class              ChangeClass `json:"class"`
 	Initiators         []int64     `json:"initiators"`
 	InitiatorsComplete bool        `json:"initiators_complete"`
+	Denies             []Deny      `json:"denies"`
+	DeniesKnown        bool        `json:"denies_known"`
 }
 
 // Outcome is the decision outcome computed from verdicts alone. The zero
@@ -114,6 +119,7 @@ type Decision struct {
 	Releasable bool            `json:"releasable"`
 	Released   bool            `json:"released"`
 	Releases   []ReleaseResult `json:"releases"`
+	Deny       DenyState       `json:"deny"`
 
 	// decided and pass are set only by Decide. They are not serialized, so a
 	// Decision constructed, unmarshaled or edited by hand cannot claim a pass.
@@ -122,15 +128,18 @@ type Decision struct {
 }
 
 // Passes reports whether GitHub should see a pass: the verdicts approved the
-// change, or a counted release released a valid, complete held or needs-person
-// decision. A release never changes Outcome. Only a valid, complete Decision
+// change and no deny stops it, or a counted release released a valid, complete
+// decision that is held, needs a person or is stopped by a deny. A release never changes Outcome. Only a valid, complete Decision
 // produced by Decide can pass; an unmarshaled, hand-built or edited Decision
 // fails closed.
 func (d Decision) Passes() bool {
 	if !d.decided || !d.pass || !d.Valid || !d.Complete {
 		return false
 	}
-	return d.Outcome == OutcomeApproved || (d.Releasable && d.Released)
+	if d.Outcome == OutcomeApproved && (d.Deny == DenyNone || d.Deny == DenyBelow) {
+		return true
+	}
+	return d.Deny != DenyUnknown && d.Deny != DenyStops && d.Releasable && d.Released
 }
 
 // Input is the complete, JSON-serialisable input to Decide, used for

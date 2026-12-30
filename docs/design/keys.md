@@ -45,7 +45,9 @@ Every release, approval and settings change is a WebAuthn signature over the exa
   `credential.counter_regression`, `session.started` and `session.ended` are
   written by `mc_app` and projected in the same transaction into `gate_rp`,
   `persons`, `credentials`, `nonce_uses` (primary key
-  `(org_id, credential_id, nonce)` enforcing single-use nonces per credential)
+  `(org_id, credential_id, nonce)` enforcing single-use nonces per credential;
+  the purpose is `sign_in`, `enroll`, `release`, `proposal`, `revoke` or, from
+  migration `00025_deny_purpose.sql`, `deny`)
   and `sessions` (`token_hash` is the 32-byte SHA-256 at rest, unique).
   `gate.rp_configured` is immutable per org and refused once a person or
   credential exists; `credential.enrolled` stores algorithm, SPKI P-256 DER,

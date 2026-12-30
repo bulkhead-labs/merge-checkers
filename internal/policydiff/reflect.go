@@ -43,6 +43,7 @@ func knownTemplateSet() map[string]bool {
 		"release.allow_initiators":                               true,
 		"release.allow_synced_passkeys":                          true,
 		"release.aaguids":                                        true,
+		"release.denies_required":                                true,
 		"release.request_ttl_seconds":                            true,
 		"class_paths":                                            true,
 		"repos":                                                  true,

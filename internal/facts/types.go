@@ -23,6 +23,8 @@ const (
 	TypeDecisionRecorded = "decision.recorded"
 	TypeReleaseRequested = "release.requested"
 	TypeReleaseRecorded  = "release.recorded"
+	TypeDenyRecorded     = "deny.recorded"
+	TypeSignerPosting    = "signer.posting"
 	TypeSignerSettled    = "signer.settled"
 	TypeAPITokenIssued   = "api_token.issued"
 	TypeAPITokenRevoked  = "api_token.revoked"
@@ -88,15 +90,19 @@ type PRSnapshot struct {
 }
 
 // NewSubject builds an engine subject from a snapshot, copying the initiators
-// and whether the initiator list is complete. The app and the signer both use
-// it so they cannot build different subjects for the same decision.
-func NewSubject(key engine.Key, pr int64, class engine.ChangeClass, snap PRSnapshot) engine.Subject {
+// and whether the initiator list is complete. denies are the verified denies on
+// the commit: pass a non-nil empty slice when there are none, because nil means
+// they are not known and the decision can never pass. The app and the signer
+// both use it so they cannot build different subjects for the same decision.
+func NewSubject(key engine.Key, pr int64, class engine.ChangeClass, snap PRSnapshot, denies []engine.Deny) engine.Subject {
 	return engine.Subject{
 		Key:                key,
 		PR:                 pr,
 		Class:              class,
 		Initiators:         append([]int64(nil), snap.Initiators...),
 		InitiatorsComplete: snap.InitiatorsComplete,
+		Denies:             denies,
+		DeniesKnown:        denies != nil,
 	}
 }
 
@@ -130,7 +136,8 @@ type PRInput struct {
 }
 
 // DecisionOpened is the payload of a decision.opened event. Subject is the
-// decision id. The signer never reads it.
+// decision id. The signer reads it only to judge a success that may still show on
+// a denied commit.
 type DecisionOpened struct {
 	DecisionID  string             `json:"decision_id"`
 	Key         engine.Key         `json:"key"`
@@ -162,7 +169,11 @@ type RunRecorded struct {
 }
 
 // DecisionRecorded is the payload of a decision.recorded event. Subject is the
-// decision id. It is the app's view; the signer recomputes and never reads it.
+// decision id. It is the app's view, and the signer never takes a result from it.
+// On a commit with denies it only reads that a pass was recorded, and when, to
+// judge the releases that pass counted as they stood then.
+// Deny is "stops" when denies stopped the change, "overruled" when a release
+// overruled them, and omitted otherwise.
 type DecisionRecorded struct {
 	DecisionID string             `json:"decision_id"`
 	Class      engine.ChangeClass `json:"class"`
@@ -171,6 +182,26 @@ type DecisionRecorded struct {
 	Complete   bool               `json:"complete"`
 	Passes     bool               `json:"passes"`
 	Reasons    []engine.Reason    `json:"reasons"`
+	Deny       string             `json:"deny,omitempty"`
+}
+
+// Values of DecisionRecorded.Deny.
+const (
+	DecisionDenyStops     = "stops"
+	DecisionDenyOverruled = "overruled"
+)
+
+// RecordedDeny returns the DecisionRecorded.Deny value for a decision's deny
+// state: empty when no deny stopped the change.
+func RecordedDeny(s engine.DenyState) string {
+	switch s {
+	case engine.DenyStops:
+		return DecisionDenyStops
+	case engine.DenyOverruled:
+		return DecisionDenyOverruled
+	default:
+		return ""
+	}
 }
 
 // RunID returns the deterministic run id for one (decision, check, input)
@@ -216,6 +247,15 @@ type ReleaseRecord struct {
 	Assertions []json.RawMessage    `json:"assertions"`
 	Seq        int64                `json:"-"`
 	At         time.Time            `json:"-"`
+}
+
+// PostingFact is the payload of a signer.posting event. Subject is the decision
+// id. In an org with a deny, mc_signer writes it before it posts a success, so a
+// success whose answer is lost, or that is posted just before a crash, is in the
+// log all the same.
+type PostingFact struct {
+	DecisionID string     `json:"decision_id"`
+	Key        engine.Key `json:"key"`
 }
 
 // SettledFact is the payload of a signer.settled event, written by mc_signer

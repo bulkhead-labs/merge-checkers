@@ -346,6 +346,17 @@ describe("S-125-3 policy form mapping round-trip and omission semantics", () => 
     expect(ttlSet.policy!.release.request_ttl_seconds).toBe(3600);
   });
 
+  it("S-356-19 keeps the number of denies when another rule is edited", () => {
+    const policy = { ...minimalPolicy() };
+    policy.release = { ...policy.release, approvers: ["ada", "ben"], denies_required: 2 };
+    const form = policyToForm(policy);
+    const edited = validatePolicyForm({ ...form, release: { ...form.release, allow_initiators: true } });
+    expect(edited.issues).toEqual([]);
+    expect(edited.policy!.release.denies_required).toBe(2);
+    const unset = validatePolicyForm(policyToForm(minimalPolicy()));
+    expect("denies_required" in unset.policy!.release).toBe(false);
+  });
+
   it("does not send unknown fields from loaded documents", () => {
     const policy = fullPolicy() as PolicyDocument & {
       extra?: string;

@@ -152,7 +152,7 @@ func TestS_49_2_NewSubjectCopiesInitiatorsAndComplete(t *testing.T) {
 			Initiators:         []int64{101, 102},
 			InitiatorsComplete: complete,
 		}
-		subj := facts.NewSubject(k, 7, engine.ClassSensitive, snap)
+		subj := facts.NewSubject(k, 7, engine.ClassSensitive, snap, []engine.Deny{})
 		if subj.Key != k || subj.PR != 7 || subj.Class != engine.ClassSensitive {
 			t.Errorf("subject identity = %+v, want key/pr/class copied", subj)
 		}

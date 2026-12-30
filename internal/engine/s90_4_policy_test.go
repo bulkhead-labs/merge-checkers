@@ -228,7 +228,7 @@ func TestS_90_4_WeightsThresholdsAdvisoryAndErrors(t *testing.T) {
 	base := validLLMPolicy()
 	// Both checks required weight 1: hold=1, pass=2.
 	key := engine.Key{Org: "acme", Repo: "app", Head: strings.Repeat("1", 40), Base: strings.Repeat("2", 40), BaseRef: "main", PolicyHash: engine.HashPolicy(base)}
-	subject := engine.Subject{Key: key, PR: 1, Class: engine.ClassOrdinary, Initiators: []int64{1}, InitiatorsComplete: true}
+	subject := engine.Subject{Key: key, PR: 1, Class: engine.ClassOrdinary, Initiators: []int64{1}, InitiatorsComplete: true, DeniesKnown: true}
 	verdict := func(check string, kind engine.VerdictKind) engine.Verdict {
 		return engine.Verdict{Check: check, Decision: engine.DecisionID(key), Kind: kind, At: 1, Run: "run-" + check}
 	}

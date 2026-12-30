@@ -3000,6 +3000,10 @@ components:
           minimum: 1
           maximum: 604800
           description: Optional release request lifetime in seconds; omitted or zero uses the 3600 second default.
+        denies_required:
+          type: integer
+          minimum: 1
+          description: How many people on the release list must deny a pull request to stop it, at most the number of approvers. Omitted means 1.
     PolicyGovernance:
       type: object
       description: |

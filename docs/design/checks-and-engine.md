@@ -57,6 +57,25 @@ A pure function turns a policy, the verdicts and the releases into a decision, s
   decision produced by `Decide`; an unmarshaled or hand-built `Decision`
   cannot claim a pass. The app and the signer import the same package, so
   they can't disagree.
+- **Denies:** the subject also carries the verified denies on the commit
+  (`Subject.Denies`: deny id, person and the number of people needed) and
+  whether they are known. A deny never changes the outcome, which comes from the
+  checks alone. When the distinct people who denied reach the number needed, the
+  decision has the reason `person_denied` and can't pass, even if every check
+  passed, unless a counted release overrules the denies. Denies below the number
+  change nothing. A subject whose denies are not known is invalid
+  (`denies_unknown`) and never passes: `facts.NewSubject` treats a nil list as
+  not known. `Decision.Deny` says which case applies: `none`, `below`, `stops`
+  or `overruled`, and the zero value `unknown` never passes.
+- **How many people it takes to deny:** `release.denies_required`, from 1 (the
+  default when omitted, and omitted from the stored policy then) to the number of
+  approvers. Each deny carries the lowest number any policy has asked for since
+  just before it was signed, so raising the number later never frees a denied PR.
+- **Overruling a deny:** a release action may list deny ids in `overrules` (sorted,
+  joined by commas, omitted when empty). A release counts only if every id it
+  lists is a deny on this commit and the denies it leaves out don't reach the
+  number needed; otherwise it is refused with `deny_not_overruled`. So a release
+  signed before a deny can't overrule it.
 - **What the engine checks (pure):** the action binding (`action == release`,
   org, repo, PR, head, base and policy hash equal the decision key, decision id
   matches); a non-empty nonce not shared with a release for a different action
@@ -92,6 +111,7 @@ A pure function turns a policy, the verdicts and the releases into a decision, s
 
 ## Not built yet
 
+- Warnings about who denied, for example a denier who is not a known reviewer of the code (#368).
 - The wider default list of privileged paths (CODEOWNERS, lockfiles, deploy config, composite actions), `**/name` matching, the bot and agent rule, the sole-approver outcome and the minimum wait (#197).
 - Refusing or supporting wildcards in protected paths (#219).
 - A minimum-wait clock and protected branches as policy fields. The release request lifetime and the governance delays are policy fields already.

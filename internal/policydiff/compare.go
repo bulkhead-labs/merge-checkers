@@ -900,7 +900,22 @@ func compareRelease(base, next engine.Policy) []Change {
 			fmt.Sprintf("change release request TTL (effective %ds to %ds)", effOld, effNew),
 			ttlRaw(b.RequestTTLSeconds), ttlRaw(n.RequestTTLSeconds), ttlEff, false))
 	}
+	// Unset means one person can deny. Needing more people to deny makes
+	// stopping a pull request harder: loosening.
+	denyOld, denyNew := engine.Policy{Release: b}.DeniesNeeded(), engine.Policy{Release: n}.DeniesNeeded()
+	if b.DeniesRequired != n.DeniesRequired {
+		out = append(out, change("release.denies_required", "release",
+			fmt.Sprintf("change denies needed to stop a pull request (%d to %d)", denyOld, denyNew),
+			deniesRaw(b.DeniesRequired), deniesRaw(n.DeniesRequired), effectOfInt(int64(denyOld), int64(denyNew), true), false))
+	}
 	return out
+}
+
+func deniesRaw(n int) string {
+	if n == 0 {
+		return "omitted (default 1)"
+	}
+	return intStr(int64(n))
 }
 
 func ttlRaw(n int64) string {
