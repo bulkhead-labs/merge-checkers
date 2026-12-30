@@ -869,12 +869,14 @@ func TestS_123_3_PlayJourneyAndLifecycle(t *testing.T) {
 		t.Errorf("model script default = %+v, want ok/pass", script.Default)
 	}
 	wantFinding := play.LoginFinding()
-	if len(script.Match) != 1 || script.Match[0].Contains != play.LoginBypassLine ||
+	if len(script.Match) != 3 || script.Match[0].Contains != play.LoginBypassLine ||
 		script.Match[0].Response.Verdict != "deny" || len(script.Match[0].Response.Findings) != 1 ||
 		script.Match[0].Response.Findings[0].Path != wantFinding.Path ||
 		script.Match[0].Response.Findings[0].Line != wantFinding.Line ||
 		script.Match[0].Response.Findings[0].Message != wantFinding.Message {
-		t.Errorf("model script match = %+v, want the deny finding for %s line %d", script.Match, wantFinding.Path, wantFinding.Line)
+		t.Errorf("model script match = %+v, want three with the deny finding for %s line %d first", script.Match, wantFinding.Path, wantFinding.Line)
+	} else if script.Match[1].Response.Verdict != "pass" || script.Match[2].Response.Verdict != "pass" {
+		t.Errorf("model script match = %+v, want only the login entry to deny", script.Match)
 	}
 
 	// Invite token never appears in stack logs, state or model script.
