@@ -98,6 +98,8 @@ const request = (status: string) => ({
 interface Options {
   /** The content of the pull request has two things to warn about. */
   warnings?: boolean;
+  /** Every read of the release request fails, also the one after a signature. */
+  unreadable?: boolean;
 }
 
 /**
@@ -152,7 +154,9 @@ async function openPR(page: Page, options: Options = {}): Promise<() => void> {
           expect(post).toBe(true);
           return answer(request(status), 201);
         case `/v1/release-requests/${REQUEST}`:
-          return answer(request(status));
+          return options.unreadable
+            ? answer({ type: "about:blank", title: "broken", status: 500, code: "internal" }, 500)
+            : answer(request(status));
         case `/v1/release-requests/${REQUEST}/approve`:
           return answer({ type: "about:blank", title: "broken", status: 500, code: "internal" }, 500);
         default:
@@ -317,13 +321,30 @@ test("S-364-6 the key confirmation by keyboard, its focus and its fit", async ({
       expire();
       await expect(confirm).toHaveCount(0, { timeout: 15_000 });
       await expect(dialog).toContainText(
-        "This request expired. Nothing was released. Close this and start again.",
+        "This request expired before enough people signed it. Close this and start again.",
       );
       await expect(close).toHaveText("Close");
       await expect(close).toBeFocused();
       await page.keyboard.press("Enter");
       await expect(dialog).toHaveCount(0);
       await expect(start).toBeFocused();
+    });
+
+    await test.step("while a result isn't known there is no key button", async () => {
+      await openPR(page, { unreadable: true });
+      await start.click();
+      await confirm.focus();
+      await page.keyboard.press("Enter");
+      await expect(confirm).toHaveText("Waiting for your key…");
+      await touchKey(page);
+      await expect(confirm).toHaveCount(0);
+      await expect(dialog.getByRole("alert")).toHaveText(
+        "We couldn't confirm that your signature arrived. We couldn't load the latest state. Close this and use Refresh before you try again.",
+      );
+      await expect(close).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(panel).toContainText("We couldn't confirm that your signature arrived.");
+      await expect(panel).not.toContainText("Nothing was signed.");
     });
 
     for (const [width, height] of SIZES) {
