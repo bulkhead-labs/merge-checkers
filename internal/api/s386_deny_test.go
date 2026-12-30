@@ -476,6 +476,11 @@ func TestS386_3_PendingDeny(t *testing.T) {
 		restart(e, "same person, another browser", otherP, 1, e.signDeny(e.alice, begin))
 		restart(e, "another person with the begun action", bobP, 1, e.signDeny(e.bob, begin))
 		restart(e, "another PR's path", e.aliceP, 2, e.signDeny(e.alice, begin))
+		begin = e.beginDeny(e.aliceP, 1)
+		e.denyRefused("another repo's path", api.ErrDenyRestart, func() error {
+			_, err := e.svc.FinishDeny(e.ctx, e.aliceP, api.GetPRParams{Owner: "acme", Repo: "other", Number: 1}, e.signDeny(e.alice, begin))
+			return err
+		})
 		// Bob's own deny is untouched by what alice does.
 		bobs := e.beginDeny(bobP, 2)
 		e.denyByKey(e.aliceP, e.alice, 1)
@@ -632,6 +637,21 @@ func TestS386_4_FailedWriteRecordsNothing(t *testing.T) {
 			e.wantState("in the end", 1, id, apigen.DenyStateStops)
 		})
 	}
+	// The deny is judged as a whole after its assertion is written. This one fails
+	// there: the gate doesn't end a removed person's session yet (#236).
+	t.Run("the deny does not verify", func(t *testing.T) {
+		e := newS386Env(t, 0, nil)
+		e.passed(1)
+		wire := e.signDeny(e.alice, e.beginDeny(e.aliceP, 1))
+		appendAPIApp(t, e.ctx, e.app, "acme", events.Draft{
+			Type: facts.TypePersonRemoved, Actor: "app", Subject: e.alice.personID,
+			Payload: facts.PersonRemoved{
+				PersonID: e.alice.personID, PreviousSeq: 2, RevokedCredentialIDs: []string{}, ProposalID: "prp_" + strings.Repeat("a", 32),
+				Authority: facts.Authority{Permission: facts.PermissionPeoplePropose, Seq: 1},
+			},
+		})
+		e.denyRefused("finish", api.ErrChainInvalid, func() error { _, err := e.finishDeny(e.aliceP, 1, wire); return err })
+	})
 	t.Run("no queue", func(t *testing.T) {
 		e := newS386Env(t, 0, nil)
 		e.passed(1)

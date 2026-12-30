@@ -3,6 +3,8 @@
 package stack
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
@@ -51,7 +53,21 @@ func TestS_386_11_DenyThenOverrule(t *testing.T) {
 			t.Errorf("credential.asserted for %q is by %q, want alice %q", signed, asserted[signed], aliceID)
 		}
 	}
-	fx.assertDecisionSettlement(evs, denied.Action.Head, denied.Action.Decision, "approved", false, "failure")
+	// The denied commit had a success, and the deny took it away. The next commit
+	// failed until its release.
+	for decision, want := range map[string]string{
+		denied.Action.Decision:   "success failure",
+		released.Action.Decision: "failure success",
+	} {
+		var got []string
+		for _, ev := range signerSettledForID(evs, decision) {
+			got = append(got, payloadString(ev, "conclusion"))
+		}
+		// Whether a result is settled once or again for a newer record is up to timing.
+		if strings.Join(slices.Compact(got), " ") != want {
+			t.Errorf("decision %s settled %v, want %s", decision, got, want)
+		}
+	}
 
 	attempts := fx.ctrl.mergeAttempts()
 	if len(attempts) != 3 {
