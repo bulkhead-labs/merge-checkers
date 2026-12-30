@@ -57,6 +57,12 @@ A pure function turns a policy, the verdicts and the releases into a decision, s
   decision produced by `Decide`; an unmarshaled or hand-built `Decision`
   cannot claim a pass. The app and the signer import the same package, so
   they can't disagree.
+- **An AI check's summary decides nothing.** An AI check's answer also carries a
+  short explanation of the change. `checkrun` builds the check's
+  `engine.Verdict` from the outcome alone, and that type has no field for the
+  text, so `Decide` never sees it. The signer doesn't load it, and no release or
+  deny action contains it. A missing or unusable summary changes no verdict: it
+  can't turn an answer into a pass or a pass into a hold.
 - **Denies:** the subject also carries the verified denies on the commit
   (`Subject.Denies`: deny id, person and the number of people needed) and
   whether they are known. A deny never changes the outcome, which comes from the

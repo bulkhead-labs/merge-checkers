@@ -929,6 +929,7 @@ func TestS_123_3_PlayJourneyAndLifecycle(t *testing.T) {
 	}
 	defer pool.Close()
 	verifyPlayContentFinding(t, ctx, sf, pool)
+	verifyPlaySummary(t, ctx, sf, pool)
 
 	evs := loadPlayEvents(t, ctx, pool)
 	verifyPlayEvents(t, evs, state, snap)
@@ -1417,6 +1418,36 @@ func verifyPlayContentFinding(t *testing.T, ctx context.Context, sf *devstack.St
 		case <-ctx.Done():
 			t.Fatalf("waiting for PR #3 content: %v (%s)", ctx.Err(), last)
 		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// verifyPlaySummary is S-370-1 on the real stack: the AI check passes PR #4, a
+// rule holds it, and the API returns the check's summary.
+func verifyPlaySummary(t *testing.T, ctx context.Context, sf *devstack.StackFile, pool *pgxpool.Pool) {
+	t.Helper()
+	token, err := apitest.IssueToken(ctx, pool, playOrg, api.ScopeRead, "s370-content", time.Hour)
+	if err != nil {
+		t.Fatalf("issue read token: %v", err)
+	}
+	u := strings.TrimRight(sf.App.URL, "/") + "/v1/prs/" + playOrg + "/" + playRepo + "/4/content"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET PR #4 content: %v", err)
+	}
+	defer resp.Body.Close()
+	var content apigen.PRContent
+	if err := json.NewDecoder(resp.Body).Decode(&content); err != nil || resp.StatusCode != http.StatusOK || len(content.Runs) != 2 {
+		t.Fatalf("PR #4 content: status %d, %v, runs %+v, want 200 with two runs", resp.StatusCode, err, content.Runs)
+	}
+	for _, run := range content.Runs {
+		if ai := run.Check == "first-check"; ai != (run.Summary != nil) || ai && *run.Summary != play.DeploySummary {
+			t.Errorf("PR #4 %s summary = %v, want %q on first-check only", run.Check, run.Summary, play.DeploySummary)
 		}
 	}
 }

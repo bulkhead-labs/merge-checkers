@@ -1237,7 +1237,7 @@ paths.
   title_truncated, body_truncated, diff: {state: ok|binary|too_large|unavailable,
   text, truncated}, runs: [PRContentRun]}` where
   `PRContentRun = {check, run_id, output, truncated, findings:
-  [PRContentFinding], findings_truncated}` and
+  [PRContentFinding], findings_truncated, summary?}` and
   `PRContentFinding = {check, kind, side, status, path, normalized, protected,
   line, message}`. All text is untrusted and rendered as text only by the UI.
   Bounds: title and body are each capped at 64 KiB, diff text at 1 MiB (ingest's
@@ -1248,11 +1248,18 @@ paths.
   decodes as a canonical `llm-run-output-v1` record with a verdict and an
   outcome equal to the recorded run outcome, its verdict findings populate
   `findings` with `check` set to the run check, `kind: "model"`, `path`,
-  `line` and `message` set and the other strings empty. Any other output,
+  `line` and `message` set and the other strings empty, and its summary, if it
+  has one, becomes `summary` (at most 1,024 bytes). Any other output,
   outcome mismatch, malformed record or oversized output keeps the raw
-  `output` text with an empty findings list and still returns 200; findings
+  `output` text with an empty findings list and no `summary` and still returns
+  200; findings
   are capped at 200 per run with `findings_truncated`. `explainHold` with
-  `detail=true` remains path-rule only. `runs` is empty when the PR has no decision yet. No new tables,
+  `detail=true` remains path-rule only. `summary` is an AI check's explanation of
+  the change: untrusted text the PR author can steer, to be shown as plain text
+  and never linkified. It is omitted, never null or empty, when there is none,
+  and the response doesn't say why; `getPR` has the run's `error`. After a new
+  push and before its decision, `runs` are still the latest decision's, so a
+  client matches them by `run_id`. `runs` is empty when the PR has no decision yet. No new tables,
   events or migrations are added; `httpapi.Options.Blobs` defaults to `pgblob`
   over the server pool and `mc serve` passes its existing blob store.
 - `x-mc-error-codes`: `unauthenticated`, `insufficient_scope`,

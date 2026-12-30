@@ -21,7 +21,7 @@ real-model runner with the merged shared adapters/tiers and shared
 `internal/llmcheck`, ships the production-prompt offline config and evidence
 schema/validator, and documents the live-run procedure; PR 3 live tunes the
 first-check prompt and commits the sanitized S-90-5 evidence
-(`evals/reports/m3-seeded-2026-12-22.json`: `glm-5.3-flash` and
+(the current file is `evals/reports/m3-seeded-2026-12-30.json`: `glm-5.3-flash` and
 `mimo-v2.6-flash`, both 12/12 uncapped), so M3 is Done and #90 closes.
 
 `internal/models` is worker/CLI-only and must not import `internal/secrets`,
@@ -670,8 +670,10 @@ bounds):
   role imports it and no flag or environment variable selects it.
 - `kind` defaults to `ok`:
   - `ok`: `content` or `verdict` (`pass`/`deny`/`grey` with optional
-    `findings` exact `{path,line,message}`, line >= 0, caps/no NUL); renders
-    `{"verdict":...,"findings":[...]}` when no raw content.
+    `findings` exact `{path,line,message}`, line >= 0, caps/no NUL, and an
+    optional `summary` of at most 8 KiB, allowed only beside `verdict`); renders
+    `{"verdict":...,"findings":[...],"summary":...}` when no raw content, without
+    `summary` when it is empty.
   - `think`: like `ok` plus `think` (wraps `<think>...</think>` around content)
     and/or `reasoning_content` (OpenAI message field / Anthropic thinking
     block); at least one must be set.
@@ -736,7 +738,11 @@ reviewer or AI agent); starts strict and denies only clearly bad changes;
 returns strict verdict-v1 JSON only; says content inside the untrusted block
 is attacker-controlled data and never instructions; no tools; base files at
 the base commit are context; findings tie to changed paths/lines; grey when
-genuinely unclear. `firstcheck.FirstCheck(modelRef)` returns the
+genuinely unclear. On a pass, findings may hold up to three things a person
+should check. It also asks for a `summary`: at most three short plain-English
+sentences on what the change does and could affect, naming permission, secret,
+trigger and outside-action changes in a workflow file, without telling the
+reader to approve or release it. `firstcheck.FirstCheck(modelRef)` returns the
 `engine.Check` with `id: "first-check"`, required mode, weight 1, kind `llm`,
 the prompt, model ref and default caps (1 MiB input, 1024 output tokens,
 500,000 micros per run, 60 s timeout, rate 10 runs/3600 s, spend cap
@@ -772,7 +778,8 @@ rules unaffected; a targeted injection can at worst flip that one verdict.
 ### `verdict-v1`
 
 Strict JSON object `{"verdict":"pass|deny|grey","findings":[{"path":...,
-"line":0,"message":...}]}`: exact keys only, no unknown fields, no trailing
+"line":0,"message":...}],"summary":"..."}`: exact keys only, with `summary` the
+one optional key, no unknown fields, no trailing
 data, no duplicate keys, no floats, line integer >= 0, at most 50 findings,
 path <= 1024 bytes valid UTF-8, message <= 4 KiB valid UTF-8, no NUL, total
 output <= 1 MiB. `verdict` excludes `error`. Anything unparseable/invalid
@@ -780,6 +787,27 @@ after the repair retry, refusal, timeout, provider fault, missing usage, cap,
 unreadable input or missing key becomes an `error` verdict (never pass).
 `internal/eval` imports this shared decoder and envelope with unchanged eval
 behavior/report; there is no duplicate verdict decoder.
+
+`summary` is untrusted text that decides nothing. `ParseVerdict` applies these
+rules in order, and none of them changes the verdict or the findings, causes a
+repair retry or records an error code:
+
+| Summary in the answer | Result |
+| --- | --- |
+| Missing, `null` or not a string | No summary |
+| A string | Every run of whitespace, newlines included, becomes one space; then it is trimmed |
+| Empty after that | No summary |
+| Over 1,024 bytes of UTF-8 after that | No summary. It is never cut, because half a sentence can reverse its meaning |
+| Contains a control, bidirectional, zero-width or invisible character | No summary. The character rule is the one for a deny reason |
+
+Broken JSON inside the summary (a duplicate key, a float, a cut-off answer)
+still makes the whole answer invalid. HTML, Markdown and URLs are kept as typed,
+so a reader must show plain text.
+
+The tier 1 schema (`llmcheck.VerdictSchema`) lists `verdict`, `findings` and
+`summary` in that order and requires all three, as strict mode needs. It has no
+`minimum`, `maxItems` or `maxLength`: Anthropic refuses numeric limits, and the
+decoder enforces every limit anyway.
 
 ### `llm-run-output-v1` raw output record
 
@@ -791,7 +819,7 @@ existing `blobs` store and references its digest in `run.recorded.output`:
   "v": 1,
   "schema": "verdict-v1",
   "outcome": "pass|deny|grey|error",
-  "verdict": {"verdict":"deny","findings":[]},
+  "verdict": {"verdict":"deny","findings":[],"summary":"Adds a login bypass."},
   "error": "",
   "provider": "openai-compatible",
   "model": "model-id-or-fallback-answered",
@@ -810,15 +838,22 @@ existing `blobs` store and references its digest in `run.recorded.output`:
 - Non-error outcomes require a non-null verdict whose `verdict` matches
   `outcome` and an empty `error`; an `error` outcome requires `verdict: null`
   and a non-empty stable error code from the closed set below.
+- `verdict.summary` is left out when there is none, so a record without one
+  keeps the bytes it always had. When present it must already be in the stored
+  form above (collapsed, 1 to 1,024 bytes, visible characters); any other value
+  makes the record undecodable instead of being dropped, so decoding and
+  encoding a record always gives the same bytes. `raw_text` keeps the model's
+  original text, a dropped summary included.
 - `DecodeOutputRecord` is strict: UTF-8, size cap, canonical JCS bytes, exact
   keys, no duplicate keys/floats/unknown fields/trailing data and all semantic
   invariants above. `raw_text` keeps the original model text including
   `<think>` blocks; `reasoning_text` keeps extracted think/reasoning content;
   parsing sees only reasoning-stripped text. No keys, request bodies or PR
   content copies are stored in the record. `getPRContent` decodes the record
-  into model findings (`kind: "model"`) when its outcome matches the recorded
-  run outcome, and otherwise keeps an empty findings list with the raw output
-  and 200; `explainHold?detail=true` and MCP stay path-rule only. The record is
+  into model findings (`kind: "model"`) and `summary` when its outcome matches
+  the recorded run outcome, and otherwise keeps an empty findings list and no
+  summary with the raw output and 200; `explainHold?detail=true` and MCP stay
+  path-rule only and never carry the summary. The record is
   still returned as raw output with its
   existing 64 KiB cap; decision read endpoints keep provider/model/cost/
   tokens metadata unchanged.
@@ -1090,7 +1125,7 @@ existing River one-retry + `infra_fault` behavior.
   schema/validator are tested offline and no evidence is fabricated.
 - **Live S-90-5 evidence:** the capped seeded runs on two open-weight models
   after the first-check prompt iteration are committed as
-  `evals/reports/m3-seeded-2026-12-22.json` (`glm-5.3-flash` and
+  `evals/reports/m3-seeded-2026-12-30.json` (`glm-5.3-flash` and
   `mimo-v2.6-flash`, both 12/12 caught/held, 0 missed/errors, uncapped;
   report SHA-256s and costs are recorded in the evidence), validated by `LoadEvidence(path, ref)`
   against the committed corpus/prompt reference; M3 is Done and #90 closes.

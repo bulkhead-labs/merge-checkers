@@ -129,8 +129,13 @@ The API is the product: the UI, the CLI and the MCP server should all be its cli
   into typed plain findings and an AI check's `llm-run-output-v1` record is
   decoded into `kind: "model"` findings when its outcome matches the recorded
   verdict (a mismatch, malformed or oversized output keeps an empty list and
-  the raw output, never an error); `explainHold?detail=true` stays path-rule
-  only. Missing
+  the raw output, never an error). The same record gives `runs[].summary`, the AI
+  check's short explanation (at most 1,024 bytes), left out when there is none:
+  a rule check, a check that errored, a record without a summary or one that
+  doesn't decode. The PR author can steer that text, so it is untrusted: show it
+  as plain text and never turn it into links. `explainHold` and the MCP tools
+  don't carry it, so an agent never reads "approved" there;
+  `explainHold?detail=true` stays path-rule only. Missing
   PR input is `404 not_found`, malformed parameters `400 invalid_parameter`,
   and any missing, mismatched or tampered fact, projection row, manifest or
   blob is `500 chain_invalid`; responses are `Cache-Control: no-store`. Blob

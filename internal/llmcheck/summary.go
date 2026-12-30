@@ -42,17 +42,17 @@ func validateSummary(s string) error {
 		return fmt.Errorf("summary whitespace is not collapsed")
 	}
 	for _, r := range s {
-		if !VisibleRune(r) {
+		if !visibleRune(r) {
 			return fmt.Errorf("summary contains a control or invisible character")
 		}
 	}
 	return nil
 }
 
-// VisibleRune reports whether r is U+0020 or renders as something. It is the
+// visibleRune reports whether r is U+0020 or renders as something. It is the
 // character rule of facts.ValidateDenyReason, copied because this package must
 // not import the engine; a test keeps the two equal.
-func VisibleRune(r rune) bool {
+func visibleRune(r rune) bool {
 	return unicode.IsPrint(r) && !unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) &&
 		!unicode.Is(unicode.Variation_Selector, r) && r != '\u2800'
 }

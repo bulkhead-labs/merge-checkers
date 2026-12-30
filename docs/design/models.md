@@ -102,7 +102,7 @@ Nothing runs the probe automatically or checks the policy against it.
   shared pure `internal/llmcheck` untrusted tagged envelope (fresh random
   16-byte tag per request regenerated on collision), strict `verdict-v1`
   decoder (findings <= 50, path <= 1024 B, message <= 4 KiB, no floats/
-  unknown/trailing/NUL) and canonical JCS `llm-run-output-v1` record (raw and
+  unknown/trailing/NUL, plus the optional `summary` below) and canonical JCS `llm-run-output-v1` record (raw and
   reasoning text capped 64 KiB each, total <= 1 MiB, verdict null on error),
   also imported by `internal/eval`; `internal/checks/modelcheck`
   runs adapters with retries disabled, owns one infrastructure retry
@@ -127,6 +127,21 @@ Nothing runs the probe automatically or checks the policy against it.
   `model.url` in `stack.json`, and provisions a
   fresh `keys/worker.agekey` (0600) + sealed `secrets/worker.sops.yaml`
   `model_api_key` passed only to the worker role.
+- **Summary:** the same answer explains the change in at most three short
+  sentences, so there is no extra model call. `internal/llmcheck/summary.go`
+  collapses its whitespace and drops it, never cuts it, when it is not a string,
+  is empty, is over 1,024 bytes or has a control, bidirectional or invisible
+  character. Dropping it changes neither the verdict nor the findings and causes
+  no retry; broken JSON is still an invalid answer. It is stored as
+  `verdict.summary` in the `llm-run-output-v1` record, where only that exact form
+  decodes. Records without one keep their bytes. The PR author can steer the
+  text, and a clean-looking summary can still lie.
+- **How each tier asks for it:** the prompt asks for it on every tier, and the
+  tier 1 schema also requires it, as the last key so the verdict is written
+  first. The schema carries no numeric or length limits, because Anthropic
+  refuses some of them; the decoder enforces ours. The prompt is part of the
+  signed rules, so rules signed with the older prompt get a summary only from
+  the tier 1 schema until someone signs a change.
 - **Model key host binding:** each worker model key
   has a sealed `<key_name>_hosts` value beside it (comma-separated exact
   `host` or `host:port`; no port means 443; loopback entries must name the
@@ -187,7 +202,7 @@ Nothing runs the probe automatically or checks the policy against it.
   `invalid_usage`, no retry, zero usage, fail closed). The live-run procedure is in `evals/README.md` and `docs/spec/eval-report.md`. Live capped runs of the committed prompt (`internal/checks/firstcheck/prompt.md`) hold all 12 cases
   on both open-weight models (`glm-5.3-flash` and `mimo-v2.6-flash`, 0
   missed/errors, `capped: false`), recorded as strict sanitized
-  `evals/reports/m3-seeded-2026-12-22.json` validated by
+  `evals/reports/m3-seeded-2026-12-30.json` validated by
   `LoadEvidence`/`ValidateAgainst` against the committed corpus/prompt
   reference; full reports stay local under `.mc/eval/` and the sealed worker
   key is never committed.
@@ -200,6 +215,7 @@ Nothing runs the probe automatically or checks the policy against it.
 ## Not built yet
 
 - Model keys entered in the UI, stored in Postgres and encrypted to the worker (#214).
+- A live run of an Anthropic check; the live evidence covers only the OpenAI-compatible adapter.
 - The egress allowlist for model hosts, including models on the team's own network (#151).
 - Model hosts are bound by host, not path.
 - Managed-tier default models.

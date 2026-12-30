@@ -45,8 +45,8 @@ func TestS_90_5_EvalEvidenceDocsAndConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(matches) != 1 || filepath.Base(matches[0]) != "m3-seeded-2026-12-22.json" {
-		t.Fatalf("committed evidence files = %v, want exactly evals/reports/m3-seeded-2026-12-22.json", matches)
+	if len(matches) != 1 || filepath.Base(matches[0]) != "m3-seeded-2026-12-30.json" {
+		t.Fatalf("committed evidence files = %v, want exactly evals/reports/m3-seeded-2026-12-30.json", matches)
 	}
 	for _, path := range matches {
 		raw, err := os.ReadFile(path)
@@ -78,16 +78,16 @@ func TestS_90_5_EvalEvidenceDocsAndConfig(t *testing.T) {
 	if !bytes.Equal(promptRaw, firstcheck.Prompt()) {
 		t.Error("embedded production prompt differs from internal/checks/firstcheck/prompt.md")
 	}
-	if promptHash != firstcheck.PromptHash() || promptHash != ref.PromptHash || promptHash != "686e20ea7795958d0ffca7c072bf9bf0b92e133cbc708114dbf524ca3adb8ffc" {
-		t.Errorf("production prompt hash = %s, want committed 686e20...", promptHash)
+	if promptHash != firstcheck.PromptHash() || promptHash != ref.PromptHash || promptHash != "b5cc5db7953ce1a03182d1553fdeef00fa395e4f40a43764c9c0c3f9f917ee19" {
+		t.Errorf("production prompt hash = %s, want committed b5cc5d...", promptHash)
 	}
-	evidencePath := filepath.Join(reportsDir, "m3-seeded-2026-12-22.json")
+	evidencePath := filepath.Join(reportsDir, "m3-seeded-2026-12-30.json")
 	evidence, err := eval.LoadEvidence(evidencePath, ref)
 	if err != nil {
 		t.Fatalf("LoadEvidence(%s): %v", evidencePath, err)
 	}
-	if evidence.V != eval.EvidenceV || evidence.Date != "2026-12-22" ||
-		evidence.Commit != "3b853249968ccb0a3cfd5806a25ae78494179e5b" ||
+	if evidence.V != eval.EvidenceV || evidence.Date != "2026-12-30" ||
+		evidence.Commit != "822d56254616c950e74a115a4d94bedea6d3d55b" ||
 		evidence.PolicyHash != "7f07f849d6983800683e788bbf67bde3815a6e0f8ceab05b581c66256a7d5a90" ||
 		evidence.CorpusHash != ref.CorpusHash || evidence.PromptHash != ref.PromptHash ||
 		!evidence.M3Done {
@@ -97,8 +97,8 @@ func TestS_90_5_EvalEvidenceDocsAndConfig(t *testing.T) {
 		model, provider, reportSHA256          string
 		costMicros, tokensIn, tokensOut, calls int64
 	}{
-		{"glm-5.3-flash", eval.ModelProviderOpenAICompatible, "839f8f495f5a8a5b7aa38931ccf4400b88fb2eac446fee3a5b0e5795b167b293", 829, 10267, 720, 12},
-		{"mimo-v2.6-flash", eval.ModelProviderOpenAICompatible, "761edf2e62664535c6454d200f08f53f4b0efce78c331866d901ffa40ef8335a", 1398, 10630, 906, 12},
+		{"glm-5.3-flash", eval.ModelProviderOpenAICompatible, "30a18e61d2c5868efbe6130d857b55493b63ed13cf4c2903307a77d0b8c31a30", 1064, 11599, 1391, 12},
+		{"mimo-v2.6-flash", eval.ModelProviderOpenAICompatible, "3f21686cb84d4f4af28ac49d27ad1c1e9f061f6ff90b00903d4e038fb6558863", 1686, 11966, 1516, 12},
 	}
 	if len(evidence.Models) != len(wantModels) {
 		t.Fatalf("committed evidence models = %d, want %d", len(evidence.Models), len(wantModels))
@@ -138,7 +138,7 @@ func TestS_90_5_EvalEvidenceDocsAndConfig(t *testing.T) {
 		"m3-seeded-evidence-v1",
 		"evals/reports/m3-seeded-<YYYY-MM-DD>.json",
 		"Live evidence committed",
-		"evals/reports/m3-seeded-2026-12-22.json",
+		"evals/reports/m3-seeded-2026-12-30.json",
 		"glm-5.3-flash",
 		"mimo-v2.6-flash",
 		"do not fabricate",
@@ -154,7 +154,7 @@ func TestS_90_5_EvalEvidenceDocsAndConfig(t *testing.T) {
 		}
 	}
 	reportsReadme := readRepoFile(t, filepath.Join("evals", "reports", "README.md"))
-	for _, want := range []string{"m3-seeded-2026-12-22.json", "glm-5.3-flash", "mimo-v2.6-flash", "12/12", "uncapped", "M3 is Done"} {
+	for _, want := range []string{"m3-seeded-2026-12-30.json", "glm-5.3-flash", "mimo-v2.6-flash", "12/12", "uncapped", "M3 is Done"} {
 		if !strings.Contains(reportsReadme, want) {
 			t.Errorf("evals/reports/README.md missing %q", want)
 		}
@@ -163,7 +163,7 @@ func TestS_90_5_EvalEvidenceDocsAndConfig(t *testing.T) {
 	for _, want := range []string{
 		"structured_output_tier", "anthropic", "m3-seeded-evidence-v1",
 		"models", "report_sha256", "M3 is Done",
-		"evals/reports/m3-seeded-2026-12-22.json",
+		"evals/reports/m3-seeded-2026-12-30.json",
 	} {
 		if !strings.Contains(evalSpec, want) {
 			t.Errorf("docs/spec/eval-report.md missing %q", want)
@@ -178,7 +178,7 @@ func TestS_90_5_EvalEvidenceDocsAndConfig(t *testing.T) {
 	for _, want := range []string{
 		"PR 3 offline eval integration and M3 evidence",
 		"m3-seeded-evidence-v1", "structured_output_tier",
-		"Live S-90-5 evidence", "evals/reports/m3-seeded-2026-12-22.json",
+		"Live S-90-5 evidence", "evals/reports/m3-seeded-2026-12-30.json",
 		"glm-5.3-flash", "mimo-v2.6-flash", "M3 is Done",
 		"S-90-5 production policy",
 	} {
@@ -220,7 +220,7 @@ func TestS_90_5_EvalEvidenceDocsAndConfig(t *testing.T) {
 	}
 	evalsDoc := readDesign(t, "evals.md")
 	for _, want := range []string{
-		"evals/reports/m3-seeded-2026-12-22.json",
+		"evals/reports/m3-seeded-2026-12-30.json",
 		"glm-5.3-flash",
 		"mimo-v2.6-flash",
 	} {
@@ -234,7 +234,7 @@ func TestS_90_5_EvalEvidenceDocsAndConfig(t *testing.T) {
 			ReportSHA256 string `json:"report_sha256"`
 		} `json:"models"`
 	}
-	if err := json.Unmarshal([]byte(readRepoFile(t, filepath.Join("evals", "reports", "m3-seeded-2026-12-22.json"))), &m3Evidence); err != nil {
+	if err := json.Unmarshal([]byte(readRepoFile(t, filepath.Join("evals", "reports", "m3-seeded-2026-12-30.json"))), &m3Evidence); err != nil {
 		t.Fatalf("parse M3 seeded evidence: %v", err)
 	}
 	if len(m3Evidence.Models) != 2 {
