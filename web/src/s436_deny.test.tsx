@@ -196,7 +196,7 @@ describe("S-436-3 a refused deny", () => {
   const LIMIT = "You had already signed at least 64 denies from other pull requests for this one's latest commit, and they still stood.";
   const NO_BASE = "The gate didn't know this pull request's base branch. If it is open, try again later.";
   const GENERAL = "caller is not allowed to perform this operation";
-  const LOST = "Couldn't reach the gate, so nothing was signed. Try again.";
+  const LOST = "The gate gave no usable answer, so nothing was signed. Try again.";
 
   it.each<[number, string, string, string]>([
     [409, "invalid_state", REPEATED, REPEATED],

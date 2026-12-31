@@ -1685,7 +1685,7 @@ before you try again." when it didn't.
 When a deny can't start, nothing was signed and the reason stays: the dialog says what the
 server said for a 403 or 409, "The gate didn't accept this reason. Change it and try
 again." for a 400, "The gate's event log failed its check, so it couldn't start the deny."
-for `chain_invalid`, and "Couldn't reach the gate, so nothing was signed. Try again." for
+for `chain_invalid`, and "The gate gave no usable answer, so nothing was signed. Try again." for
 no answer or another 5xx.
 
 When a page can't load:

@@ -1207,7 +1207,7 @@ export const SENTENCES: Sentence[] = [
   { text: "Everyone who can read this gate can see your reason.", in: "deny", stands: "It is how the gate works." },
   { text: "Continue", in: "deny", stands: "It is a button that always works with a good reason." },
   { text: "Starting…", in: "deny", falseWhen: ({ waiting }) => unless(waiting.denyStart, "the gate has answered") },
-  { text: "Couldn't reach the gate, so nothing was signed. Try again.", in: "deny", stands: ATTEMPT },
+  { text: "The gate gave no usable answer, so nothing was signed. Try again.", in: "deny", stands: ATTEMPT },
   { text: "This took longer than 5 minutes. Start again.", in: "deny", stands: ATTEMPT },
   {
     text: "You've already denied this pull request.",

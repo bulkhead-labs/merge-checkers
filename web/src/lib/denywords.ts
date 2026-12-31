@@ -84,7 +84,7 @@ export function denyStartError({ status, code, message }: { status?: number; cod
     return "The gate's event log failed its check, so it couldn't start the deny.";
   }
   if (status === undefined || status < 400 || status >= 500) {
-    return "Couldn't reach the gate, so nothing was signed. Try again.";
+    return "The gate gave no usable answer, so nothing was signed. Try again.";
   }
   if (status === 400) {
     return "The gate didn't accept this reason. Change it and try again.";
