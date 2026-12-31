@@ -23,6 +23,7 @@ import {
   visibleText,
 } from "./testing/miniDom";
 import { prSummary } from "./testing/prSummary";
+import { withExtraSeeds } from "./testing/randomSteps";
 
 const HASH_A = "a".repeat(64);
 const ALICE = PERSON_ID;
@@ -589,12 +590,16 @@ function expectedRows(snap: Snapshot, _model: ListModel): string[] {
 }
 
 let gate: FakeGate;
+let gateOpen = false;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], now: Date.UTC(2026, 11, 28, 12) });
 });
 afterEach(async () => {
-  await gate.close();
+  if (gateOpen) {
+    await gate.close();
+    gateOpen = false;
+  }
   vi.useRealTimers();
 });
 
@@ -604,6 +609,7 @@ async function walk(seed: number): Promise<void> {
   const log: string[] = [];
   const choose = (values: readonly string[]): string => values[Math.floor(random() * values.length)]!;
   gate = new FakeGate();
+  gateOpen = true;
   const seen = new Set<PendingRequest>();
   const outcomes = new Map<PendingRequest, Outcome>();
   const heldLate: HeldLate[] = [];
@@ -930,12 +936,12 @@ async function walk(seed: number): Promise<void> {
 }
 
 describe("S-366 random steps", () => {
-  it("walks random gates and holds every answer against the model", async () => {
-    for (const seed of SEEDS) {
-      await walk(seed);
-      await gate.close();
-      gate = new FakeGate();
-    }
+  it.each(withExtraSeeds(SEEDS))("S-366 random steps hold every answer against the model: seed %i", async (seed) => {
+    await walk(seed);
+  });
+
+  // Last, because it is about all the walks above.
+  it("the walks reach every part, badge, failure and row kind", () => {
     expect([...coverage.parts].sort()).toEqual(["decided", "needs", "waiting"]);
     expect([...coverage.badges].sort()).toEqual([
       "approved",
@@ -965,5 +971,5 @@ describe("S-366 random steps", () => {
       "pushed",
       "rules changed",
     ]);
-  }, 120_000);
+  });
 });

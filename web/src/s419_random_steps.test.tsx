@@ -8,7 +8,8 @@ import { describe, expect, it, vi } from "vitest";
 import { TEST_IDS } from "./testids";
 import { byTestId, descendants, miniDocument, type MiniElement } from "./testing/miniDom";
 import { placesOf, SENTENCES, type Context } from "./testing/releaseLines";
-import { extraSeeds, runWalk, SEEDS, type Coverage, type ReleaseWalk, type WalkOptions } from "./testing/releaseWalk";
+import { runWalk, SEEDS, type Coverage, type ReleaseWalk, type WalkOptions } from "./testing/releaseWalk";
+import { withExtraSeeds } from "./testing/randomSteps";
 
 const coverage: Coverage = { sentences: new Set(), steps: new Set() };
 const nowhere = (): Coverage => ({ sentences: new Set(), steps: new Set() });
@@ -54,7 +55,7 @@ const SIGNED_THEN_UNKNOWN = [
 ];
 
 describe("random steps on the pull request page and the key confirmation", () => {
-  it.each([...SEEDS, ...extraSeeds()])("S-419-5 says nothing that its row calls false: seed %i", async (seed) => {
+  it.each(withExtraSeeds(SEEDS))("S-419-5 says nothing that its row calls false: seed %i", async (seed) => {
     const { problem } = await runWalk(seed, coverage);
     if (problem) {
       throw new Error(problem);
@@ -811,6 +812,242 @@ describe("random steps on the pull request page and the key confirmation", () =>
     const stale = facts.find((fact) => fact.kind === "hint" && fact.stale)!;
     const told = facts.map((fact) => (fact === stale ? { ...page.pr, asOf: stale.asOf, read: stale.read, asked: stale.asked, current: false } : fact));
     expect(row.falseWhen!({ ...context, facts: told }, {})).toContain("newer commit, base or policy");
+  });
+
+  /** Seed 53723567: the reader's request runs out, and they sign the one that replaced it. */
+  const SIGNED_THE_NEXT = [
+    ...DIALOG,
+    "sign",
+    "touch the key",
+    "the request expires",
+    "signature: answered",
+    "getReleaseRequest 1: 500",
+    "getPR 2: now",
+    "explainHold 2: now",
+    "getReleaseRequest 2: 500",
+    "the reader signs in another tab, no event",
+    "an event",
+    "explainHold 3: now",
+    "getPR 3: now",
+  ];
+  it("a signature on another request doesn't say what became of this one, but one on this request does", async () => {
+    const text = "We couldn't load the latest state. Close this and use Refresh before you try again.";
+    const row = SENTENCES.find((sentence) => sentence.text === text)!;
+    const read = vi.spyOn(row, "falseWhen");
+    const { problem, walk } = await runWalk(1, coverage, { signersNeeded: 2, deniesNeeded: 1, script: SIGNED_THE_NEXT });
+    const context = read.mock.calls.at(-1)![0];
+    read.mockRestore();
+    expect(problem).toBeNull();
+    expect(JSON.parse(walk.screens.at(-1)!).dialog).toContain(text);
+    // The same steps, with that signature on the request of the confirmation.
+    const { facts, dialog } = context;
+    const signed = facts.find((fact) => fact.kind === "hint" && fact.viewer === "already_signed")!;
+    const here = facts.map((fact) => (fact === signed ? { ...signed, request: dialog!.request.id } : fact));
+    expect(here).not.toEqual(facts);
+    expect(row.falseWhen!({ ...context, facts: here as typeof facts }, {})).toContain("the reader has signed");
+  });
+
+  /**
+   * Seed 631337872: a change is taken back between the two answers of one read, and of the
+   * next read only the explainHold arrives, which says that a release counts. The gate gives
+   * the page the same answers when the pull request was released and then changed again, and
+   * then the deny does stop it.
+   */
+  const OVERLAP = [
+    "someone denies it, no event",
+    "push, no event",
+    "getPR 1: now",
+    "the change is taken back, no event",
+    "explainHold 1: now",
+    "getPRContent 1: now",
+  ];
+  const RELEASED_NOW = [...OVERLAP, "someone else signs", "getPR 2: 500", "explainHold 2: now"];
+  const RELEASED_THEN_CHANGED = [
+    ...OVERLAP,
+    "someone else signs, no event",
+    "the gate records the result, no event",
+    "push",
+    "getPR 2: 500",
+    "explainHold 2: now",
+  ];
+  it.each<[Context["place"], string, number, Record<string, string>]>([
+    ["banner", "Denied", 1, {}],
+    ["banner", "Denied by {person}", 1, { person: "Unknown person (per_bbbb…)" }],
+    ["banner", "The gate won't let it merge. After a new push it is checked again, and still needs a person to release it.", 1, {}],
+    ["panel", "It can't be released until its checks finish.", 1, {}],
+    ["banner", "{count} of {needed} denies", 2, { count: "1", needed: "2" }],
+    ["banner", "One more person has to deny it.", 2, {}],
+  ])("the denies stand after a getPR that says it changed, until a later answer says it is current: the %s says %s (%i to deny)", async (place, text, deniesNeeded, value) => {
+    const row = SENTENCES.find((sentence) => sentence.text === text)!;
+    const read = vi.spyOn(row, "falseWhen");
+    const screens: string[] = [];
+    for (const script of [RELEASED_THEN_CHANGED, RELEASED_NOW]) {
+      const { problem, walk } = await runWalk(1, coverage, { signersNeeded: 1, deniesNeeded, script });
+      expect(problem).toBeNull();
+      screens.push(walk.screens.at(-1)!);
+    }
+    const calls = read.mock.calls.map(([context]) => context);
+    read.mockRestore();
+    expect(screens[1]).toBe(screens[0]);
+    // The same steps, with the explainHold that shows it as current asked for after that getPR.
+    const context = { ...calls.at(-1)!, place };
+    const { facts, page } = context;
+    expect(row.falseWhen!(context, value)).toBeNull();
+    const allowed = facts.find((fact) => fact.kind === "hint" && fact.allowed)!;
+    const later = facts.map((fact) => (fact === allowed ? { ...allowed, asked: page.pr.read } : fact));
+    expect(row.falseWhen!({ ...context, facts: later as typeof facts }, value)).not.toBeNull();
+    // And with a getPR that doesn't say that it changed.
+    const pr = { ...page.pr, current: true };
+    const current = facts.map((fact) => (fact === page.pr ? pr : fact));
+    expect(row.falseWhen!({ ...context, page: { ...page, pr }, facts: current }, value)).not.toBeNull();
+  });
+
+  /** Seeds 1333001895 and 1777001075: the same, but explainHold says that it changed and getPR that it didn't. */
+  it("the denies stand after an explainHold that says it changed, until a later answer says it is current", async () => {
+    const row = SENTENCES.find(({ text }) => text === "One more person has to deny it.")!;
+    const read = vi.spyOn(row, "falseWhen");
+    const released = ["someone denies it, no event", ...LOADED, "someone else signs", "getPR 2: now", "explainHold 2: now", "an event"];
+    const screens: string[] = [];
+    // The gate gives the same answers when the pull request is still changed at the end.
+    for (const steps of [
+      ["getPR 3: now", "push, no event", "explainHold 3: now"],
+      ["push, no event", "explainHold 3: now", "the change is taken back, no event", "getPR 3: now"],
+    ]) {
+      const { problem, walk } = await runWalk(1, coverage, { signersNeeded: 1, deniesNeeded: 2, script: [...released, ...steps] });
+      expect(problem).toBeNull();
+      screens.push(walk.screens.at(-1)!);
+    }
+    const context = read.mock.calls.at(-1)![0];
+    read.mockRestore();
+    expect(JSON.parse(screens[1]!).banner).toContain("One more person has to deny it.");
+    expect(screens[1]).toBe(screens[0]);
+    // The same steps, with that getPR asked for after the explainHold.
+    const { facts, page } = context;
+    const pr = { ...page.pr, asked: page.hint!.read };
+    const later = facts.map((fact) => (fact === page.pr ? pr : fact));
+    expect(row.falseWhen!({ ...context, page: { ...page, pr }, facts: later }, {})).not.toBeNull();
+  });
+
+  /** Seed 97000685: a late start answer names one open request, and an explainHold that overlaps it another. */
+  it("a signature ends the line about an attempt, unless nothing tells which request is over", async () => {
+    const text = "This request expired before enough people signed it.";
+    const row = SENTENCES.find((sentence) => sentence.text === text)!;
+    const read = vi.spyOn(row, "falseWhen");
+    const { problem, walk } = await runWalk(1, coverage, {
+      signersNeeded: 2,
+      deniesNeeded: 1,
+      script: [...EXPIRED_MEANWHILE, "getReleaseRequest 1: now", "close"],
+    });
+    const context = read.mock.calls.at(-1)![0];
+    read.mockRestore();
+    expect(problem).toBeNull();
+    expect(JSON.parse(walk.screens.at(-1)!).panel).toContain(`Couldn't check who can release it\nUse Refresh.\n${text}`);
+    // The same steps, with the signature read after the start's answer.
+    const { facts } = context;
+    const start = facts.find((fact) => fact.kind === "request")!;
+    const later = facts.map((fact) => (fact.kind === "hint" && fact.viewer === "already_signed" ? { ...fact, asked: start.read, read: start.read } : fact));
+    expect(row.falseWhen!({ ...context, facts: later }, {})).toContain("the reader has signed");
+  });
+
+  /** Seed 1456000094: the request is read as replaced, and an explainHold that overlaps that as open. */
+  it("a signature is unsure while a read that overlaps it says that its request was replaced", async () => {
+    const text = "Couldn't check who can release it";
+    const row = SENTENCES.find((sentence) => sentence.text === text)!;
+    const read = vi.spyOn(row, "falseWhen");
+    const script = [
+      ...SIGNED_ELSEWHERE,
+      "getReleaseRequest 1: now",
+      "push",
+      "getReleaseRequest 2: now",
+      "the change is taken back, no event",
+      "getPR 3: now",
+      "explainHold 3: now",
+    ];
+    const { problem, walk } = await runWalk(1, coverage, { signersNeeded: 2, deniesNeeded: 1, script });
+    const context = read.mock.calls.at(-1)![0];
+    read.mockRestore();
+    expect(problem).toBeNull();
+    expect(JSON.parse(walk.screens.at(-1)!).panel).toContain(text);
+    // The same steps, with the explainHold asked for after that read of the request.
+    const { facts, page } = context;
+    const replaced = facts.find((fact) => fact.kind === "request" && fact.status === "superseded")!;
+    const hint = { ...page.hint!, asked: replaced.read };
+    const later = facts.map((fact) => (fact === page.hint ? hint : fact));
+    expect(row.falseWhen!({ ...context, page: { ...page, hint }, facts: later }, {})).toContain("explainHold answered");
+  });
+
+  /** Seed 1044000937: the release stood beside one deny, and the second undoes it, which only the request shows. */
+  it("a deny that a release only knew of doesn't keep it", async () => {
+    const row = SENTENCES.find(({ text }) => text === "Denied by {person}")!;
+    const read = vi.spyOn(row, "falseWhen");
+    const script = [
+      ...DIALOG,
+      "someone else signs",
+      "getReleaseRequest 1: now",
+      "getPR 2: now",
+      "explainHold 2: now",
+      "someone denies it",
+      "getPR 3: now",
+      "explainHold 3: now",
+      "someone denies it, no event",
+      "getReleaseRequest 2: now",
+    ];
+    const { problem, walk } = await runWalk(1, coverage, { signersNeeded: 1, deniesNeeded: 2, script });
+    const [context, value] = read.mock.calls.at(-1)!;
+    read.mockRestore();
+    expect(problem).toBeNull();
+    expect(JSON.parse(walk.screens.at(-1)!).banner).toContain("Denied by");
+    // The same steps, with a release that had overruled that first deny: the old request doesn't undo it.
+    const over = context.facts.map((fact) => (fact.kind !== "request" && fact.denies.length === 1 ? { ...fact, overrules: fact.denies } : fact));
+    expect(row.falseWhen!({ ...context, facts: over }, value)).toContain("the pull request was released");
+  });
+
+  /** Seed 1345000291: the pull request changes before its release is recorded, and a Refresh reads that. */
+  it("a release that no longer counts doesn't say what became of a signature", async () => {
+    const text = "Your key signed, but we lost the answer.";
+    const row = SENTENCES.find((sentence) => sentence.text === text)!;
+    const read = vi.spyOn(row, "falseWhen");
+    const script = [
+      ...DIALOG,
+      ...SENT,
+      "close",
+      "someone else signs, no event",
+      "getPR 2: now",
+      "explainHold 2: now",
+      "push, no event",
+      "Refresh",
+      "signature: the late answer is lost",
+      "getPR 3: now",
+      "explainHold 3: now",
+      "getPRContent 3: now",
+    ];
+    const { problem, walk } = await runWalk(1, coverage, { signersNeeded: 2, deniesNeeded: 1, script });
+    const context = read.mock.calls.at(-1)![0];
+    read.mockRestore();
+    expect(problem).toBeNull();
+    expect(JSON.parse(walk.screens.at(-1)!).panel).toContain(text);
+    // The same steps, with that explainHold asked for before the page had read the release.
+    const { facts, page } = context;
+    const early = facts.map((fact) => (fact === page.hint ? { ...page.hint, asked: 0 } : fact));
+    expect(row.falseWhen!({ ...context, facts: early }, {})).toContain("the pull request was released");
+  });
+
+  /** Seed 1111000481: the request is open again after a refusal, and then the gate refuses it again. */
+  it("the gate's newest refusal is the one that counts", async () => {
+    const text = "The gate refused your signature, so this can't be signed any more.";
+    const row = SENTENCES.find((sentence) => sentence.text === text)!;
+    const read = vi.spyOn(row, "falseWhen");
+    const { problem, walk } = await runWalk(1, coverage, {
+      signersNeeded: 1,
+      deniesNeeded: 1,
+      script: [...REFUSED_MEANWHILE, "sign", "touch the key", "push, no event", "signature: answered", "getReleaseRequest 3: 500"],
+    });
+    const context = read.mock.calls.at(-1)![0];
+    read.mockRestore();
+    expect(problem).toBeNull();
+    expect(JSON.parse(walk.screens.at(-1)!).dialog).toContain(text);
+    // Without the second refusal the line is false: the request was read as open since the first.
+    expect(row.falseWhen!({ ...context, refusals: context.refusals.slice(0, 1) }, {})).toContain("the reader can sign");
   });
 
   /** What the page says instead. Few random walks get to these. */

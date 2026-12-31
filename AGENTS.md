@@ -111,7 +111,16 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   `web-check`, `web-e2e-check` (`tsc --noEmit` only, no browser) and tests
   (failing on any skipped test and on any top-level test over 120 s, and
   printing the five slowest top-level tests); must pass before marking a PR
-  ready (rule 4).
+  ready (rule 4). `web-check` asks Vitest what `_random_steps` would run
+  (`vitest list _random_steps --json=<file>` with `MC_WALK_SEEDS=999999937`
+  set explicitly, a seed no fixed seed uses) and `internal/tools/walkguard`
+  fails naming any `web/src/**/*_random_steps.test.{ts,tsx}` file that has no
+  listed case ending `seed 999999937` (or when the list is empty, unreadable
+  or missing), so every random-step test must build its cases as
+  `it.each(withExtraSeeds(SEEDS))("... seed %i", ...)` and a test that can't
+  take extra sequences fails `make check`; the guard runs no test and reads
+  Vitest's list, not source text, and `internal/repotest` checks that
+  `web-check` still runs it.
   CI runs the same `make check` prerequisites in Makefile order as three bounded
   steps in the single `check` job (`make fmt-check vet`; `make openapi
   sqlc-check api-check web-check web-e2e-check`; `make test`) with explicit
@@ -323,7 +332,13 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   or merges it; it reads the e2e path list (`on.push.paths`) from
   `.github/workflows/e2e.yml` at runtime, needs git 2.38 or newer for
   `git merge-tree --write-tree`, and
-  has no skip or bypass flag or environment override.
+  has no skip or bypass flag or environment override. When a changed path is
+  under `web/`, it also walks new random-step sequences for every
+  `web/src/**/*_random_steps.test.{ts,tsx}`, derived from the head commit, through the
+  `random-steps` target; a failure stops before `make build` and names the seed,
+  its steps and the rerun command, and the walk child gets only `PATH`, `HOME`,
+  `TMPDIR` and `LANG`, with its Vitest JSON report required to show every asked
+  seed passed.
 - Milestones M1 to M7 on GitHub follow the build order in the technical
   design.
 - This file is the single source of rules. Harness-specific files (such as

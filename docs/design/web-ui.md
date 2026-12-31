@@ -607,7 +607,10 @@ claim too.
   by a deny. That undoes only a release that overrules no more than this request lists,
   however late it is read.
 - A release that isn't on `getPR`'s record shows while that decision is current, or once
-  an answer asked for after that `getPR` says that it counts. After a change was taken
+  an answer asked for after that `getPR` shows that it is current again: an open or
+  released request, or an `explainHold` that allows a release. An `explainHold` that says
+  it passes doesn't show that, because it says so of an old decision too. Until then a
+  newer version may be waiting, and the denies stand. After a change was taken
   back the box offers a release again only when `getPR` says that the decision is
   current, because the rest of the page is from that read too.
 - A request is over for good once it expired, once it misses a known deny and isn't
