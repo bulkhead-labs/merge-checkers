@@ -892,12 +892,12 @@ describe("random steps on the pull request page and the key confirmation", () =>
   const REFRESHED = (read: number) => ["close", "Refresh", `getPR ${read}: now`, `explainHold ${read}: now`, `getPRContent ${read}: now`];
   it.each<[string, Partial<Record<Context["place"], string>>, string[]]>([
     ["S-470-1 a change is taken back, and then the request runs out", { dialog: RAN_OUT }, TAKEN_BACK_OVER],
-    ["S-470-1 the same, closed", { panel: `${YOU_CAN}\n${RAN_OUT}\nRelease\n` }, [...TAKEN_BACK_OVER, "close"]],
+    ["S-470-1 the same, closed", { panel: `${YOU_CAN}\n${RAN_OUT}\nReleaseDeny\n` }, [...TAKEN_BACK_OVER, "close"]],
     ["S-470-1 the request had expired already", { dialog: EXPIRED }, EXPIRED_THEN_SUPERSEDED],
-    ["S-470-1 the same, closed", { panel: `${YOU_CAN}\n${EXPIRED}\nRelease\n` }, [...EXPIRED_THEN_SUPERSEDED, "close"]],
+    ["S-470-1 the same, closed", { panel: `${YOU_CAN}\n${EXPIRED}\nReleaseDeny\n` }, [...EXPIRED_THEN_SUPERSEDED, "close"]],
     [
       "S-470-1 only explainHold can be read",
-      { panel: `${NO_HINT}\nUse Refresh.\n${RAN_OUT}\nRelease\n` },
+      { panel: `${NO_HINT}\nUse Refresh.\n${RAN_OUT}\nReleaseDeny\n` },
       [...TAKEN_BACK, "getPR 3: 500", "explainHold 3: now", "getReleaseRequest 2: 500", "close"],
     ],
     [

@@ -13,8 +13,11 @@
  */
 import { PERSON_ID } from "./gate";
 import {
+  peopleIn,
   personOf,
   shortCommit,
+  type DenyFact,
+  type DenyStart,
   type Fact,
   type HintFact,
   type PRFact,
@@ -42,16 +45,29 @@ export interface Attempt {
   unconfirmed: boolean;
 }
 
+/** One press of the key button in the deny dialog. */
+export interface DenyAttempt {
+  id: string;
+  state: "prompt" | "sent" | "cancelled" | "refused" | "lost" | "recorded";
+}
+
 /** All that the page has been told, and what it still waits for. */
 export interface Context {
-  place: "banner" | "panel" | "dialog";
+  /** "dialog" is the key confirmation of a release, and "deny" both steps of the other dialog. */
+  place: "banner" | "panel" | "dialog" | "deny";
   /** Every answer that the page used, oldest first. */
   facts: Fact[];
   /** Every 409 to a start or a signature, oldest first. */
   refusals: Refusal[];
   page: PageRead;
   dialog: { request: RequestFact; openedOn: PageRead } | null;
+  /** The deny dialog, and the deny that it asks a key for. */
+  deny: { openedOn: PageRead; start: DenyStart | null } | null;
   attempt: Attempt | null;
+  /** The last attempt, when that was to deny. */
+  denyAttempt: DenyAttempt | null;
+  /** Every deny that the gate recorded and told the page so, oldest first. */
+  recorded: DenyFact[];
   /** The last read that wasn't dropped. */
   last: Record<"page" | "request", "ok" | "failed" | "chain_invalid">;
   /**
@@ -61,24 +77,42 @@ export interface Context {
   doubt: number;
   /** The decision that the reader last tried to release, until the confirmation opens or a Refresh. */
   started: number | null;
-  waiting: { start: boolean; key: boolean; approve: number | null; lookup: boolean };
+  waiting: {
+    start: boolean;
+    key: boolean;
+    approve: number | null;
+    lookup: boolean;
+    deny: "start" | "signature" | null;
+  };
   /** The line on screen that it is part of. */
   whole: string;
 }
+
+const PLACES = {
+  both: ["panel", "dialog"],
+  page: ["banner", "panel"],
+  dialogs: ["dialog", "deny"],
+  all: ["panel", "dialog", "deny"],
+  denials: ["panel", "deny"],
+} satisfies Record<string, Array<Context["place"]>>;
 
 /** Why a sentence is false, or null. */
 type Reason = string | null;
 
 export interface Sentence {
   text: string;
-  /** "both": the box and the dialog. "page": the banner and the box. */
-  in: "banner" | "panel" | "dialog" | "both" | "page";
+  /**
+   * "both": the box and the confirmation of a release. "page": the banner and the box.
+   * "dialogs": that confirmation and the deny dialog. "all": the box and both dialogs.
+   * "denials": the box and the deny dialog.
+   */
+  in: Context["place"] | keyof typeof PLACES;
   /** For a sentence that no answer can make false: why not. */
   stands?: string;
   falseWhen?: (c: Context, value: Record<string, string>) => Reason;
 }
 
-const told = (fact: Fact | Refusal, what: string): string => `the page has been told that ${what} (step ${fact.step})`;
+const told = (fact: Fact | Refusal | DenyFact, what: string): string => `the page has been told that ${what} (step ${fact.step})`;
 const unless = (true_: unknown, otherwise: string): Reason => (true_ ? null : otherwise);
 
 function newest<T extends Fact>(facts: T[]): T | null {
@@ -251,13 +285,34 @@ const REFUSED = "the gate has refused that";
 const UNDONE = "nothing that the page has been told says so now";
 
 /** The latest explainHold, unless the page has been told of a deny that it doesn't know. */
-const hintNow = ({ page: { hint }, facts }: Context): HintFact | null =>
-  hint && !facts.some((fact) => knowsMore(fact, hint)) ? hint : null;
+const hintNow = ({ page: { hint }, facts, recorded }: Context): HintFact | null =>
+  hint && !facts.some((fact) => knowsMore(fact, hint)) && recorded.every(({ id }) => hint.denies.includes(id)) ? hint : null;
+
+/**
+ * The gate recorded the reader's deny and no answer names it yet. A read without it is an
+ * older one, however late it was asked for or read, so until then nothing says that the pull
+ * request passes, waits for a release or is released.
+ */
+function unread(c: Context): Reason {
+  const deny = c.recorded.find(({ id }) => !readDeny(c, id));
+  return deny ? told(deny, "the reader's deny was recorded, and no answer names it yet") : null;
+}
+
+/** An answer with a DenyView that names this deny. */
+const readDeny = (c: Context, id: string): Fact | undefined =>
+  c.facts.find((fact) => fact.kind !== "request" && fact.denies.includes(id));
+
+/** The reader's own deny, when no release that still counts overruled it. */
+function ownDeny(c: Context): Reason {
+  const id = openDenies(c).find((one) => personOf(one) === PERSON_ID);
+  const fact = id && readDeny(c, id);
+  return fact ? told(fact, "the reader has denied it") : null;
+}
 
 /** "You've signed" and "Approval recorded": false once the signature no longer waits for anyone. */
 function signatureWaits(c: Context): Reason {
   const facts = known(c);
-  const over = waitsForRelease(c);
+  const over = unread(c) ?? waitsForRelease(c);
   if (over) {
     return over;
   }
@@ -300,6 +355,7 @@ function canStart(c: Context): Reason {
   // As far as the page knows, a check has no verdict yet. The gate refuses to start one then.
   const missing = lastVerdict(c) ? null : "no answer says that every check has a verdict";
   return (
+    unread(c) ??
     waitsForRelease(c) ??
     missing ??
     (refused && !since ? told(refused, REFUSED) : null)
@@ -341,7 +397,8 @@ function offersKey(c: Context): Reason {
   const { pr } = c.page;
   const waits = waitsForRelease(c);
   const signed = signedFact(c);
-  const deny = known(c).find((fact) => newDeny(fact, request));
+  const deny =
+    known(c).find((fact) => newDeny(fact, request)) ?? c.recorded.find(({ id }) => !request.denies.includes(id));
   const refused = standingRefusal(c);
   return (
     waits ??
@@ -398,6 +455,9 @@ function aboutAttempt(c: Context, signed = signatureStands(c)): Reason {
  * decision, or the end of the request, doesn't end them (web-ui.md, Decision box).
  */
 function nothingHappened(c: Context): Reason {
+  if (c.denyAttempt && c.place !== "dialog") {
+    return unless(c.denyAttempt.state === "cancelled", "that signature was sent") ?? ownDeny(c);
+  }
   if (c.place === "panel") {
     return aboutAttempt(c);
   }
@@ -409,8 +469,9 @@ function nothingHappened(c: Context): Reason {
   );
 }
 
-/** Every deny that any answer has named. Each person denies once here, so it counts people too. */
-const allDenies = (c: Context): Set<string> => new Set(c.facts.flatMap((fact) => fact.denies));
+/** Every deny that any answer has named. */
+const allDenies = (c: Context): Set<string> =>
+  new Set([...c.facts.flatMap((fact) => fact.denies), ...c.recorded.map(({ id }) => id)]);
 
 /** An answer says that a deny stops this decision or a newer one, or that one undid its release. */
 const stopped = (c: Context): boolean =>
@@ -422,15 +483,18 @@ const stopped = (c: Context): boolean =>
 /** How many people have denied it: every answer can name one that the others don't. */
 function deniedBy(c: Context, people: number): Reason {
   const released = deniesStand(c) ? null : releasedFact(c);
-  const count = allDenies(c).size;
+  const count = peopleIn([...allDenies(c)]);
   return released
     ? told(released, RELEASED)
     : (unless(count === people, count > people ? `${MORE}: ${count}` : NEVER) ??
         unless(stopped(c), "no answer says that this stops it"));
 }
 
-/** "You can overrule…": that the reader can still release it, too. */
-const overruling = (c: Context, people: number): Reason => deniedBy(c, people) ?? canRelease(c);
+/** "You can overrule the deny…", or "the denies": that the reader can still release it, too. */
+function overruling(c: Context, many: boolean): Reason {
+  const count = allDenies(c).size;
+  return isStopped(c) ?? unless(count > 1 === many, `the page has been told of ${count} denies`) ?? canRelease(c);
+}
 
 /** A deny that nothing overrules: a denied pull request never reads as let through (web-ui.md, Denied pull requests). */
 function denied(c: Context): Reason {
@@ -541,6 +605,10 @@ function movedAway(c: Context): Reason {
 /** "Released for this commit" and the lines under it. */
 function released(c: Context, overruling: boolean | null): Reason {
   const { released: said, undone } = release(c);
+  const mine = unread(c);
+  if (mine) {
+    return mine;
+  }
   if (!said || undone) {
     return undone ? told(undone, LOST) : NEVER;
   }
@@ -632,16 +700,16 @@ export const SENTENCES: Sentence[] = [
       // Nothing says who can sign now after a failed attempt, or once the request that the
       // reader had signed is over, or while they may have signed the open one.
       const old = hint && (signs(hint) ? !signatureStands(c) : hint.viewer === "can_sign" && (hint.read <= c.doubt || maybeSigned(c, hint)));
-      return waitsForRelease(c) ?? (hint && !old ? told(hint, "explainHold answered") : null);
+      return unread(c) ?? waitsForRelease(c) ?? (hint && !old ? told(hint, "explainHold answered") : null);
     },
   },
   { text: "Use Refresh.", in: "panel", stands: ADVICE },
-  { text: "Held", in: "banner", falseWhen: (c) => cardsMiss(c) ?? waitsForRelease(c) ?? denied(c) },
+  { text: "Held", in: "banner", falseWhen: (c) => cardsMiss(c) ?? unread(c) ?? waitsForRelease(c) ?? denied(c) },
   { text: "Denied", in: "page", falseWhen: isStopped },
   {
     text: "Denied by {person}",
     in: "banner",
-    falseWhen: (c, { person }) => deniedBy(c, 1) ?? unless(who(person!).every((id) => allDenies(c).has(id)), NEVER),
+    falseWhen: (c, { person }) => deniedBy(c, 1) ?? unless(who(c, person!).length > 0, NEVER),
   },
   { text: "Denied by {count} people", in: "banner", falseWhen: (c, { count }) => deniedBy(c, Number(count)) },
   { text: "“It logs the token.”", in: "banner", falseWhen: isStopped },
@@ -655,17 +723,17 @@ export const SENTENCES: Sentence[] = [
     in: "banner",
     falseWhen: (c) => isStopped(c) ?? unless(c.page.pr.settled, NEVER),
   },
-  { text: "You can overrule the deny and release it.", in: "panel", falseWhen: (c) => overruling(c, 1) ?? needs(c, 1) },
-  { text: "You can overrule the denies and release it.", in: "panel", falseWhen: (c) => overruling(c, 2) ?? needs(c, 1) },
+  { text: "You can overrule the deny and release it.", in: "panel", falseWhen: (c) => overruling(c, false) ?? needs(c, 1) },
+  { text: "You can overrule the denies and release it.", in: "panel", falseWhen: (c) => overruling(c, true) ?? needs(c, 1) },
   {
     text: "It takes {count} people to overrule the deny and release it. You can be one of them.",
     in: "panel",
-    falseWhen: (c, { count }) => overruling(c, 1) ?? needs(c, Number(count)),
+    falseWhen: (c, { count }) => overruling(c, false) ?? needs(c, Number(count)),
   },
   {
     text: "It takes {count} people to overrule the denies and release it. You can be one of them.",
     in: "panel",
-    falseWhen: (c, { count }) => overruling(c, 2) ?? needs(c, Number(count)),
+    falseWhen: (c, { count }) => overruling(c, true) ?? needs(c, Number(count)),
   },
   {
     text: "Denied before, so a person decides",
@@ -679,7 +747,7 @@ export const SENTENCES: Sentence[] = [
     text: "{person} denied an earlier version: “It logs the token.”",
     in: "panel",
     falseWhen: (c, { person }) =>
-      isStopped(c) ?? unless([...allDenies(c)].some((id) => who(person!).includes(id) && madeEarlier(c, id)), NEVER),
+      isStopped(c) ?? unless(who(c, person!).some((id) => madeEarlier(c, id)), NEVER),
   },
   { text: "Every check passes on this one.", in: "panel", falseWhen: (c) => unless(c.page.pr.allPass, NEVER) },
   { text: "Not every check passes on this one.", in: "panel", falseWhen: (c) => unless(!c.page.pr.allPass, "every check passed") },
@@ -689,20 +757,20 @@ export const SENTENCES: Sentence[] = [
     in: "banner",
     falseWhen: (c, { count, needed }) =>
       tooFew(c) ??
-      unless(Number(count) === openDenies(c).length, `${openDenies(c).length} people have denied it and weren't overruled`) ??
+      unless(Number(count) === peopleIn(openDenies(c)), `${peopleIn(openDenies(c))} people have denied it and weren't overruled`) ??
       unless(Number(needed) === 2, NEVER),
   },
   {
     text: "{person} denied this: “It logs the token.”",
     in: "banner",
-    falseWhen: (c, { person }) => tooFew(c) ?? unless(openDenies(c).some((id) => who(person!).includes(id)), NEVER),
+    falseWhen: (c, { person }) => tooFew(c) ?? unless(openDenies(c).some((id) => who(c, person!).includes(id)), NEVER),
   },
   {
     text: "One more person has to deny it.",
     in: "banner",
-    falseWhen: (c) => tooFew(c) ?? unless(openDenies(c).length === 1, MORE),
+    falseWhen: (c) => tooFew(c) ?? unless(peopleIn(openDenies(c)) === 1, MORE),
   },
-  { text: "Until then it stays held.", in: "banner", falseWhen: (c) => waitsForRelease(c) ?? denied(c) },
+  { text: "Until then it stays held.", in: "banner", falseWhen: (c) => unread(c) ?? waitsForRelease(c) ?? denied(c) },
   {
     text: "Until then the gate still lets it merge.",
     in: "banner",
@@ -754,6 +822,18 @@ export const SENTENCES: Sentence[] = [
             : movedAway(c);
     },
   },
+  {
+    text: "Your deny is recorded",
+    in: "page",
+    // It stays true. But once the page itself has read the deny, it has to say what that did.
+    falseWhen: (c) => {
+      const id = c.recorded.at(-1)?.id;
+      return !id ? NEVER : c.recorded.every((one) => c.page.pr.denies.includes(one.id)) ? told(c.page.pr, "what the deny did") : null;
+    },
+  },
+  { text: "Use Refresh to see what it changed.", in: "panel", stands: ADVICE },
+  { text: "Deny", in: "panel", falseWhen: canDeny },
+  { text: "You can still deny it.", in: "panel", falseWhen: (c) => canDeny(c) ?? (c.page.pr.approved ? passed(c) : letsMerge(c)) },
   { text: "Refresh", in: "panel", stands: "It is a button that always works." },
   { text: "Checking now", in: "page", falseWhen: checksRun },
   { text: "Usually takes a minute. There's nothing to decide yet.", in: "panel", falseWhen: checksRun },
@@ -809,11 +889,18 @@ export const SENTENCES: Sentence[] = [
       );
     },
   },
+  // One slot holds the line of the last attempt, so a line that both kinds have is about that one.
   { text: "Waiting for the gate", in: "panel", falseWhen: stillSent },
   { text: "Your signature was sent. Waiting for the gate's answer.", in: "panel", falseWhen: stillSent },
   // The title, and a note when the event log failed its check.
-  { text: "We can't tell if that went through", in: "panel", falseWhen: (c) => aboutAttempt(c) },
-  { text: "We can't tell if that went through.", in: "panel", falseWhen: (c) => aboutAttempt(c) },
+  { text: "We can't tell if that went through", in: "panel", falseWhen: (c) => (c.denyAttempt ? denyLost(c) : aboutAttempt(c)) },
+  { text: "We can't tell if that went through.", in: "panel", falseWhen: (c) => (c.denyAttempt ? denyLost(c) : aboutAttempt(c)) },
+  {
+    text: "Your key signed the deny, but we lost the answer. Use Refresh to see if it is here.",
+    in: "panel",
+    falseWhen: denyLost,
+  },
+  { text: "Your key signed the deny, but we lost the answer.", in: "panel", falseWhen: denyLost },
   { text: "Your key signed, but we lost the answer.", in: "panel", falseWhen: (c) => aboutAttempt(c) },
   { text: "Check the state shown here before you try again.", in: "panel", stands: ADVICE },
   { text: "The key prompt was closed or timed out.", in: "panel", falseWhen: nothingHappened },
@@ -848,8 +935,8 @@ export const SENTENCES: Sentence[] = [
   },
 
   // What became of an attempt, on either.
-  { text: "Nothing was signed.", in: "both", falseWhen: nothingHappened },
-  { text: "The key prompt was cancelled or timed out. Try again when you're ready.", in: "dialog", falseWhen: nothingHappened },
+  { text: "Nothing was signed.", in: "all", falseWhen: nothingHappened },
+  { text: "The key prompt was cancelled or timed out. Try again when you're ready.", in: "dialogs", falseWhen: nothingHappened },
   { text: "Nothing was released. You're not allowed to release this.", in: "both", falseWhen: nothingHappened },
   {
     text: "We couldn't confirm that your signature arrived.",
@@ -1046,7 +1133,7 @@ export const SENTENCES: Sentence[] = [
   },
   { text: "and overrule the deny", in: "dialog", falseWhen: (c) => unless(lists(c) === 1, NEVER) },
   { text: "and overrule {count} denies", in: "dialog", falseWhen: (c, { count }) => unless(Number(count) === lists(c), NEVER) },
-  { text: "?", in: "dialog", stands: "It ends the heading." },
+  { text: "?", in: "dialogs", stands: "It ends the heading." },
   {
     text: "You're letting acme/app #7 merge into main.",
     in: "dialog",
@@ -1076,8 +1163,8 @@ export const SENTENCES: Sentence[] = [
     in: "dialog",
     falseWhen: (c, { count, people }) => signedCount(c, Number(count), people!.split(", ")),
   },
-  { text: "It is recorded as alice.", in: "dialog", stands: "It is who is signed in." },
-  { text: "Exactly what your key signs", in: "dialog", stands: "It is the heading of a closed section." },
+  { text: "It is recorded as alice.", in: "dialogs", stands: "It is who is signed in." },
+  { text: "Exactly what your key signs", in: "dialogs", stands: "It is the heading of a closed section." },
   {
     text: "The latest title, description and diff aren't loaded on this page.",
     in: "dialog",
@@ -1087,20 +1174,120 @@ export const SENTENCES: Sentence[] = [
   { text: "Both decisions stay in the activity log.", in: "dialog", falseWhen: (c) => unless(lists(c) > 0, NEVER) },
   { text: "Release with your key", in: "dialog", falseWhen: (c) => offersKey(c) ?? unless(lists(c) === 0, "it overrules a deny") },
   { text: "Overrule with your key", in: "dialog", falseWhen: (c) => offersKey(c) ?? unless(lists(c) > 0, NEVER) },
-  { text: "Waiting for your key…", in: "dialog", falseWhen: ({ waiting }) => unless(waiting.key, "no key prompt is open") },
+  { text: "Waiting for your key…", in: "dialogs", falseWhen: ({ waiting }) => unless(waiting.key, "no key prompt is open") },
   {
     text: "Sending your signature…",
-    in: "dialog",
-    falseWhen: ({ waiting }) => unless(waiting.approve !== null, "the gate has answered"),
+    in: "dialogs",
+    falseWhen: ({ place, waiting }) =>
+      unless(place === "deny" ? waiting.deny === "signature" : waiting.approve !== null, "the gate has answered"),
   },
   {
     text: "Checking the latest state…",
-    in: "dialog",
+    in: "dialogs",
     falseWhen: ({ waiting }) => unless(waiting.lookup, "nothing is being read"),
   },
-  { text: "Cancel", in: "dialog", stands: "It is a button that is always there." },
-  { text: "Close", in: "dialog", stands: "It is a button that is always there." },
+  { text: "Cancel", in: "dialogs", stands: "It is a button that is always there." },
+  { text: "Close", in: "dialogs", stands: "It is a button that is always there." },
+
+  // The deny dialog: the reason.
+  {
+    text: "Deny “Change {change}”",
+    in: "deny",
+    falseWhen: ({ deny }, { change }) => unless(Number(change) === deny!.openedOn.pr.n, "that is the title of another commit"),
+  },
+  {
+    text: "Deny app #7",
+    in: "deny",
+    falseWhen: ({ deny }) => unless(deny!.openedOn.content !== deny!.openedOn.pr.n, "the page had read the title"),
+  },
+  { text: "Why?", in: "deny", stands: "It is the name of the field." },
+  { text: "It logs the token.", in: "deny", stands: "The reader typed it." },
+  { text: "18 of 500", in: "deny", stands: "The reader always types the same reason." },
+  { text: "Everyone who can read this gate can see your reason.", in: "deny", stands: "It is how the gate works." },
+  { text: "Continue", in: "deny", stands: "It is a button that always works with a good reason." },
+  { text: "Starting…", in: "deny", falseWhen: ({ waiting }) => unless(waiting.deny === "start", "the gate has answered") },
+  { text: "Couldn't reach the gate, so nothing was signed. Try again.", in: "deny", stands: ATTEMPT },
+  { text: "This took longer than 5 minutes. Start again.", in: "deny", stands: ATTEMPT },
+  // In the past tense. The gate can have recorded the deny all the same, and they don't say.
+  { text: "You had already denied this pull request, and that deny still stood for its latest commit.", in: "denials", falseWhen: saysRecorded },
+  { text: "The gate refused your signature. Start again.", in: "denials", falseWhen: saysRecorded },
+  {
+    text: "The gate had no open deny of this pull request from this sign-in. It may have run out, been used or replaced, or the gate may have restarted. Start again.",
+    in: "denials",
+    falseWhen: saysRecorded,
+  },
+
+  // The key.
+  { text: "You're denying acme/app #7: “It logs the token.”", in: "deny", stands: SIGNS },
+  {
+    text: "The gate won't pass it unless a release overrules the deny. A new push doesn't change that.",
+    in: "deny",
+    falseWhen: ({ deny }) => unless(deny!.start?.needed === 1, "it takes more people"),
+  },
+  {
+    text: "It takes {count} people to stop it. The gate counts each person once.",
+    in: "deny",
+    falseWhen: ({ deny }, { count }) => unless(deny!.start?.needed === Number(count), "it takes another number"),
+  },
+  { text: "Your deny stays after a new push.", in: "deny", falseWhen: ({ deny }) => unless(deny!.start, NEVER) },
+  {
+    text: "Until GitHub is updated, it can still merge.",
+    in: "deny",
+    falseWhen: ({ deny, page }) =>
+      unless(deny!.start?.needed === 1 && page.pr.n === deny!.start.n && page.pr.settled, "no answer says that GitHub shows a success"),
+  },
+  {
+    text: "This doesn't undo a merge, and the gate can't tell whether it has merged.",
+    in: "deny",
+    stands: "It is how the gate works: it records no merges.",
+  },
+  {
+    text: "GitHub only says Denied.",
+    in: "deny",
+    falseWhen: ({ deny, page }) =>
+      unless(deny!.start?.needed === 1 && page.pr.n === deny!.start.n, "one deny doesn't stop it, or it is about another decision"),
+  },
+  { text: "GitHub doesn't show your reason.", in: "deny", stands: "The signer never gets the reason." },
+  {
+    text: "Deny with your key",
+    in: "deny",
+    falseWhen: (c) =>
+      ownDeny(c) ??
+      unless(
+        c.deny!.start && (c.denyAttempt?.id !== c.deny!.start.id || c.denyAttempt.state === "cancelled"),
+        "the gate has had that signature",
+      ),
+  },
+  { text: "Back", in: "deny", falseWhen: ({ waiting }) => unless(waiting.deny !== "signature", "the signature is on its way") },
 ];
+
+/** The reader can deny it, and the page has read the newest result that it knows of. */
+function canDeny(c: Context): Reason {
+  const { pr } = c.page;
+  const released = releasedFact(c);
+  return (
+    unread(c) ??
+    denied(c) ??
+    ownDeny(c) ??
+    unless(pr.viewerDeny === "can_deny", "getPR doesn't say that the reader can") ??
+    (released ? null : cardsMiss(c)) ??
+    unless(released || pr.decided, "there is no result yet") ??
+    (c.page.changed ? told(pr, "there is a new decision") : movedAway(c))
+  );
+}
+
+/** That nobody knows if the deny was recorded: an answer that names it says so. */
+function denyLost(c: Context): Reason {
+  const { denyAttempt: attempt } = c;
+  const named = attempt && readDeny(c, attempt.id);
+  return attempt?.state !== "lost" ? NEVER : named ? told(named, "that deny was recorded") : null;
+}
+
+/** A refusal: once an answer names the deny, the page has to say that it was recorded. */
+function saysRecorded(c: Context): Reason {
+  const named = c.denyAttempt && readDeny(c, c.denyAttempt.id);
+  return named ? told(named, "that deny was recorded") : null;
+}
 
 /** An answer about decision `from` or a later one that says that its checks have finished. That never goes back. */
 function checksFinished(c: Context, from: number): Reason {
@@ -1181,9 +1368,11 @@ function isStopped(c: Context): Reason {
   return over ? told(over, RELEASED) : unless(stopped(c), "no answer says that a deny stops it");
 }
 
-/** The denies that this person made. */
-const who = (person: string): string[] =>
-  [0xd000, 0xd001].map((n) => (n + 1).toString(16).padStart(64, "0")).filter((id) => person.includes(personOf(id).slice(0, 8)));
+/** The denies that this person made, of all that the page has been told of. */
+const who = (c: Context, person: string): string[] =>
+  [...allDenies(c)].filter((id) =>
+    person.startsWith("alice") ? personOf(id) === PERSON_ID : person.includes(personOf(id).slice(0, 8)),
+  );
 
 /** Whether an answer says that a deny was made on another commit than the one on screen. */
 const madeEarlier = (c: Context, id: string): boolean => {
@@ -1204,7 +1393,7 @@ const openDenies = (c: Context): string[] => {
 
 /** That there are denies, and not enough of them to stop it. */
 function tooFew(c: Context): Reason {
-  const deny = denied(c);
+  const deny = unread(c) ?? denied(c);
   return deny ?? unless(openDenies(c).length > 0, NEVER);
 }
 
@@ -1239,7 +1428,7 @@ function stillCurrent(c: Context): Reason {
 }
 
 function passed(c: Context): Reason {
-  return unless(c.page.pr.approved, NEVER) ?? denied(c) ?? movedAway(c) ?? stillCurrent(c);
+  return unless(c.page.pr.approved, NEVER) ?? unread(c) ?? denied(c) ?? movedAway(c) ?? stillCurrent(c);
 }
 
 function letsMerge(c: Context): Reason {
@@ -1254,6 +1443,9 @@ function releaseRecorded(c: Context): Reason {
 }
 
 function stillSent(c: Context): Reason {
+  if (c.denyAttempt) {
+    return unless(c.waiting.deny === "signature", "the gate has answered, or the answer was lost") ?? saysRecorded(c);
+  }
   return aboutAttempt(c) ?? unless(c.waiting.approve === c.page.pr.n, "the gate has answered, or the answer was lost");
 }
 
@@ -1319,7 +1511,7 @@ const PATTERNS = SENTENCES.map((sentence) => ({
 
 /** The places that a sentence belongs to. */
 export const placesOf = ({ in: place }: Sentence): Array<Context["place"]> =>
-  place === "both" ? ["panel", "dialog"] : place === "page" ? ["banner", "panel"] : [place];
+  place in PLACES ? PLACES[place as keyof typeof PLACES] : [place as Context["place"]];
 const isIn = (sentence: Sentence, place: Context["place"]): boolean => placesOf(sentence).includes(place);
 
 export interface Found {

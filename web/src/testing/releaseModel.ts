@@ -3,7 +3,8 @@
  * (GateModel), its answers, and what the page has read from them (Fact). It
  * follows the server's code and never the page's, so the two can disagree.
  */
-import type { DenyView, ExplainHold, PRContent, PRDetail, ReleaseRequest } from "../api/client";
+import type { DenyBeginResponse, DenyView, ExplainHold, PRContent, PRDetail, ReleaseRequest } from "../api/client";
+import { encodeBase64Url } from "../lib/base64url";
 import { PERSON_ID } from "./gate";
 import { CONTENT, DETAIL, EXPLAIN, RELEASE_REQUEST } from "./readFactRows";
 
@@ -19,6 +20,8 @@ const DIFF: PRContent["diff"] = {
 };
 
 const hex = (n: number, length = 64) => (n + 1).toString(16).padStart(length, "0");
+/** What a key signs for a deny: its id, as the browser gets it. */
+const challengeOf = (id: string) => encodeBase64Url(Uint8Array.from(id.match(/../g)!, (byte) => parseInt(byte, 16)));
 const decisionNumber = (id: string) => parseInt(id, 16) - 1;
 export const shortCommit = (n: number) => hex(n, 40).slice(0, 7);
 
@@ -39,6 +42,22 @@ interface Deny {
   /** The commit that it was made on, as its decision's number. */
   n: number;
 }
+
+/** The deny that the reader started: one for each session, and only in memory. */
+interface Begun {
+  id: string;
+  n: number;
+  expires: number;
+}
+
+const FIRST_DENY = 0xd000;
+const PEOPLE = [BOB, CAROL, PERSON_ID];
+/** The id of a deny holds its number and who made it. */
+const denyId = (number: number, person: string) => hex(FIRST_DENY + number * PEOPLE.length + PEOPLE.indexOf(person));
+/** Who made a deny. */
+export const personOf = (id: string): string => PEOPLE[(parseInt(id, 16) - 1 - FIRST_DENY) % PEOPLE.length]!;
+/** How many different people made these denies. */
+export const peopleIn = (ids: readonly string[]): number => new Set(ids.map(personOf)).size;
 
 /** What is true at the gate. `time` counts every change, to say how new an answer is. */
 export class GateModel {
@@ -62,6 +81,9 @@ export class GateModel {
   /** Every deny covers each commit the pull request has pointed at. */
   denies: Deny[] = [];
   requests: Request[] = [];
+  private begun: Begun | null = null;
+  /** Counts the ids of denies, also of those that were only started. */
+  private denyNumber = 0;
 
   constructor(
     readonly signersNeeded: number,
@@ -70,8 +92,8 @@ export class GateModel {
 
   /** engine.overrulesDenies, and enough people. A deny made later can undo it. */
   private counts(request: Request): boolean {
-    const others = this.denies.filter((deny) => !request.lists.includes(deny.id)).length;
-    return request.signers.length >= this.signersNeeded && others < this.deniesNeeded;
+    const others = this.denies.filter((deny) => !request.lists.includes(deny.id)).map((deny) => deny.id);
+    return request.signers.length >= this.signersNeeded && peopleIn(others) < this.deniesNeeded;
   }
 
   /** The request that released the latest decision, recorded or not. */
@@ -93,7 +115,7 @@ export class GateModel {
   }
 
   private stopped(): boolean {
-    return this.denies.length >= this.deniesNeeded;
+    return peopleIn(this.denies.map((deny) => deny.id)) >= this.deniesNeeded;
   }
 
   /** What the gate would record for the latest decision now. */
@@ -152,9 +174,83 @@ export class GateModel {
     return null;
   }
 
-  deny(person: string): void {
-    const id = hex(this.denies.length + 0xd000);
-    this.denies.push({ id, person, at: new Date().toISOString(), n: this.moved ? this.n + 1 : this.n });
+  /** The number of the decision for the latest commit, also when there is none for it yet. */
+  private latest(): number {
+    return this.moved ? this.n + 1 : this.n;
+  }
+
+  deny(person: string, id = denyId(this.denyNumber++, person), n = this.latest()): void {
+    this.denies.push({ id, person, at: new Date().toISOString(), n });
+  }
+
+  /** `loadDenyStanding` for the reader, who is on the release list and has a key that works. */
+  viewerDeny(): "can_deny" | "already_denied" {
+    const over = this.moved ? [] : (this.released()?.lists ?? []);
+    return this.denies.some((deny) => deny.person === PERSON_ID && !over.includes(deny.id)) ? "already_denied" : "can_deny";
+  }
+
+  /** beginDeny: null is a 409, because the reader's own deny still stands. */
+  beginDeny(reason: string): DenyBeginResponse | null {
+    if (this.viewerDeny() !== "can_deny") {
+      return null;
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const begun: Begun = { id: denyId(this.denyNumber++, PERSON_ID), n: this.latest(), expires: now + 300 };
+    this.begun = begun;
+    const { org, repo, pr, base, base_ref, policy_hash } = RELEASE_REQUEST.action;
+    return {
+      deny_id: begun.id,
+      action: {
+        action: "deny",
+        org,
+        repo,
+        pr,
+        head: hex(begun.n, 40),
+        base,
+        base_ref,
+        decision: hex(begun.n),
+        policy_hash,
+        reason,
+        nonce: begun.id,
+        expires: begun.expires,
+      },
+      display: `deny ${begun.id}`,
+      needed: this.deniesNeeded,
+      expires_at: new Date(begun.expires * 1000).toISOString(),
+      options: {
+        challenge: challengeOf(begun.id),
+        rp_id: "gate.example.com",
+        timeout_ms: 60_000,
+        user_verification: "required",
+        allow_credential_ids: ["AAAA", "BBBB"],
+      },
+    };
+  }
+
+  /**
+   * finishDeny: the first attempt uses the deny up, right or wrong. Null when it is recorded,
+   * else why not: "restart" there is none, "repeated" the reader's own stands, "refused" the
+   * signature is for another one.
+   */
+  finishDeny(signed: string): "restart" | "repeated" | "refused" | null {
+    const { begun } = this;
+    this.begun = null;
+    if (!begun || begun.expires <= Date.now() / 1000) {
+      return "restart";
+    }
+    if (this.viewerDeny() !== "can_deny") {
+      return "repeated";
+    }
+    if (challengeOf(begun.id) !== signed) {
+      return "refused";
+    }
+    this.deny(PERSON_ID, begun.id, begun.n);
+    return null;
+  }
+
+  /** The gate refused a signature: that uses the deny up too. */
+  dropDeny(): void {
+    this.begun = null;
   }
 
   /** "held early": an objection holds it at once, whatever the other checks say later. */
@@ -192,7 +288,7 @@ export class GateModel {
       state:
         this.denies.length === 0 ? "none" : !this.stopped() ? "below" : released ? "overruled" : "stops",
       needed: this.denies.length === 0 ? 0 : this.deniesNeeded,
-      people: this.denies.length,
+      people: peopleIn(this.denies.map((deny) => deny.id)),
       items: this.denies.map((deny) => ({
         deny_id: deny.id,
         pr: 7,
@@ -247,6 +343,7 @@ export class GateModel {
       ...DETAIL,
       history: this.history(),
       denies: this.denyView(true),
+      viewer_deny: { state: this.viewerDeny() },
       input: { input_hash: hex(this.n), readable: true, reasons: [] },
       current: !this.moved,
       decision: {
@@ -363,6 +460,9 @@ export class GateModel {
     const denied = this.denied();
     const lines = (...all: Array<string | false>) => all.filter(Boolean).join("\n");
     const waits = denied && "It can't be released until its checks finish.";
+    const canDeny = !denied && this.viewerDeny() === "can_deny";
+    // Buttons side by side are read as one line.
+    const deny = canDeny && "Deny";
     if (this.moved) {
       return lines(
         denied ? "Denied" : "A newer version is waiting",
@@ -378,10 +478,12 @@ export class GateModel {
         "Released",
         mine ? `Signed by alice at ${at} UTC.` : "Signed with a key.",
         !this.settled && "GitHub hasn't been updated yet.",
+        canDeny && "You can still deny it.",
+        deny,
       );
     }
     if (!denied && this.approved) {
-      return lines("Passed", "The gate lets it merge.");
+      return lines("Passed", "The gate lets it merge.", canDeny && "You can still deny it.", deny);
     }
     if (!this.decided) {
       return lines(denied ? "Denied" : "Checking now", "Usually takes a minute. There's nothing to decide yet.", waits);
@@ -391,13 +493,14 @@ export class GateModel {
         denied ? "Denied" : "Waiting for the other checks",
         `Still waiting for ${this.missing.join(" and ")}.`,
         "A release has to wait until every check finishes.",
+        deny,
       );
     }
     if (this.viewer() === "already_signed") {
       return lines(
         "1 of 2 people released this",
         "You've signed. One more person on the release list has to.",
-        "Open the request",
+        `Open the request${deny || ""}`,
       );
     }
     const both = this.signersNeeded === 2;
@@ -406,12 +509,12 @@ export class GateModel {
       const needs = both
         ? "2 people need to release it. You can be one of them."
         : "One person needs to release it. You can.";
-      return lines("Your decision", needs, "Release", key);
+      return lines("Your decision", needs, `Release${deny || ""}`, key);
     }
     if (this.denies.every((deny) => deny.n !== this.n)) {
       return lines(
         "Denied before, so a person decides",
-        ...this.denies.map(({ person }) => `${nameOf(person)} denied an earlier version: “${DENY_REASON}”`),
+        ...this.denies.slice(0, 3).map(({ person }) => `${nameOf(person)} denied an earlier version: “${DENY_REASON}”`),
         this.allPass() ? "Every check passes on this one." : "Not every check passes on this one.",
         both && "It takes 2 people to release it.",
         "Overrule and release",
@@ -433,11 +536,13 @@ export class GateModel {
   bannerAfterRefresh(): string {
     const released = this.showsRelease();
     const lines: string[] = [];
+    const people = peopleIn(this.denies.map((deny) => deny.id));
     if (this.denied()) {
       const github = this.settled && !this.moved ? " GitHub hasn't been updated yet, so it may still show as passed." : "";
       lines.push(
-        this.denies.length === 1 ? `Denied by ${nameOf(this.denies[0]!.person)}` : `Denied by ${this.denies.length} people`,
-        ...this.denies.map(() => `“${DENY_REASON}”`),
+        people === 1 ? `Denied by ${nameOf(this.denies[0]!.person)}` : `Denied by ${people} people`,
+        // The box quotes three at most.
+        ...this.denies.slice(0, 3).map(() => `“${DENY_REASON}”`),
         `The gate won't let it merge. After a new push it is checked again, and still needs a person to release it.${github}`,
       );
       return lines.join("\n");
@@ -473,7 +578,7 @@ export class GateModel {
 }
 
 /** The page knows no name but the reader's. */
-const nameOf = (person: string): string => `Unknown person (${person.slice(0, 8)}…)`;
+const nameOf = (person: string): string => (person === PERSON_ID ? "alice" : `Unknown person (${person.slice(0, 8)}…)`);
 
 /** When an answer was true (`asOf`), asked for and read, in GateModel's `time`. */
 interface Read {
@@ -510,6 +615,8 @@ export interface PRFact extends Read {
   overrules: string[];
   /** The decision on whose commit each deny was made. */
   madeOn: Record<string, number>;
+  /** Whether the reader could deny it. */
+  viewerDeny: string | null;
 }
 
 /** One explainHold answer that the page used. */
@@ -574,15 +681,25 @@ export interface Refusal extends Read {
   code: "conflict" | "invalid_state";
 }
 
+/** The gate recorded a deny by the reader, and the page got that answer. It doesn't say what it did. */
+export interface DenyFact extends Read {
+  kind: "deny";
+  id: string;
+}
+
+/** The gate's answer to starting a deny: what the key signs, and how many people it takes. */
+export interface DenyStart extends Read {
+  kind: "deny start";
+  id: string;
+  needed: number;
+}
+
 export type When = Omit<Read, "n">;
 
 const denyIds = (view: DenyView) => view.items.map((deny) => deny.deny_id);
 const overruledIn = (view: DenyView) => denyIds({ ...view, items: view.items.filter((deny) => deny.overruled) });
 const madeOn = (...views: DenyView[]) =>
   Object.fromEntries(views.flatMap(({ items }) => items.map((deny) => [deny.deny_id, decisionNumber(deny.head_sha)])));
-/** Who made a deny: the first is always by bob and the second by carol. */
-export const personOf = (id: string): string => ((parseInt(id, 16) - 1) % 2 === 0 ? BOB : CAROL);
-
 export function prFact(detail: PRDetail, when: When): PRFact {
   const decision = detail.decision!;
   const overruled = decision.denies.state === "overruled";
@@ -605,6 +722,7 @@ export function prFact(detail: PRDetail, when: When): PRFact {
     denies: [...new Set([...denyIds(detail.denies), ...denyIds(decision.denies)])],
     overrules: overruledIn(decision.denies),
     madeOn: madeOn(detail.denies, decision.denies),
+    viewerDeny: detail.viewer_deny?.state ?? null,
   };
 }
 
@@ -650,5 +768,13 @@ export function requestFact(request: ReleaseRequest, when: When, signature = fal
     signature,
   };
 }
+
+export const denyStart = (answer: DenyBeginResponse, when: When): DenyStart => ({
+  ...when,
+  kind: "deny start",
+  id: answer.deny_id,
+  n: decisionNumber(answer.action.decision),
+  needed: answer.needed,
+});
 
 export const contentNumber = (content: PRContent) => decisionNumber(content.input_hash);

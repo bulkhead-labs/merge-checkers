@@ -1,36 +1,42 @@
 /**
- * One random walk over the pull request page and its key confirmation: the real
+ * One random walk over the pull request page, its key confirmation and its deny dialog: the real
  * App, a gate that changes meanwhile (releaseModel.ts), and answers that come in
  * any order, late, old or not at all. After each step no sentence in the state banner, the
  * decision box or the key confirmation may contradict what its row in releaseLines.ts says
  * makes it false. All other words on the page, in closed sections too, are checked against
  * what the answers said about the checks (wholePage.ts).
  *
- * To add a dialog, such as the one for Deny (#365):
- * - TEST_IDS.keyConfirmation finds the open dialog, and `dialog`, `attempt` and
- *   `started` assume that it is about a release. Give the walk's `dialog` a kind, and
- *   `Context.place` a value for the new dialog, so that a sentence can say where it belongs.
- * - Its steps go into `readerSteps`, its POSTs into `options` (as `post` does for the start
- *   and the signature), and the reads it causes into `findNew`.
+ * There are two dialogs. `dialog` is the confirmation of a release, with `attempt` and
+ * `started`; `deny` is the dialog for a deny, with `denyAttempt`. Only one is open at a time.
+ * The second step of a deny is a key confirmation too, so TEST_IDS.keyConfirmation alone
+ * doesn't say which it is. To add another dialog:
+ * - Give `Context.place` a value for it, so that a sentence can say where it belongs.
+ * - Its steps go into `readerSteps`, its POSTs into `options` (as `post` and `denyPost` do),
+ *   and the reads it causes into `findNew`.
  * - What its answers say becomes a `Fact` in releaseModel.ts, by the server's code.
  * - Its sentences go into SENTENCES. The last test fails until the walks reach each one.
  */
-import { byTestId, buttonNamed, click, visibleText, type MiniElement } from "./miniDom";
+import { byTestId, buttonNamed, click, typeInto, visibleText, type MiniElement } from "./miniDom";
 import { vi } from "vitest";
-import type { ExplainHold, PRContent, PRDetail, ReleaseRequest } from "../api/client";
+import type { DenyBeginResponse, ExplainHold, PRContent, PRDetail, ReleaseRequest } from "../api/client";
 import { TEST_IDS } from "../testids";
 import { FakeGate, PERSON_ID, type PendingRequest } from "./gate";
 import { ROWS_NOW } from "./readFactRows";
-import { readLine, type Attempt, type Context, type PageRead } from "./releaseLines";
+import { readLine, type Attempt, type Context, type DenyAttempt, type PageRead } from "./releaseLines";
 import {
   BOB,
   CAROL,
   contentNumber,
+  DENY_REASON,
+  denyStart,
   GateModel,
   hintFact,
   prFact,
   requestFact,
   REQUEST_TTL,
+  personOf,
+  type DenyFact,
+  type DenyStart,
   type Fact,
   type HintFact,
   type Refusal,
@@ -134,10 +140,17 @@ export class ReleaseWalk {
   private dialog: { serial: number; id: string; openedOn: PageRead } | null = null;
   private dialogs = 0;
   private attempt: Attempt | null = null;
+  private deny: { openedOn: PageRead; start: DenyStart | null } | null = null;
+  private denyAttempt: DenyAttempt | null = null;
+  /** The last lost deny, until a Refresh in which every read worked. */
+  private lostDeny: string | null = null;
+  private readonly recorded: DenyFact[] = [];
   private last: Context["last"] = { page: "ok", request: "ok" };
   private doubt = 0;
   /** The decision that the reader last tried to release. */
   private started: number | null = null;
+  /** The attempt to deny whose line a Refresh ends, when every read in it works. */
+  private reloaded: DenyAttempt | null = null;
   private starting: PendingRequest | null = null;
   /** What the gate did with a request whose answer is still on its way. */
   private readonly done = new Map<PendingRequest, (() => Promise<void>) & { fact?: ReleaseRequest }>();
@@ -145,6 +158,7 @@ export class ReleaseWalk {
   private readonly sent = new Map<PendingRequest, number>();
   /** Signatures whose answer was lost before the gate got them. */
   private readonly underway: string[] = [];
+  private readonly deniesUnderway: string[] = [];
 
   constructor(
     readonly seed: number,
@@ -170,8 +184,13 @@ export class ReleaseWalk {
   get panel(): MiniElement | null {
     return this.byId(TEST_IDS.releasePanel);
   }
+  /** The key confirmation of a release. */
   get confirmation(): MiniElement | null {
-    return this.byId(TEST_IDS.keyConfirmation);
+    return this.deny ? null : this.byId(TEST_IDS.keyConfirmation);
+  }
+  /** The deny dialog, in either step. */
+  get denyDialog(): MiniElement | null {
+    return this.byId(TEST_IDS.denyDialog) ?? (this.deny ? this.byId(TEST_IDS.keyConfirmation) : null);
   }
   private keyButton(): string {
     return this.byId(TEST_IDS.keyConfirmationConfirm)?.textContent ?? "";
@@ -195,7 +214,8 @@ export class ReleaseWalk {
   private wanted(read: Asked): boolean {
     const { batch } = read;
     if (batch) {
-      return batch === this.newest && (batch.load || (batch.epoch === this.epoch && !this.locked));
+      // Only the reads after a refused deny begin under the lock, and they end before it does.
+      return batch === this.newest && (batch.load || batch.epoch === this.epoch);
     }
     return read.dialog === this.dialog?.serial && (read.lookup || (read.epoch === this.epoch && !this.locked));
   }
@@ -235,6 +255,9 @@ export class ReleaseWalk {
 
   /** `ready`: the live page reads that may ask for the content next. */
   private findNew(ready: Batch[]): void {
+    if (this.deny && !this.denyDialog) {
+      this.deny = null;
+    }
     if (!this.confirmation && this.dialog) {
       this.dialog = null;
     }
@@ -258,11 +281,12 @@ export class ReleaseWalk {
           if (!this.refused) {
             this.started = null;
           }
+          this.reloaded = this.denyAttempt;
         }
         this.newest = { number: this.batches, load, epoch: this.epoch, asked: this.truth.time };
         this.ask(request, { ...at, name: `getPR ${this.batches}`, batch: this.newest, part: "detail" });
       } else if (request.path === `${PR}/explain`) {
-        const batch = this.locked ? null : this.newest;
+        const batch = this.locked && !this.deny ? null : this.newest;
         this.ask(request, {
           ...at,
           name: batch ? `explainHold ${batch.number}` : "explainHold, for the reason",
@@ -366,6 +390,9 @@ export class ReleaseWalk {
     this.note("page", side);
     if (load && side === "ok") {
       this.note("request", "ok");
+      if (this.reloaded === this.denyAttempt && this.lostDeny === this.denyAttempt?.id) {
+        this.lostDeny = null;
+      }
     }
   }
 
@@ -496,13 +523,161 @@ export class ReleaseWalk {
     return options;
   }
 
+  /** The gate handles beginDeny or finishDeny now, and `deliver` tells the page. */
+  private handleDeny(request: PendingRequest, name: "deny start" | "deny signature"): () => Promise<void> {
+    const asOf = () => this.when(at, asked);
+    const at = this.truth.time;
+    const asked = this.sent.get(request)!;
+    const repeated = () =>
+      request.problem(
+        409,
+        "invalid_state",
+        "You had already denied this pull request, and that deny still stood for its latest commit.",
+      );
+    if (name === "deny start") {
+      const answer = this.truth.beginDeny((request.body as { reason: string }).reason);
+      return async () => {
+        const step = this.byId(TEST_IDS.denyDialog);
+        await (answer ? request.json(answer) : repeated());
+        if (this.deny && step && !this.byId(TEST_IDS.denyDialog)) {
+          this.deny.start = denyStart(answer as DenyBeginResponse, asOf());
+        }
+      };
+    }
+    const id = this.denyAttempt!.id;
+    const refused = this.truth.finishDeny(this.signedDeny(request));
+    const recordedAt = new Date().toISOString();
+    return async () => {
+      if (!refused) {
+        this.setDeny(id, "recorded");
+        this.recorded.push({ ...asOf(), kind: "deny", id, n: 0 });
+        return request.json({ deny_id: id, seq: 30, at: recordedAt });
+      }
+      this.setDeny(id, "refused");
+      return refused === "repeated"
+        ? repeated()
+        : refused === "refused"
+          ? request.problem(403, "forbidden", "caller is not allowed to perform this operation")
+          : request.problem(
+              409,
+              "invalid_state",
+              "The gate had no open deny of this pull request from this sign-in. It may have run out, been used or replaced, or the gate may have restarted. Start again.",
+            );
+    };
+  }
+
+  /** What the key signed. */
+  private signedDeny({ body }: PendingRequest): string {
+    return (body as { assertion: { signed: string } }).assertion.signed;
+  }
+
+  private setDeny(id: string, state: DenyAttempt["state"]): void {
+    if (this.denyAttempt?.id === id) {
+      this.denyAttempt.state = state;
+    }
+    this.lostDeny = state === "lost" ? id : this.lostDeny === id ? null : this.lostDeny;
+  }
+
+  private denyPost(request: PendingRequest, name: "deny start" | "deny signature"): Option[] {
+    const finish = async (deliver: () => Promise<void>) => {
+      this.done.delete(request);
+      await deliver();
+    };
+    const lose = async (how: "500" | "no connection") => {
+      if (name === "deny signature") {
+        this.setDeny(this.denyAttempt!.id, "lost");
+      }
+      await (how === "500" ? request.problem(500, "internal") : request.drop());
+    };
+    const ready = this.done.get(request);
+    if (ready) {
+      return [
+        [`${name}: the late answer`, 3, () => finish(ready)],
+        [`${name}: the late answer is lost`, 1, () => finish(() => lose("no connection"))],
+      ];
+    }
+    const options: Option[] = [
+      [`${name}: answered`, 5, () => finish(this.handleDeny(request, name))],
+      [`${name}: handled, answer late`, 1.5, async () => void this.done.set(request, this.handleDeny(request, name))],
+      [`${name}: 500`, 0.4, () => lose("500")],
+    ];
+    if (name === "deny signature") {
+      const lost = async () => {
+        this.deniesUnderway.push(this.signedDeny(request));
+        await lose("no connection");
+      };
+      const refused = async () => {
+        this.truth.dropDeny();
+        this.setDeny(this.denyAttempt!.id, "refused");
+        await request.problem(403, "forbidden", "caller is not allowed to perform this operation");
+      };
+      options.push([`${name}: lost`, 1, lost], [`${name}: 403`, 0.5, refused]);
+    }
+    return options;
+  }
+
+  /** What the reader can do in the deny dialog. */
+  private denySteps(): Option[] {
+    const press = (element: MiniElement | null) => this.gate.act(() => click(element));
+    const options: Option[] = [];
+    if (this.byId(TEST_IDS.denyDialog)) {
+      const next = this.byId(TEST_IDS.denyContinue)!;
+      if (next.textContent === "Continue") {
+        options.push(["continue the deny", 5, () => press(next)]);
+      }
+      options.push(["close", 1, () => press(this.byId(TEST_IDS.denyClose))]);
+      return options;
+    }
+    const prompt = this.gate.prompts.at(-1);
+    const { id } = this.deny!.start!;
+    if (this.keyButton() === "Deny with your key") {
+      const sign = async () => {
+        this.denyAttempt = { id, state: "prompt" };
+        await press(this.byId(TEST_IDS.keyConfirmationConfirm));
+      };
+      options.push(["sign the deny", 6, sign]);
+    }
+    const asks = this.keyButton() === "Waiting for your key…";
+    if (asks) {
+      const touch = async () => {
+        this.setDeny(id, "sent");
+        await prompt!.touchKey();
+      };
+      const cancel = async () => {
+        this.setDeny(id, "cancelled");
+        await prompt!.cancel();
+      };
+      options.push(["touch the key", 6, touch], ["cancel the key prompt", 0.7, cancel]);
+    }
+    /** Ends the attempt at the prompt too. */
+    const leave = (button: string) => async () => {
+      if (asks) {
+        this.setDeny(id, "cancelled");
+      }
+      await press(this.byId(button));
+    };
+    if (this.byId(TEST_IDS.keyConfirmationBack)) {
+      const back = async () => {
+        await leave(TEST_IDS.keyConfirmationBack)();
+        this.deny!.start = null;
+      };
+      options.push(["back", 0.4, back]);
+    }
+    options.push(["close", 1, leave(TEST_IDS.keyConfirmationClose)]);
+    return options;
+  }
+
   private readerSteps(): Option[] {
     const options: Option[] = [];
     const press = (element: MiniElement | null) => this.gate.act(() => click(element));
     const prompt = this.gate.prompts.at(-1);
+    if (this.deny) {
+      return this.denySteps();
+    }
     if (this.confirmation) {
       if (this.offersKey()) {
         const sign = async () => {
+          this.denyAttempt = null;
           this.attempt = { n: this.truth.request(this.dialog!.id).n, failed: null, unconfirmed: false };
           await press(this.byId(TEST_IDS.keyConfirmationConfirm));
         };
@@ -532,6 +707,16 @@ export class ReleaseWalk {
           this.starting = this.gate.waiting("/release-requests", "POST").at(-1) ?? null;
         };
         options.push(["start", 5, begin]);
+      }
+      const deny = this.byId(TEST_IDS.denyStartButton);
+      if (deny && !deny.hasAttribute("disabled")) {
+        const begin = async () => {
+          this.deny = { openedOn: this.page!, start: null };
+          await press(deny);
+          await this.gate.act(() => typeInto(this.byId(TEST_IDS.denyReason), DENY_REASON));
+          await press(this.byId(TEST_IDS.denyContinue));
+        };
+        options.push(["start a deny", 0.6, begin]);
       }
       const reload = this.byId(TEST_IDS.releaseReloadButton);
       if (reload?.textContent === "Show the new version") {
@@ -616,8 +801,13 @@ export class ReleaseWalk {
       const arrive = () => void truth.sign(truth.request(this.underway.shift()!), PERSON_ID);
       add("the lost signature arrives after all", 0.6, arrive, "release.recorded");
     }
-    if (truth.denies.length < 2) {
-      add("someone denies it", 0.25, () => truth.deny([BOB, CAROL][truth.denies.length]!), "deny.recorded");
+    const other = [BOB, CAROL].find((person) => !truth.denies.some(({ id }) => personOf(id) === person));
+    if (other) {
+      add("someone denies it", 0.25, () => truth.deny(other), "deny.recorded");
+    }
+    if (this.deniesUnderway.length > 0) {
+      const arrive = () => void truth.finishDeny(this.deniesUnderway.shift()!);
+      add("the lost deny arrives after all", 0.8, arrive, "deny.recorded");
     }
     if (!truth.moved && truth.decided && truth.recordedPass !== truth.passes()) {
       add("the gate records the result", 2, () => truth.record(), "decision.recorded");
@@ -650,6 +840,8 @@ export class ReleaseWalk {
       ...this.answers(),
       ...this.gate.waiting("/release-requests", "POST").flatMap((request) => this.post(request, "start")),
       ...this.signatures().flatMap((request) => this.post(request, "signature")),
+      ...this.gate.waiting(`${PR}/deny/begin`, "POST").flatMap((request) => this.denyPost(request, "deny start")),
+      ...this.gate.waiting(`${PR}/deny/finish`, "POST").flatMap((request) => this.denyPost(request, "deny signature")),
       ...this.readerSteps(),
       ...this.gateSteps(true),
     ];
@@ -701,16 +893,16 @@ export class ReleaseWalk {
     return this.check();
   }
 
-  /** Answers what was sent, closes the confirmation, and then everything works. */
+  /** Answers what was sent, closes the dialog, and then everything works. */
   async refresh(): Promise<string | null> {
     const steps = [
-      () => (this.confirmation ? "close" : undefined),
+      () => (this.confirmation || this.deny ? "close" : undefined),
       () => {
         const names = this.options().map(([name]) => name);
-        return names.find((name) => /^(start|signature): (answered|the late answer)$/.test(name));
+        return names.find((name) => /^(start|signature|deny start|deny signature): (answered|the late answer)$/.test(name));
       },
     ];
-    for (const next of [...steps, () => (this.confirmation ? "close" : undefined)]) {
+    for (const next of [...steps, steps[0]!]) {
       for (let name = next(); name; name = next()) {
         const problem = await this.step(name);
         if (problem) {
@@ -745,7 +937,20 @@ export class ReleaseWalk {
         return this.failure(`after a Refresh in which every read worked, the ${where} says:\n${said}\nbut the truth is:\n${truth}`);
       }
     }
+    // The box has a Deny button when the gate would take one: see `boxAfterRefresh`. In every
+    // third walk that button has to lead to the key.
+    if (this.seed % 3 === 0 && this.byId(TEST_IDS.denyStartButton)) {
+      return this.deniable();
+    }
     return this.truth.viewer() === "can_sign" ? this.offered() : null;
+  }
+
+  /** The gate would take the reader's deny now, so the page has to offer the key. */
+  private async deniable(): Promise<string | null> {
+    const problem = (await this.step("start a deny")) ?? (await this.step("deny start: answered"));
+    return problem || this.keyButton() === "Deny with your key"
+      ? problem
+      : this.failure(`the gate would take the reader's deny, but the dialog says:\n${visibleText(this.denyDialog!)}`);
   }
 
   /** The gate would take the reader's signature now, so the page has to offer the key. */
@@ -769,11 +974,13 @@ export class ReleaseWalk {
 
   /** What is wrong on screen now, or null. */
   check(): string | null {
-    const { banner, panel, confirmation, page } = this;
-    const [bannerText, panelText, dialogText] = [banner, panel, confirmation].map((part) => part && visibleText(part));
-    const texts = { banner: bannerText, panel: panelText, dialog: dialogText };
+    const { banner, panel, confirmation, denyDialog, page } = this;
+    const [bannerText, panelText, dialogText, denyText] = [banner, panel, confirmation, denyDialog].map(
+      (part) => part && visibleText(part),
+    );
+    const texts = { banner: bannerText, panel: panelText, dialog: dialogText, deny: denyText };
     this.screens.push(JSON.stringify(texts));
-    if ((banner === null) !== (page === null) || (panel === null) !== (page === null) || (confirmation === null) !== (this.dialog === null)) {
+    if ((banner === null) !== (page === null) || (panel === null) !== (page === null) || (confirmation === null) !== (this.dialog === null) || (denyDialog === null) !== (this.deny === null)) {
       return this.failure("the walk has lost track of what the page has read, which is a fault in the walk");
     }
     if (!page) {
@@ -783,13 +990,21 @@ export class ReleaseWalk {
     if (wrong) {
       return this.failure(wrong);
     }
+    const lost = this.lostDeny;
+    const named = this.facts.some((fact) => fact.kind !== "request" && lost !== null && fact.denies.includes(lost));
+    if (lost !== null && this.denyAttempt?.id === lost && !named && !panelText?.includes("We can't tell if that went through")) {
+      return this.failure("the answer to the reader's deny was lost and nothing says what became of it, but the decision box doesn't say so");
+    }
     const request = this.dialog && this.latestRequest(this.dialog.id);
     const context: Omit<Context, "place" | "whole"> = {
       facts: this.facts,
       refusals: this.refusals,
       page,
       dialog: this.dialog && request ? { request, openedOn: this.dialog.openedOn } : null,
+      deny: this.deny,
       attempt: this.attempt,
+      denyAttempt: this.denyAttempt,
+      recorded: this.recorded,
       last: this.last,
       doubt: this.doubt,
       started: this.started,
@@ -797,13 +1012,19 @@ export class ReleaseWalk {
         start: this.gate.waiting("/release-requests", "POST").length > 0,
         key: this.gate.prompts.at(-1)?.aborted === false,
         approve: this.signatures().map(({ path }) => this.truth.request(path.split("/")[2]!).n).at(-1) ?? null,
-        lookup: [...this.asked.values()].some((read) => read.lookup && read.dialog === this.dialog?.serial),
+        lookup: [...this.asked.values()].some((read) => read.lookup && (this.deny || read.dialog === this.dialog?.serial)),
+        deny: this.gate.waiting(`${PR}/deny/begin`, "POST").length > 0
+          ? "start"
+          : this.gate.waiting(`${PR}/deny/finish`, "POST").length > 0
+            ? "signature"
+            : null,
       },
     };
     for (const [place, where] of [
       ["banner", "state banner"],
       ["panel", "decision box"],
       ["dialog", "key confirmation"],
+      ["deny", "deny dialog"],
     ] as const) {
       for (const line of texts[place]?.split("\n") ?? []) {
         const { found, unknown } = readLine(line, place);
