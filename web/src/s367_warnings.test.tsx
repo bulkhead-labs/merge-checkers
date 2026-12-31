@@ -3,11 +3,11 @@
  * could still sign, in the key confirmation. None is only in a closed section.
  */
 import { byTestId, click, visibleText } from "./testing/miniDom";
-import { FakeGate, PERSON_ID } from "./testing/gate";
+import { FakeGate, PERSON_ID, SESSION } from "./testing/gate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CredentialSummary, Proposal } from "./api/client";
 import { LIVE_UNHEALTHY_MESSAGE } from "./components/LiveStatus";
-import { BOB, CHANGE, changeOf, FULL, keyOf, type Kind, NOW, PEOPLE, TODAY } from "./testing/changeModel";
+import { BOB, CHANGE, changeOf, FULL, keyOf, type Kind, NOW, PEOPLE, READER_MAY, TODAY } from "./testing/changeModel";
 import { TEST_IDS } from "./testids";
 
 let gate: FakeGate;
@@ -29,11 +29,12 @@ interface Case {
   full?: unknown;
   keys?: CredentialSummary[] | "fail";
   rules?: "fail";
+  member?: boolean;
 }
 
-async function open({ kind, change = {}, full = FULL, keys = [keyOf("K1")], rules }: Case): Promise<void> {
+async function open({ kind, change = {}, full = FULL, keys = [keyOf("K1")], rules, member }: Case): Promise<void> {
   gate.holdPeople = true;
-  await gate.open(CHANGE);
+  await gate.open(CHANGE, member ? { session: { ...SESSION, person: { ...SESSION.person, roles: ["member"] } } } : {});
   await gate.request(CHANGE).json(changeOf(kind, change));
   if (kind === "policy.change" && full !== "loading") await gate.request(`${CHANGE}/policy`).json(full);
   if (kind === "key.revoke") {
@@ -97,6 +98,39 @@ describe("S-367-3 what a change risks", () => {
   });
 });
 
+describe("S-367-3 a Member, who can't approve or make invite links", () => {
+  const lines = () => visibleText(gate.page, { closed: true }).split("\n").filter((line) => READER_MAY.test(line));
+  const applied = { status: "applied" } as const;
+  const ofReader = { ...changeOf("key.enroll").action, person_id: PERSON_ID } as Proposal["action"];
+  const withKey = { ...changeOf("person.add").action, first_key: true } as Proposal["action"];
+
+  it.each<[string, Case]>([
+    ...RISKS.map(([name, shown]): [string, Case] => [name, shown]),
+    ["the full text on its way", { kind: "policy.change", full: "loading" }],
+    ["an applied person", { kind: "person.add", change: applied }],
+    ["an applied person with a first key", { kind: "person.add", change: { ...applied, action: withKey } }],
+    ["an applied key", { kind: "key.enroll", change: applied }],
+    ["the reader's own applied key", { kind: "key.enroll", change: { ...applied, action: ofReader } }],
+  ])("is never told that they may: %s", async (_, shown) => {
+    await open({ ...shown, member: true });
+    expect(lines()).toEqual([]);
+    if (el(TEST_IDS.proposalApproveButton)?.hasAttribute("disabled") === false) {
+      await gate.act(() => click(el(TEST_IDS.proposalApproveButton)));
+      expect(el(TEST_IDS.keyConfirmation)).not.toBeNull();
+      expect(lines()).toEqual([]);
+    }
+  });
+
+  it.each([[403, "forbidden"], [404, "not_found"], [409, "invalid_state"], [500, "internal"]])("is never told so after an invite failed: %i", async (status, code) => {
+    await open({ kind: "key.enroll", change: applied, member: true });
+    await gate.act(() => click(el(TEST_IDS.proposalInviteCreateButton)));
+    await gate.request("/enroll/invites", "POST").problem(status, code);
+    if (status === 409) await gate.request(CHANGE).json(changeOf("key.enroll", applied));
+    expect(el(TEST_IDS.errorBanner)).not.toBeNull();
+    expect(lines()).toEqual([]);
+  });
+});
+
 describe("S-367-3 what the page can't show or vouch for", () => {
   const truncated = { ...diff, changes: [{ ...diff.changes[0]!, truncated: true }] };
   const omitted = { ...diff, total_changes: 6, omitted: { loosening: 2, tightening: 1, neutral: 2 } };
@@ -115,7 +149,7 @@ describe("S-367-3 what the page can't show or vouch for", () => {
     ["no summary", { kind: "policy.change", change: { policy_diff: undefined } }, ["Couldn't load the list of changes. Approve stays off until it loads.", "The list of changes didn't load.", "Retry"], false],
     ["a summary without its list", { kind: "policy.change", change: { policy_diff: { ...diff, changes: null as never } } }, ["Couldn't load the list of changes.", "Retry"], false],
     ["a summary of something else", { kind: "policy.change", change: { policy_diff: { ...diff, policy_hash: "f".repeat(64) } } }, ["Couldn't load the list of changes.", "Retry"], false],
-    ["the full text on its way", { kind: "policy.change", full: "loading" }, ["Loading the full change… You can approve once you can read all of it.", "Retry"], false],
+    ["the full text on its way", { kind: "policy.change", full: "loading" }, ["Loading the full change… Approve stays off until all of it has loaded.", "Retry"], false],
     ["names that aren't signed", { kind: "key.enroll" }, ["Names come from the People list and are not part of what you sign. The person's id is. You'll find it under Technical details."], true],
     ["a key's owner, who isn't signed", { kind: "key.revoke" }, ["Whose key this is comes from the key list and is not part of what you sign. The key's id is. You'll find it under Technical details."], true],
     ["names on a changed list", { kind: "policy.change", change: { policy_diff: approvers }, full: "loading" }, ["bob, added to the release list " + BOB, "Names come from the People list and are not part of what you sign. The ids beside them are."], false],
@@ -149,7 +183,7 @@ describe("S-367-3 what the page can't show or vouch for", () => {
     await gate.act(() => click(el(TEST_IDS.proposalApproveButton)));
     const dialog = visibleText(el(TEST_IDS.keyConfirmation)!);
     expect(dialog).toContain("Live updates are off, so this page may not notice a change. The gate checks again when you sign.");
-    expect(dialog).toContain("It is recorded as alice.");
+    expect(dialog).toContain("If the gate accepts your approval, it is recorded as alice.");
     expect(dialog).toContain("It must be the key you signed in with.");
   });
 });

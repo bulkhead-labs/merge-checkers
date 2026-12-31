@@ -115,8 +115,8 @@ describe("S-367-5 the change itself", () => {
     expect(el(TEST_IDS.proposalApproveButton)).toBeNull();
     expect(el(TEST_IDS.keyConfirmationConfirm)).toBeNull();
     expect(text(TEST_IDS.keyConfirmation)).toContain(`${box}. `);
-    expect(text(TEST_IDS.keyConfirmation)).not.toContain("It is recorded as");
-    expect(text(TEST_IDS.keyConfirmation)).not.toContain("your approval counts");
+    expect(text(TEST_IDS.keyConfirmation)).not.toContain("it is recorded as");
+    expect(text(TEST_IDS.keyConfirmation)).not.toContain("can also approve it");
   });
 
   it("S-367-5f reads the change again when the gate comes back", async () => {
@@ -147,6 +147,22 @@ describe("S-367-5 the change itself", () => {
   });
 });
 
+describe("S-367-5e a gate whose clock is behind", () => {
+  it("is asked again every 30 seconds, also when the change is due later", async () => {
+    const change = await open("person.add", { applies_at: "2026-12-27T01:00:00Z", expires_at: "2026-12-27T00:01:00Z", effect: { kind: "loosening", egress: false, waits: true, delay_seconds: 3600 } });
+    await gate.act(() => void vi.advanceTimersByTime(61_000));
+    await answer(change);
+    for (let count = 0; count < 2; count++) {
+      expect(gate.waiting(CHANGE)).toHaveLength(0);
+      await gate.act(() => void vi.advanceTimersByTime(30_000));
+      await answer(change);
+    }
+    await gate.act(() => void vi.advanceTimersByTime(30_000));
+    await answer({ ...change, status: "expired" });
+    expect(text(TEST_IDS.proposalState)).toContain("This ran out");
+  });
+});
+
 describe("S-367-6 the full rules", () => {
   const load = async () => {
     await gate.open(CHANGE);
@@ -160,16 +176,16 @@ describe("S-367-6 the full rules", () => {
 
   it("S-367-6a says that they are loading, and Approve waits", async () => {
     await load();
-    blocked("Loading the full change… You can approve once you can read all of it.");
+    blocked("Loading the full change… Approve stays off until all of it has loaded.");
   });
 
   it("S-367-6b shows the error with Retry, and Approve comes with the text", async () => {
     await load();
     await gate.request(FULL_TEXT).problem(500, "internal", "no rules today");
-    blocked("The full change didn't load. You can approve once you can read all of it.");
+    blocked("The full change didn't load. Approve stays off until all of it has loaded.");
     expect(text(TEST_IDS.proposalFullText)).toContain("no rules today");
     await press(TEST_IDS.proposalRetryButton);
-    blocked("Loading the full change… You can approve once you can read all of it.");
+    blocked("Loading the full change… Approve stays off until all of it has loaded.");
     await gate.request(FULL_TEXT).json(FULL);
     expect(canApprove()).toBe(true);
     expect(shown()).toContain("Old value (full)");
@@ -180,9 +196,9 @@ describe("S-367-6 the full rules", () => {
     await open("policy.change");
     await refresh();
     await answer(changeOf("policy.change"));
-    blocked("Loading the full change… You can approve once you can read all of it.");
+    blocked("Loading the full change… Approve stays off until all of it has loaded.");
     await gate.request(FULL_TEXT).drop();
-    blocked("The full change didn't load. You can approve once you can read all of it.");
+    blocked("The full change didn't load. Approve stays off until all of it has loaded.");
   });
 
   it("S-367-6d keeps them during live reads: they can't change", async () => {

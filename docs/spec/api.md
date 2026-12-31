@@ -611,9 +611,9 @@ base64url) are `400 invalid_parameter`.
   exposed by this endpoint. UI note (#126 PR 2, #201 PR 1): the existing
   proposal approval page (`/proposals/{proposal_id}`) shows "Create enrollment
   invite" for an applied `key.enroll` proposal or an applied `person.add` with
-  signed `first_key: true` (with "Includes first key: yes, one invite link"
-  and the 15-minute help text, explaining that an already-used/expired link
-  needs a new `key.enroll` approval); the returned URL is rendered once in
+  signed `first_key: true` (its sentence says "One invite link for their first key
+  comes with it.", and the help text that the link lasts 15 minutes and that an
+  already-used/expired one needs a new `key.enroll` approval); the returned URL is rendered once in
   a read-only field from component-only state, cleared on
   dismiss/refresh/unmount/proposal change/failure, and never stored, logged,
   navigated to or echoed in errors (errors redact invite fragment/token
@@ -1132,9 +1132,10 @@ specified in [`proposal-events.md`](proposal-events.md).
   rule's classes and `class_paths`; rule changes, omitted changes and values that resolve
   on neither side show both full policies; values with hidden or direction-changing
   characters carry a warning). Approve is never disabled because a change is
-  risky: it is disabled only while the diff or these two documents have not loaded or
-  do not match the signed hashes, with a Retry button, or when the action has something the page
-  doesn't know. The `/policy` proposals table
+  risky: it is disabled while the diff or these two documents have not loaded or
+  do not match the signed hashes, with a Retry button, when the action has something the page
+  doesn't know, after a read that would sign something else, while a signature is on its
+  way, and after a lost answer until the next read. The `/policy` proposals table
   adds an Effect column,
   and `formatChangeDelay(undefined)` stays "Default (0s / no delay)".
 - `POST /v1/proposals/{proposal_id}/approve` (`approveProposal`, session +

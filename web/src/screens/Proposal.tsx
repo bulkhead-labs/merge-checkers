@@ -285,7 +285,7 @@ export function proposalApproveBlock(
     return null;
   }
   if (!proposalPolicyDiffLoaded(proposal)) {
-    return "The list of changes didn't load. You can approve once you can read all of it.";
+    return "The list of changes didn't load. Approve stays off until all of it has loaded.";
   }
   switch (policyState.kind) {
     case "loaded":
@@ -293,9 +293,9 @@ export function proposalApproveBlock(
         ? null
         : "The full text doesn't match this change, so it can't be approved.";
     case "error":
-      return "The full change didn't load. You can approve once you can read all of it.";
+      return "The full change didn't load. Approve stays off until all of it has loaded.";
     default:
-      return "Loading the full change… You can approve once you can read all of it.";
+      return "Loading the full change… Approve stays off until all of it has loaded.";
   }
 }
 
@@ -944,8 +944,8 @@ function InviteSection({
   if (action.action === "person.add" && !includesFirstKey) {
     return (
       <p>
-        This change gives no invite link. Use New invite link on <Link to="/people">People</Link> to
-        start one.
+        This change gives no invite link. An admin can start one with New invite link on{" "}
+        <Link to="/people">People</Link>.
       </p>
     );
   }
@@ -993,20 +993,20 @@ function InviteSection({
           <ProblemBanner message={inviteState.kind === "error" ? inviteState.message : null} />
           <p>
             {includesFirstKey
-              ? "This applied person proposal includes one first-key enrollment invite. The link works once and expires in 15 minutes. Create it when they are ready."
-              : "If this approval hasn't been used yet, it gives one invite link. The link works once and expires in 15 minutes. Create it when they are ready."}
+              ? "This applied person proposal includes one first-key enrollment invite. The link works once and expires in 15 minutes. An admin can create it when they are ready."
+              : "If this approval hasn't been used yet, it gives one invite link. The link works once and expires in 15 minutes. An admin can create it when they are ready."}
           </p>
           {action.action === "key.enroll" &&
           action.person_id === session.person.person_id ? (
             <p>
-              If it hasn&apos;t been used, you can add the key on{" "}
-              {inviteBusy ? "My keys" : <Link to="/keys">My keys</Link>} instead, without a link.
+              If it hasn&apos;t been used, it also lets the key be added on{" "}
+              {inviteBusy ? "My keys" : <Link to="/keys">My keys</Link>}, without a link.
             </p>
           ) : null}
           <p className="hint">
             The invite is shown once and is never stored or logged. If the link was already
-            used or expired, a new key.enroll approval is needed. Start it with New invite link
-            on {inviteBusy ? "People" : <Link to="/people">People</Link>}.
+            used or expired, a new key.enroll approval is needed. An admin can start it with New
+            invite link on {inviteBusy ? "People" : <Link to="/people">People</Link>}.
           </p>
           {inviteBusy ? (
             <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
@@ -1285,17 +1285,17 @@ export function ProposalPage({
     if (open.status === "pending") {
       times.push(Date.parse(open.expires_at));
     }
-    const ahead = times.filter((time) => time > now).map((time) => time - now + 1000);
-    const late = open.status === "approved" || times[1]! <= now;
-    if (ahead.length === 0 && !late) {
-      return;
+    const waits = times.filter((time) => time > now).map((time) => time - now + 1000);
+    // The last one is when the status should have changed.
+    if (times.at(-1)! <= now) {
+      waits.push(30_000);
     }
     const timer = setTimeout(
       () => {
         setTick((count) => count + 1);
         void gate.refresh();
       },
-      Math.min(...(ahead.length > 0 ? ahead : [30_000]), 2_000_000_000),
+      Math.min(...waits, 2_000_000_000),
     );
     return () => clearTimeout(timer);
   }, [open, tick, gate]);
@@ -1463,7 +1463,7 @@ export function ProposalPage({
         dispatchInvite({
           type: "failed",
           message: withReloadResult(
-            `No invite was created: an invite was already issued or used, a key may already have been added with this approval, the link expired, or this proposal is not applied. A new key.enroll approval is needed for a replacement link: start it with New invite link on People. ${message}`,
+            `No invite was created: an invite was already issued or used, a key may already have been added with this approval, the link expired, or this proposal is not applied. A new key.enroll approval is needed for a replacement link: an admin can start it with New invite link on People. ${message}`,
             reloaded,
           ),
         });

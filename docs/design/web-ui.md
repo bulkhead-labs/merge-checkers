@@ -917,11 +917,16 @@ returns)
 - Warnings are on the page and in the key confirmation, never in a closed section:
   a loosening change, an added admin, code or keys sent to a new destination, hidden
   characters in the rules, and somebody's last key. None of them turns Approve off.
-- Approve is off only while the text to approve is missing (for a rule change, the
-  list of changes or the two rules documents, with Retry beside it), or when
-  the action has a field, a kind or a role that this page doesn't know. Then the page
-  says "We can't put this change in plain words" and shows the whole signed action
-  outside Technical details.
+- Approve is off:
+  - while the text to approve is missing (for a rule change, the list of changes or the
+    two rules documents, with Retry beside it) or doesn't match the signed hashes;
+  - when the action has a field, a kind or a role that this page doesn't know. Then the page
+    says "We can't put this change in plain words" and shows the whole signed action
+    outside Technical details;
+  - after a read that would sign something else, until the page is loaded again;
+  - while a try is running, and after a lost answer until the next read that succeeds.
+- No answer says whether this reader may approve. So the page says what it does and what
+  admins can do, never that the reader may approve, start or create something.
 - **What changes**, for a rule change, has the gate's own list grouped by risk, with
   the old and new values. "Also in this change" lists every value that differs between
   the two rules documents and that no record of that list shows (`unlistedChanges` in
@@ -958,9 +963,9 @@ returns)
   rereads it just after `expires_at` and `applies_at`, and every 30 seconds while the
   gate still has to catch up.
 - `web/src/s367_random_steps.test.tsx` takes the page through random steps, with lost,
-  late and old answers, other admins and a reader who signs, cancels or fails. It
-  fails when a sentence on the page or in the key confirmation is false for what the page
-  has been told, or has no row in `web/src/testing/changeModel.ts`.
+  late and old answers, other admins and a reader, an Admin or a Member, who signs, cancels
+  or fails. It fails when a sentence on the page or in the key confirmation is false for
+  what the page has been told, or has no row in `web/src/testing/changeModel.ts`.
 
 **People** (`/people`)
 

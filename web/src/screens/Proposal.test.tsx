@@ -190,7 +190,7 @@ describe("S-59-1 proposal approval screen", () => {
       expect(html).toContain("2027-01-16T08:00:00Z");
       expect(html).toContain("1 of 2 approvals so far");
       expect(html).toContain("1 more admin needs to approve this.");
-      expect(html).toContain("If you started this change, your approval counts.");
+      expect(html).toContain("An admin who starts a change can also approve it.");
       expect(html).toContain(OTHER_PERSON_ID);
       expect(html).not.toContain("(You)");
       expect(html).toContain("CredentialIdOne");
@@ -317,7 +317,7 @@ describe("S-59-1 proposal approval screen", () => {
         expect(html, name).toContain(sentence);
       }
       expect(html.includes(`data-testid="${TEST_IDS.proposalApproveButton}"`), name).toBe(open);
-      expect(html.includes("If you started this change, your approval counts."), name).toBe(open);
+      expect(html.includes("An admin who starts a change can also approve it."), name).toBe(open);
       expect(changeState(item, PERSON_ID, null, NOW).open, name).toBe(open);
       // Nobody can say whether this reader may approve, or that an approved change can still be stopped.
       expect(html, name).not.toMatch(/You can (?:approve|reject)/i);
@@ -390,13 +390,13 @@ describe("S-126-3 proposal enrollment invite action", () => {
     expect(visible).not.toContain(`data-testid="${TEST_IDS.proposalInvitePanel}"`);
     // The page can't know whether My keys has used the approval already.
     expect(visible).toContain("If this approval hasn&#x27;t been used yet, it gives one invite link.");
-    expect(visible).toContain('If it hasn&#x27;t been used, you can add the key on <a href="/keys">My keys</a> instead, without a link.');
+    expect(visible).toContain('If it hasn&#x27;t been used, it also lets the key be added on <a href="/keys">My keys</a>, without a link.');
     const forOther = proposal({ status: "applied", action: keyEnrollAction({ person_id: OTHER_PERSON_ID }) });
     expect(
       renderToStaticMarkup(
         <ProposalScreen view={{ kind: "loaded", proposal: forOther }} session={SESSION} onCreateInvite={() => undefined} />,
       ),
-    ).not.toContain("you can add the key on");
+    ).not.toContain("lets the key be added on");
 
     const firstKeyProposal = proposal({
       status: "applied",

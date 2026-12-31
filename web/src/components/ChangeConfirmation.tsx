@@ -73,7 +73,7 @@ export function ChangeConfirmation({
           : [
               ...state.text,
               <>
-                It is recorded as <bdi>{session.person.github_login}</bdi>.
+                If the gate accepts your approval, it is recorded as <bdi>{session.person.github_login}</bdi>.
               </>,
               "It must be the key you signed in with. For a different key, sign out and sign in with it first.",
             ]

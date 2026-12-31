@@ -56,7 +56,7 @@ export function changeState(
           Date.parse(proposal.expires_at) > now
             ? `It runs out ${expiresAt}.`
             : `It was due to run out ${expiresAt}.`,
-          ...(signed ? [] : ["If you started this change, your approval counts."]),
+          ...(signed ? [] : ["An admin who starts a change can also approve it."]),
         ],
         open: !signed,
         signed,

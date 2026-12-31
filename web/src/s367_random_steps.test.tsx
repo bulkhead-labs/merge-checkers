@@ -2,14 +2,15 @@
  * S-367-2: random walks over the approval page and its key confirmation, with a gate that
  * changes meanwhile (testing/changeModel.ts) and answers that come late, fail or get lost.
  * After each step the whole page is read, with the dialog and the closed sections:
- * - every line has a row that says when it is true, and is true;
+ * - every line has a row that says when it is true, and is true, for an Admin and for a
+ *   Member, whose signature the gate always refuses;
  * - all of it fits one single answer about the change, never older than the one before, and
  *   not older than the newest read once that has succeeded;
  * - the box, the button and the dialog agree;
  * - the key is asked for this change only, and only while it still takes the approval.
  */
 import { byTestId, buttonNamed, click, findAll, visibleText } from "./testing/miniDom";
-import { FakeGate, PERSON_ID, type PendingRequest } from "./testing/gate";
+import { FakeGate, PERSON_ID, type PendingRequest, SESSION } from "./testing/gate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CHANGE,
@@ -73,6 +74,9 @@ async function walk(seed: number): Promise<string[]> {
   const among = <T,>(items: readonly T[]) => items[Math.floor(random() * items.length)]!;
   const kind = among(["key.revoke", "key.revoke", "key.revoke", "policy.change", "policy.change", "policy.change", "key.enroll", "person.add"] as const);
   const model = new ChangeModel(kind, chance(0.35) ? 1 : 2, chance(0.5), chance(0.4), among(Object.keys(RULE_CHANGES)));
+  const reader = seed % 3 === 0 ? "member" : "admin";
+  model.readerIsAdmin = reader === "admin";
+  const people = { items: PEOPLE.items.map((one) => (one.person_id === PERSON_ID ? { ...one, roles: [reader] } : one)) };
   const values = valuesOf(model);
   const gate = new FakeGate();
   gate.holdPeople = true;
@@ -122,7 +126,7 @@ async function walk(seed: number): Promise<string[]> {
       }
       if (!next) break;
       if (next.path === "/people") {
-        await next.json(PEOPLE);
+        await next.json(people);
       } else {
         const good = chance(0.8);
         for (const [request, read] of keyReads) {
@@ -171,7 +175,7 @@ async function walk(seed: number): Promise<string[]> {
     const details = findAll(page, (one) => one.tagName === "DETAILS" && one.textContent.startsWith("Technical details"))
       .map((one) => visibleText(one, { closed: true }))
       .join("\n");
-    const known = (one: Told): Known => ({ change: one.change, keys, full, now: Date.now(), attempt, read, details });
+    const known = (one: Told): Known => ({ reader, change: one.change, keys, full, now: Date.now(), attempt, read, details });
     const floor = Math.max(shownAtLeast, read === "ok" ? last!.askedAt : 0);
     const problems = told
       .filter(({ version }) => version >= floor)
@@ -316,6 +320,10 @@ async function walk(seed: number): Promise<string[]> {
       can["the signature is lost"] = settle("lost", () => fail(sent));
       can["the signature is refused"] = settle("refused", () => sent.problem(403, "forbidden"));
       can["the signature was used before"] = settle("conflict", () => sent.problem(409, "conflict"));
+      if (!model.readerIsAdmin) {
+        delete can["the signature counts"];
+        delete can["the signature was used before"];
+      }
     }
     for (const [name, happen] of Object.entries(model.events())) {
       can[name] = async () => {
@@ -348,7 +356,7 @@ async function walk(seed: number): Promise<string[]> {
   };
 
   try {
-    await gate.open(CHANGE);
+    await gate.open(CHANGE, { session: { ...SESSION, person: { ...SESSION.person, roles: [reader] } } });
     await gate.feedOpen();
     await look();
     for (let count = 0; count < STEPS; count++) {
@@ -360,7 +368,7 @@ async function walk(seed: number): Promise<string[]> {
     if (!el(TEST_IDS.proposal) && reads.every((read) => read.load !== load)) await step("refresh", options().refresh!);
     await step("an event", event);
     for (let count = 0; count < 20; count++) {
-      const [next] = Object.entries(options()).filter(([name]) => /: (?:answered|a late answer)$|^the signature counts$/.test(name));
+      const [next] = Object.entries(options()).filter(([name]) => /: (?:answered|a late answer)$|^the signature counts$|^the signature is refused$/.test(name));
       if (!next) break;
       await step(...next);
     }

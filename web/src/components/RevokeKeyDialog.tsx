@@ -64,7 +64,9 @@ export function keyRecoveryText(warning: LastKeyWarning, owner: string | null): 
     }
     case "none": {
       const first = recovery.canAddFirst
-        ? ` Add another key${owner === null ? "" : ` for ${owner}`} first and wait until it is usable.`
+        ? owner === null
+          ? " Add another key first and wait until it is usable."
+          : ` Another key for ${owner} should be added first, and be usable.`
         : "";
       return `Not enough other admins have a usable key to approve a new invite link now.${first}`;
     }

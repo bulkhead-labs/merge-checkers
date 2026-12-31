@@ -163,6 +163,8 @@ export class ChangeModel {
   version = 0;
   change: Proposal;
   otherKey = true;
+  /** The gate takes approvals from admins only. */
+  readerIsAdmin = true;
   readonly rules: (typeof RULE_CHANGES)[string];
   constructor(readonly kind: Kind, required: number, readonly waits: boolean, runsOut: boolean, rules = "a prompt") {
     this.rules = RULE_CHANGES[rules]!;
@@ -194,7 +196,7 @@ export class ChangeModel {
 
   /** False when it takes no more approvals. */
   approve(person: string): boolean {
-    if (!this.open || this.has(person)) {
+    if (!this.open || this.has(person) || (person === PERSON_ID && !this.readerIsAdmin)) {
       return false;
     }
     const approvals = [...this.change.approvals, approvalBy(person, Math.round((Date.now() - NOW) / 1000) + (person === BOB ? 60 : 0))];
@@ -216,7 +218,7 @@ export class ChangeModel {
     const live = status === "pending" || status === "approved";
     return {
       ...(this.open && !this.has(BOB) ? { "bob approves": () => void this.approve(BOB) } : {}),
-      ...(this.open && !this.has(PERSON_ID) ? { "the reader approves in another tab": () => void this.approve(PERSON_ID) } : {}),
+      ...(this.open && this.readerIsAdmin && !this.has(PERSON_ID) ? { "the reader approves in another tab": () => void this.approve(PERSON_ID) } : {}),
       ...(status === "approved" && now >= Date.parse(this.change.applies_at) ? { "it is applied": () => this.put({ status: "applied" }) } : {}),
       ...(status === "pending" && !this.open ? { "it runs out": () => this.put({ status: "expired" }) } : {}),
       ...(live ? { "it is superseded": () => this.put({ status: "superseded" }) } : {}),
@@ -230,6 +232,7 @@ export class ChangeModel {
 
 /** Everything the page has been told that a sentence can be about. */
 export interface Known {
+  reader: "admin" | "member";
   change: Proposal;
   keys: KeysTold;
   full: "loading" | "failed" | "loaded";
@@ -261,6 +264,10 @@ const isKind = ({ change }: Known, kind: Kind) => change.action.action === kind;
 const named = (known: Known) => (isKind(known, "policy.change") ? [PERSON_ID, BOB] : [BOB]);
 const lastKey = (known: Known) => pending(known) && known.keys.other === false;
 
+/** Words that say that the reader may approve, start or create something: false for a Member, whatever a row says. */
+export const READER_MAY =
+  /\byou (?:can|may)\b(?!'t)|\byour approval counts|(?<!an admin can )\b(?:create it when|start (?:it|one) with)|\buse New invite link/i;
+
 /** Each sentence about the change's state, the keys, a try or a read, and when it is true. */
 export const SENTENCES: Row[] = [
   // The box, and the dialog's reason why it can't be signed.
@@ -271,7 +278,7 @@ export const SENTENCES: Row[] = [
   [/^It can't start before (.+)\.$/, (known, time) => pending(known) && known.change.effect.waits && time === when(known.change.applies_at) && ahead(known.change.applies_at, known.now)],
   [/^It runs out (.+)\.$/, (known, time) => pending(known) && time === when(known.change.expires_at) && ahead(known.change.expires_at, known.now)],
   [/^It was due to run out (.+)\.$/, (known) => pending(known) && past(known.change.expires_at, known.now)],
-  [/^If you started this change, your approval counts\.$/, open],
+  [/^An admin who starts a change can also approve it\.$/, open],
   [/^Approved, not in effect yet$/, is("approved")],
   [/^Planned for (.+), unless it is rejected or the rules change first\.$/, (known) => is("approved")(known) && ahead(known.change.applies_at, known.now)],
   [/^It was due (.+)\. The gate hasn't applied it yet\.$/, (known) => is("approved")(known) && past(known.change.applies_at, known.now)],
@@ -292,8 +299,8 @@ export const SENTENCES: Row[] = [
   [/^(?:Not your key\?|Sign out and sign in with a different key)$/, open],
   [/^Approve$/, open],
   // The rules in full.
-  [/^Loading the full change…(?: You can approve once you can read all of it\.)?$/, ({ full }) => full === "loading"],
-  [/^The full change didn't load\. You can approve once you can read all of it\.$/, (known) => open(known) && known.full === "failed"],
+  [/^Loading the full change…(?: Approve stays off until all of it has loaded\.)?$/, ({ full }) => full === "loading"],
+  [/^The full change didn't load\. Approve stays off until all of it has loaded\.$/, (known) => open(known) && known.full === "failed"],
   [/^(?:problem internal|network request failed: failed to fetch)$/, ({ full }) => full === "failed"],
   [/^Retry$/, (known) => open(known) && known.full !== "loaded"],
   [/^Full (?:old|new|base|proposed) policy.*$/, ({ full }) => full === "loaded"],
@@ -316,7 +323,7 @@ export const SENTENCES: Row[] = [
   [/^Names come from the People list .* The ids beside them are\.$/, (known) => listed(known) !== undefined],
   [/^Names come from the People list .* under Technical details\.$/, (known) => named(known).every((id) => known.details.includes(id))],
   // What an applied change gives.
-  [/^This change gives no invite link\. Use New invite link on People to start one\.$/, (known) => is("applied")(known) && isKind(known, "person.add")],
+  [/^This change gives no invite link\. An admin can start one with New invite link on People\.$/, (known) => is("applied")(known) && isKind(known, "person.add")],
   [/^(?:Enrollment invite|Create enrollment invite|If this approval hasn't been used yet, it gives one invite link\. .*|The invite is shown once and is never stored .*)$/, (known) =>
     is("applied")(known) && isKind(known, "key.enroll")],
   // Whose key it is, and whether it is their last one.
@@ -334,7 +341,7 @@ export const SENTENCES: Row[] = [
   [/^This page doesn't have the release rules, so it can't tell whether bob's other keys .*$/, (known) =>
     pending(known) && known.keys.other === true && !known.keys.rules],
   // The key confirmation.
-  [/^It is recorded as alice\.$/, open],
+  [/^If the gate accepts your approval, it is recorded as alice\.$/, open],
   [/^It must be the key you signed in with\. .*$/, open],
   [/^Approve with your key$/, open],
   [/^Waiting for your key…$/, ({ attempt }) => attempt === "prompt"],
@@ -401,6 +408,9 @@ export function falseLine(lines: readonly string[], known: Known, values: Return
     // "Rejected. bob rejected this change…": why the confirmation has stopped.
     const stopped = /^(You approved this|Approved, not in effect yet|Applied|This ran out|Out of date|Rejected)\. (.+)$/.exec(line);
     for (const part of stopped ? stopped.slice(1) : [line]) {
+      if (known.reader === "member" && READER_MAY.test(part)) {
+        return `"${part}" isn't true for a Member`;
+      }
       const row = SENTENCES.find(([words]) => words.test(part));
       if (row) {
         met.add(String(row[0]));
