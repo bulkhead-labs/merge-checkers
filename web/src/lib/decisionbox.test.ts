@@ -576,3 +576,67 @@ it("S-365-5 nothing says that the reader can deny: there is no Deny button yet",
   }
   expect(said.join("\n")).not.toMatch(/you can (still )?deny|to decide\. You|\bDeny\b/);
 });
+
+describe("S-436-2 where the box offers Deny", () => {
+  const can = (denies: DenyView = NONE, decision: Partial<Decision> = {}, detail: Partial<PRDetail> = {}) =>
+    page(denies, decision, { viewer_deny: { state: "can_deny" }, ...detail });
+  const buttons = (detail: PRDetail, explain: ExplainHold | null = null, view: BoxView = {}) =>
+    decisionBox(knownFrom(detail, explain, PERSON_ID), { names: NAMES, ...view }).buttons.map(({ label, variant }) => [label, variant]);
+
+  it.each<[string, PRDetail, ExplainHold | null, string[]]>([
+    ["held, can sign", can(), hint("can_sign"), ["Release", "Deny"]],
+    ["one of two", can(ONE_OF_TWO), hint("can_sign", 1, ONE_OF_TWO), ["Release", "Deny"]],
+    ["passed", can(NONE, PASSED), null, ["Deny"]],
+    ["released", can(NONE, RELEASED), released([BOB]), ["Deny"]],
+    ["own work", can(), hint("worked_on_pr"), ["Open a request for someone else", "Deny"]],
+    ["wrong type of key", can(), hint("key_type_refused"), ["Open a request for someone else", "Deny"]],
+    ["nobody can tell who can release it", can(), null, ["Release", "Deny"]],
+    ["not valid", can(NONE, { valid: false }), hint(undefined), ["Deny"]],
+  ])("%s", (_name, detail, explain, labels) => {
+    expect(buttons(detail, explain).map(([label]) => label)).toEqual(labels);
+  });
+
+  it.each<[string, PRDetail, ExplainHold | null, BoxView]>([
+    ["log: the event log failed", can(), hint("can_sign"), { badLog: true }],
+    ["no Deny: a newer decision", can(), hint("can_sign"), { changed: true }],
+    ["no Deny: a newer version waits", can(NONE, {}, { current: false }), null, {}],
+    ["no Deny: the checks still run", can(NONE, RUNNING), null, {}],
+    ["no Deny: denied", can(DENIED), hint("can_sign", 1, DENIED), {}],
+    ["no Deny: not checked", can(NONE, {}, { decision: null }), null, {}],
+    ["no hint: null", page(), hint("can_sign"), {}],
+    ["no hint: a state that the page doesn't know", can(NONE, {}, { viewer_deny: { state: "later" as never } }), hint("can_sign"), {}],
+    ["a signature is on its way", can(), hint("can_sign"), { line: line("sent", "Your signature was sent.") }],
+  ])("%s", (_name, detail, explain, view) => {
+    expect(buttons(detail, explain, view).map(([label]) => label)).not.toContain("Deny");
+  });
+
+  it("makes the stronger button the one that an AI check would press", () => {
+    const objected = (check: string, provider: string | null) => can(NONE, { verdicts: [verdict(check, "deny", provider)] });
+    expect(buttons(objected("first-check", "openai"), hint("can_sign"))).toEqual([["Release", "secondary"], ["Deny", "primary"]]);
+    expect(buttons(objected("ci-workflow-edits", null), hint("can_sign"))).toEqual([["Release", "primary"], ["Deny", "secondary"]]);
+  });
+
+  it("a recorded deny takes the place of everything that it could make false", () => {
+    const recorded = (detail: PRDetail, explain: ExplainHold | null) =>
+      learn(
+        knownFrom(detail, explain, PERSON_ID),
+        { kind: "deny recorded", deny: { deny_id: "9".repeat(64), pr: 7, person_id: PERSON_ID, reason: "No.", at: DENY.at, overruled: false } },
+        0,
+      );
+    for (const [detail, explain] of [
+      [can(), hint("can_sign")],
+      [can(NONE, PASSED), null],
+      [can(NONE, RELEASED), released([BOB])],
+      [can(ONE_OF_TWO), hint("can_sign", 1, ONE_OF_TWO)],
+    ] as const) {
+      const known = recorded(detail, explain);
+      expect(boxOf(known)).toEqual({
+        state: "deny_recorded",
+        says: ["Your deny is recorded", "Use Refresh to see what it changed."],
+        notes: [],
+        button: "Refresh (reload)",
+      });
+      expect(stateBanners(known, null, { names: NAMES }).map(({ title }) => plain(title))).toEqual(["Your deny is recorded"]);
+    }
+  });
+});

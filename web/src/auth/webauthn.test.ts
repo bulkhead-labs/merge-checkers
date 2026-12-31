@@ -265,6 +265,27 @@ describe("S-59-1 WebAuthn browser wrapper assertions and attestations", () => {
     expect(call?.publicKey?.userVerification).toBe("required");
   });
 
+  it("S-436-2 lets any of the keys that the gate named sign a deny, and no other", async () => {
+    const credential = fakeAssertionCredential({
+      rawId: new Uint8Array([4, 5, 6]),
+      authenticatorData: new Uint8Array([2]),
+      clientDataJSON: new Uint8Array([3]),
+      signature: new Uint8Array([4]),
+    });
+    const ctx = fakeContext({ get: async () => credential });
+    await getFreshAssertion(
+      { digest: DIGEST, rpId: "gate.example.com", credentialId: "CQkJ", credentialIds: ["AQID", "BAUG"] },
+      ctx,
+    );
+    const call = (ctx.credentials.get as unknown as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as
+      | CredentialRequestOptions
+      | undefined;
+    expect(call?.publicKey?.allowCredentials?.map(({ id }) => Array.from(bytes(id as ArrayBuffer)))).toEqual([
+      [1, 2, 3],
+      [4, 5, 6],
+    ]);
+  });
+
   it("S-364-N3 hands the abort signal to the key prompt and reports an abort as cancelled", async () => {
     const controller = new AbortController();
     const ctx = fakeContext({
