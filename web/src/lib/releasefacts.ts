@@ -77,6 +77,11 @@ interface DecisionFacts {
   readonly noRelease: number | null;
   /** When the gate refused to start a release. */
   readonly startRefused: number | null;
+  /**
+   * When an explainHold last allowed a release and named no open request, and the denies it
+   * knew, until an answer that was asked for since shows an open one.
+   */
+  readonly noneOpen: { readonly ids: readonly string[]; readonly at: number } | null;
 }
 
 interface RequestFacts {
@@ -100,7 +105,10 @@ interface RequestFacts {
   readonly superseded: number | null;
   /** When the gate refused the reader's signature with a 409, until it is open again. */
   readonly refused: number | null;
-  /** When another request turned up and nothing told which is the newer one. A later answer does. */
+  /**
+   * When two answers disagreed on which request is open, or on whether the one that the reader
+   * signed still is, and nothing told which is the newer answer. A later answer does.
+   */
   readonly unsure: number | null;
 }
 
@@ -129,6 +137,7 @@ const NO_FACTS: DecisionFacts = {
   current: null,
   noRelease: null,
   startRefused: null,
+  noneOpen: null,
 };
 
 export function nothingKnown(personId: string): Known {
@@ -240,6 +249,26 @@ function isOlder(a: RequestFacts, b: RequestFacts): boolean | null {
   }
   const [one, other] = [Date.parse(a.created ?? ""), Date.parse(b.created ?? "")];
   return one < other ? true : one > other ? false : null;
+}
+
+/** True while the reader's signature on it waits for someone else, unless the request is over. */
+const waitsSigned = ({ signed, ended, complete }: RequestFacts): boolean => signed !== null && !ended && !complete;
+
+/**
+ * Whether an answer that shows this request as open overlaps an explainHold that found none
+ * open: it may have run out since. One that lists a deny which that explainHold didn't know is
+ * newer. Only a request that the reader signed asks: the page would say that it still waits.
+ */
+function mayHaveRunOut(request: RequestFacts, { noneOpen }: DecisionFacts, asked: number): boolean {
+  return waitsSigned(request) && noneOpen !== null && !since(asked, noneOpen.at) && has(noneOpen.ids, request.lists);
+}
+
+/** What an answer that shows that the decision is current takes back about a request that is over. */
+function ranOut(request: RequestFacts, asked: number): RequestFacts {
+  // The change that superseded it was taken back, so that isn't why it can't be signed. For one
+  // that enough people signed it still says why the release doesn't count.
+  const superseded = !request.complete && since(asked, request.superseded) ? null : request.superseded;
+  return { ...request, ended: request.ended ?? "gone", superseded };
 }
 
 function withDenies(facts: DecisionFacts, items: readonly DenyItem[]): DecisionFacts {
@@ -390,6 +419,7 @@ function learnExplain(known: Known, explain: ExplainHold, asked: number): Known 
   const { allowed } = explain.release;
   const at = known.time;
   const ids = idsOf(denies.items);
+  const open = allowed ? openRequest(explain) : null;
   const next = changeDecision(known, id, (before) => {
     let facts = learnDenies(before, denies, asked, at);
     if (denies.state === "overruled" || (passes && (outcome === "held" || outcome === "pending"))) {
@@ -412,33 +442,54 @@ function learnExplain(known: Known, explain: ExplainHold, asked: number): Known 
       current: allowed ? Math.max(facts.current ?? 0, asked) : facts.current,
       noRelease: waits ? at : since(asked, facts.noRelease) ? null : facts.noRelease,
       startRefused: allowed && since(asked, facts.startRefused) ? null : facts.startRefused,
+      noneOpen: learnNoneOpen(facts.noneOpen, allowed ? { ids, open: open !== null } : null, asked, at),
     };
   });
   const named = learnNewer(next, id, asked);
   if (!allowed) {
     return named;
   }
-  const open = openRequest(explain);
   const requests = { ...named.requests };
   if (open) {
     const request = openAgain(requests[open] ?? newRequest(id, ids, at), asked, viewer === "can_sign");
     const signed = viewer === "can_sign" && since(asked, request.signed) ? null : request.signed;
-    requests[open] = { ...request, signed: signed ?? (viewer === "already_signed" ? at : null) };
+    const mine = { ...request, signed: signed ?? (viewer === "already_signed" ? at : null) };
+    requests[open] = mayHaveRunOut(mine, factsOf(named, id), asked) ? { ...mine, unsure: at } : mine;
   }
   for (const [other, request] of Object.entries(requests)) {
-    if (request.decision !== id || request.ended || other === open) {
+    if (request.decision !== id || other === open) {
       continue;
     }
     // The decision is current, so one that isn't open now ran out or was replaced.
-    const older = since(asked, request.first) || (open ? isOlder(request, requests[open]!) : false);
-    if (older) {
-      requests[other] = { ...request, ended: "gone" };
-    } else if (older === null && !requests[open!]!.ended) {
+    if (request.ended || since(asked, request.first) || (open && isOlder(request, requests[open]!))) {
+      requests[other] = ranOut(request, asked);
+    } else if (!open) {
+      if (mayHaveRunOut(request, factsOf(named, id), asked)) {
+        requests[other] = { ...request, unsure: at };
+      }
+    } else if (isOlder(request, requests[open]!) === null && !requests[open]!.ended) {
       requests[other] = { ...request, unsure: at };
-      requests[open!] = { ...requests[open!]!, unsure: at };
+      requests[open] = { ...requests[open]!, unsure: at };
     }
   }
   return { ...named, requests };
+}
+
+/** `explain`: what an explainHold that allows a release says; null for one that doesn't. */
+function learnNoneOpen(
+  before: DecisionFacts["noneOpen"],
+  explain: { ids: readonly string[]; open: boolean } | null,
+  asked: number,
+  at: number,
+): DecisionFacts["noneOpen"] {
+  if (!explain) {
+    return before;
+  }
+  if (explain.open) {
+    return since(asked, before?.at) ? null : before;
+  }
+  // One that misses a deny is from before the other.
+  return before && !has(explain.ids, before.ids) ? before : { ids: explain.ids, at };
 }
 
 /**
@@ -503,6 +554,7 @@ function learnRequest(known: Known, request: ReleaseRequest, asked: number): Kno
       ...facts,
       noRelease: since(asked, facts.noRelease) ? null : facts.noRelease,
       startRefused: since(asked, facts.startRefused) ? null : facts.startRefused,
+      noneOpen: since(asked, facts.noneOpen?.at) ? null : facts.noneOpen,
     };
     return notReleased(allowed, { ids: lists, stops: stopped }, asked, at);
   });
@@ -524,6 +576,9 @@ function orderRequests(
   }
   if (open) {
     mine = openAgain(mine, asked, canSign);
+    if (mayHaveRunOut(mine, factsOf(known, mine.decision), asked)) {
+      mine = { ...mine, unsure: known.time };
+    }
   }
   for (const [other, one] of Object.entries(requests)) {
     if (other === id || one.decision !== mine.decision) {
@@ -532,7 +587,7 @@ function orderRequests(
     // Only the newest is ever open, so this one is the newer of two that were known by then.
     const older = (open && since(asked, one.first)) || isOlder(one, mine);
     if (older) {
-      requests[other] = { ...one, ended: one.ended ?? "gone" };
+      requests[other] = status === "superseded" ? { ...one, ended: one.ended ?? "gone" } : ranOut(one, asked);
     } else if (older === false) {
       mine = { ...mine, ended: mine.ended ?? "gone" };
     } else if (!one.ended && !mine.ended) {
@@ -735,12 +790,26 @@ export function currentHint(known: Known): ExplainHold | null {
     : null;
 }
 
-/** `currentHint`, when nothing since says otherwise about the reader. */
+/**
+ * True when the reader signed a request that isn't open as far as is known, and nothing says
+ * that it is over for good: they may have signed the one that is open now.
+ */
+function mayHaveSigned(known: Known, decision: string): boolean {
+  return Object.values(known.requests).some(
+    (request) =>
+      request.decision === decision &&
+      waitsSigned(request) &&
+      (request.unsure !== null || request.superseded !== null) &&
+      !missesDeny(known, request.lists),
+  );
+}
+
+/** `currentHint`, when nothing that is known says otherwise about the reader. */
 export function readerHint(known: Known): ExplainHold | null {
   const explain = currentHint(known);
   const open = explain && openRequest(explain);
   const outdated =
-    (explain?.viewer === "can_sign" && known.hint!.at < known.doubt) ||
+    (explain?.viewer === "can_sign" && (known.hint!.at < known.doubt || mayHaveSigned(known, explain.decision_id))) ||
     (explain?.viewer === "already_signed" && open !== null && isOver(known, open));
   return outdated ? null : explain;
 }

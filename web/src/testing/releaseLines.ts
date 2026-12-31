@@ -440,9 +440,12 @@ function denied(c: Context): Reason {
   return deny ? told(deny, DENIED) : null;
 }
 
+/** Whether each of two answers was asked for before the other arrived, so either can be the newer one. */
+const overlap = (one: Fact, other: Fact): boolean => one.asked < other.read && other.asked < one.read;
+
 /**
- * Whether a request answer names another open request than this hint, and the two overlap: each
- * was asked for before the other arrived. Then nothing tells the page which request is over.
+ * Whether a request answer names another open request than this hint, and the two overlap.
+ * Then nothing tells the page which request is over.
  */
 const unordered = (c: Context, hint: HintFact): boolean =>
   known(c).some(
@@ -450,9 +453,60 @@ const unordered = (c: Context, hint: HintFact): boolean =>
       fact.kind === "request" &&
       fact.status === "open" &&
       fact.id !== hint.request &&
-      fact.asked < hint.read &&
-      hint.asked < fact.read &&
+      overlap(fact, hint) &&
       fact.denies.length === hint.denies.length,
+  );
+
+/** Whether an answer says that this request is open. An explainHold only names an open one. */
+const saysOpen = (fact: Fact, id: string): boolean =>
+  requestOf(fact) === id && (fact.kind !== "request" || fact.status === "open");
+
+/**
+ * Whether an answer says that this request is over for good: it expired, or an answer that was
+ * asked for once the page knew of it shows that a release can start, and doesn't name it.
+ */
+const ranOut = (c: Context, id: string): boolean => {
+  const first = Math.min(...known(c).filter((fact) => requestOf(fact) === id).map((fact) => fact.read));
+  return known(c).some((fact) =>
+    requestOf(fact) === id
+      ? fact.kind === "request" && fact.status === "expired"
+      : fact.asked >= first && (fact.kind === "request" ? fact.status === "open" : fact.kind === "hint" && fact.allowed),
+  );
+};
+
+/** The answers that show the reader's signature on a superseded request, unless that is over for good. */
+const signedSuperseded = (c: Context, hint: HintFact): RequestFact[] =>
+  known(c).filter(
+    (fact): fact is RequestFact =>
+      fact.kind === "request" &&
+      fact.status === "superseded" &&
+      signs(fact) &&
+      fact.denies.length === hint.denies.length &&
+      !ranOut(c, fact.id),
+  );
+
+/**
+ * Whether the reader may have signed the request that is open now, though this hint says that
+ * they can sign. A request answer shows their signature and says that the request is open, and
+ * the two overlap; or it says superseded, and the hint wasn't asked for since. It is settled
+ * once an answer asked for after both says that the signed request is open.
+ */
+const maybeSigned = (c: Context, hint: HintFact): boolean =>
+  signedSuperseded(c, hint).some(
+    (fact) =>
+      hint.asked < fact.read &&
+      !known(c).some((one) => saysOpen(one, fact.id) && one.asked >= fact.read),
+  ) ||
+  known(c).some(
+    (fact) =>
+      fact.kind === "request" &&
+      fact.status === "open" &&
+      signs(fact) &&
+      fact.id !== hint.request &&
+      fact.denies.length === hint.denies.length &&
+      overlap(fact, hint) &&
+      !ranOut(c, fact.id) &&
+      !known(c).some((one) => saysOpen(one, fact.id) && one.asked >= Math.max(fact.read, hint.read)),
   );
 
 /**
@@ -576,8 +630,8 @@ export const SENTENCES: Sentence[] = [
     falseWhen: (c) => {
       const hint = hintNow(c);
       // Nothing says who can sign now after a failed attempt, or once the request that the
-      // reader had signed is over.
-      const old = hint && (signs(hint) ? !signatureStands(c) : hint.viewer === "can_sign" && hint.read <= c.doubt);
+      // reader had signed is over, or while they may have signed the open one.
+      const old = hint && (signs(hint) ? !signatureStands(c) : hint.viewer === "can_sign" && (hint.read <= c.doubt || maybeSigned(c, hint)));
       return waitsForRelease(c) ?? (hint && !old ? told(hint, "explainHold answered") : null);
     },
   },
@@ -933,13 +987,33 @@ export const SENTENCES: Sentence[] = [
   {
     text: "We can't tell whether this request can still be signed.",
     in: "dialog",
-    // Another request may be newer, or a newer answer than the request's own says that it is open again.
+    // Another request may be newer, or a newer answer than the request's own says that it is open
+    // again. Or the reader signed it, and an explainHold that overlaps that found no open request.
     falseWhen: (c) => {
       const mine = blocked(c);
-      const others = known(c).filter((fact) => fact !== mine && requestOf(fact) !== null && (requestOf(fact) !== mine.id || mine.status === "superseded"));
+      const signatures = known(c).filter((fact) => signs(fact) && requestOf(fact) === mine.id);
+      const others = known(c).filter((fact) =>
+        requestOf(fact) === null
+          ? fact.kind === "hint" && fact.allowed && signatures.some((signed) => overlap(signed, fact))
+          : fact !== mine && (requestOf(fact) !== mine.id || mine.status === "superseded"),
+      );
+      // One that was asked for after all of them says which request is open, if any is.
+      const settles = known(c).find(
+        (fact) =>
+          fact.kind === "hint" &&
+          fact.allowed &&
+          (fact.request !== mine.id || mine.status === "open") &&
+          [mine, ...others].every((one) => one === fact || fact.asked >= one.read),
+      );
       return (
         waitsForRelease(c) ??
-        (others.length === 0 ? NEVER : others.every((fact) => mine.status === "open" && mine.asked >= fact.read) ? told(mine, "it is open") : null)
+        (others.length === 0
+          ? NEVER
+          : settles
+            ? told(settles, "whether it is open")
+            : others.every((fact) => mine.status === "open" && mine.asked >= fact.read)
+              ? told(mine, "it is open")
+              : null)
       );
     },
   },
@@ -1081,7 +1155,9 @@ function releasedByReader(c: Context, person: string | undefined): Reason {
 
 /** That the reader can release it: the page has been told so, and nothing since says otherwise. */
 function canRelease(c: Context): Reason {
-  const signed = signedFact(c);
+  const hint = hintNow(c);
+  // A superseded request isn't open, but the reader can't sign it again when that is taken back.
+  const signed = signedFact(c) ?? (hint && signedSuperseded(c, hint).find((fact) => fact.asOf > hint.asOf));
   return (
     canStart(c) ??
     (signed

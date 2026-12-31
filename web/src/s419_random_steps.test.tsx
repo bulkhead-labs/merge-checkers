@@ -7,7 +7,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { TEST_IDS } from "./testids";
 import { byTestId, descendants, miniDocument, type MiniElement } from "./testing/miniDom";
-import { placesOf, SENTENCES, type Context } from "./testing/releaseLines";
+import { PERSON_ID } from "./testing/gate";
+import { placesOf, SENTENCES, type Context, type Sentence } from "./testing/releaseLines";
+import type { HintFact, RequestFact } from "./testing/releaseModel";
 import { runWalk, SEEDS, type Coverage, type ReleaseWalk, type WalkOptions } from "./testing/releaseWalk";
 import { withExtraSeeds } from "./testing/randomSteps";
 
@@ -779,12 +781,257 @@ describe("random steps on the pull request page and the key confirmation", () =>
       "This overruled the earlier deny.",
       { signersNeeded: 1, script: ["someone denies it, no event", ...DIALOG, "someone else signs", "getReleaseRequest 1: now"] },
     ],
+    [
+      "a change was taken back and then the release counts",
+      "banner",
+      "Released",
+      {
+        signersNeeded: 1,
+        script: [
+          "someone denies it, no event",
+          "push, no event",
+          "getPR 1: now",
+          "the change is taken back, no event",
+          "explainHold 1: now",
+          "getPRContent 1: now",
+          "an event",
+          "getPR 2: 500",
+          "explainHold 2: now",
+          "someone else signs",
+          "getPR 3: 500",
+          "explainHold 3: now",
+        ],
+      },
+    ],
     ["an old request is read after the release that overruled the deny", "banner", "This overruled the earlier deny.", { signersNeeded: 1, script: OVERRULED }],
   ])("when %s, the %s says %s", async (_, place, said, options) => {
     let screen: Record<string, string | null> = {};
     const inspect = (walk: ReleaseWalk) => void (screen = JSON.parse(walk.screens.at(-1)!));
     expect((await runWalk(1, coverage, { signersNeeded: 2, deniesNeeded: 1, ...options, inspect })).problem).toBeNull();
     expect(screen[place]).toContain(said);
+  });
+
+  // #470: what the box and the confirmation say about a request that ran out, or may have.
+  const RAN_OUT = "This request ran out or was replaced, so it can't be signed any more.";
+  const EXPIRED = "This request expired before enough people signed it.";
+  const CANT_TELL = "We can't tell whether this request can still be signed.";
+  const NO_HINT = "Couldn't check who can release it";
+  const YOU_CAN = "Your decision\n2 people need to release it. You can be one of them.";
+  const HAS_SIGNED = "You've signed. Waiting for someone else.";
+  /** Its change is taken back, and it runs out: only explainHold says so. */
+  const TAKEN_BACK = [
+    ...DIALOG,
+    "push",
+    "getReleaseRequest 1: now",
+    "the change is taken back, no event",
+    "getPR 2: now",
+    "explainHold 2: now",
+    "the request expires",
+    "an event",
+  ];
+  const TAKEN_BACK_OVER = [...TAKEN_BACK, "getPR 3: now", "explainHold 3: now", "getReleaseRequest 2: 500"];
+  const EXPIRED_THEN_SUPERSEDED = [
+    ...DIALOG,
+    "the request expires",
+    "getReleaseRequest 1: now",
+    "getPR 2: now",
+    "explainHold 2: now",
+    "push",
+    "getReleaseRequest 2: now",
+    "the change is taken back, no event",
+    "getPR 3: now",
+    "explainHold 3: now",
+    "an event",
+    "getPR 4: now",
+    "explainHold 4: now",
+    "getReleaseRequest 3: 500",
+  ];
+  /** The start's answer has the reader's signature, on a request made after the explainHold that can say "can sign". */
+  const SIGNED_NEXT = [
+    ...LOADED,
+    "start",
+    "someone else signs",
+    "getPR 2: now",
+    "explainHold 2: now",
+    "the request expires",
+    "the reader signs in another tab, no event",
+    "start: answered",
+  ];
+  /** The start's answer has the reader's signature, and by the time it comes that request ran out. */
+  const SIGNED_AND_RAN_OUT = [
+    ...LOADED,
+    "start",
+    "the reader signs in another tab, no event",
+    "start: handled, answer late",
+    "the request expires",
+    "an event",
+    "getPR 2: now",
+    "explainHold 2: now",
+    "start: the late answer",
+  ];
+  /** The same the other way round: the explainHold comes last, and is from before that signature. */
+  const NONE_OPEN_LAST = [
+    ...LOADED,
+    "an event",
+    "start",
+    "the reader signs in another tab, no event",
+    "start: answered",
+    "explainHold 2: as asked",
+    "getPR 2: now",
+  ];
+  /** The request is read as superseded with the reader's signature, beside an explainHold from before both. */
+  const SIGNED_SUPERSEDED = [
+    ...DIALOG,
+    "an event",
+    "the reader signs in another tab, no event",
+    "push, no event",
+    "getReleaseRequest 1: now",
+    "getPR 2: as asked",
+    "explainHold 2: as asked",
+  ];
+  const REFRESHED = (read: number) => ["close", "Refresh", `getPR ${read}: now`, `explainHold ${read}: now`, `getPRContent ${read}: now`];
+  it.each<[string, Partial<Record<Context["place"], string>>, string[]]>([
+    ["S-470-1 a change is taken back, and then the request runs out", { dialog: RAN_OUT }, TAKEN_BACK_OVER],
+    ["S-470-1 the same, closed", { panel: `${YOU_CAN}\n${RAN_OUT}\nRelease\n` }, [...TAKEN_BACK_OVER, "close"]],
+    ["S-470-1 the request had expired already", { dialog: EXPIRED }, EXPIRED_THEN_SUPERSEDED],
+    ["S-470-1 the same, closed", { panel: `${YOU_CAN}\n${EXPIRED}\nRelease\n` }, [...EXPIRED_THEN_SUPERSEDED, "close"]],
+    [
+      "S-470-1 only explainHold can be read",
+      { panel: `${NO_HINT}\nUse Refresh.\n${RAN_OUT}\nRelease\n` },
+      [...TAKEN_BACK, "getPR 3: 500", "explainHold 3: now", "getReleaseRequest 2: 500", "close"],
+    ],
+    [
+      "S-470-1 nothing says that it ran out",
+      { panel: "This can't be signed any more\nThis pull request changed or was denied" },
+      [...TAKEN_BACK, "getPR 3: now", "explainHold 3: 500", "getReleaseRequest 2: 500", "close"],
+    ],
+    ["S-470-1 a Refresh reads it all", { panel: YOU_CAN }, [...TAKEN_BACK_OVER, ...REFRESHED(5)]],
+    ["S-470-2 an explainHold that overlaps the reader's signature names another request", { panel: NO_HINT, dialog: CANT_TELL }, SIGNED_NEXT],
+    [
+      "S-470-2 the request is superseded, and the explainHold is from before the signature",
+      { panel: NO_HINT, dialog: "This pull request changed or was denied, so this can't be signed any more." },
+      SIGNED_SUPERSEDED,
+    ],
+    [
+      "S-470-2 a request that ran out, and then reads as superseded, doesn't stop the reader from signing a new one",
+      { panel: YOU_CAN, dialog: "This pull request changed or was denied, so this can't be signed any more." },
+      [...SIGNED_AND_RAN_OUT, "getPR 3: now", "explainHold 3: now", "push, no event", "getReleaseRequest 1: now"],
+    ],
+    [
+      "S-470-2 a later explainHold names the reader's request",
+      { panel: "1 of 2 people released this", dialog: HAS_SIGNED },
+      [...SIGNED_NEXT, "getPR 3: now", "explainHold 3: now"],
+    ],
+    [
+      "S-470-2 a Refresh without explainHold",
+      { panel: NO_HINT },
+      [...SIGNED_NEXT, "close", "Refresh", "getPR 5: now", "explainHold 5: 500", "getPRContent 5: now"],
+    ],
+    ["S-470-2 a Refresh reads it all", { panel: "1 of 2 people released this" }, [...SIGNED_NEXT, ...REFRESHED(5)]],
+    ["S-470-3 an explainHold that overlaps the reader's signature finds none open", { panel: NO_HINT, dialog: CANT_TELL }, SIGNED_AND_RAN_OUT],
+    ["S-470-3 the same, closed", { panel: NO_HINT }, [...SIGNED_AND_RAN_OUT, "close"]],
+    ["S-470-3 that explainHold comes last", { panel: NO_HINT, dialog: CANT_TELL }, NONE_OPEN_LAST],
+    ["S-470-3 the same, closed", { panel: NO_HINT }, [...NONE_OPEN_LAST, "close"]],
+    [
+      "S-470-3 a later explainHold still finds none open",
+      { panel: YOU_CAN, dialog: RAN_OUT },
+      [...SIGNED_AND_RAN_OUT, "getPR 3: now", "explainHold 3: now", "getReleaseRequest 1: 500"],
+    ],
+    [
+      "S-470-3 a later explainHold names the reader's request",
+      { panel: "1 of 2 people released this", dialog: HAS_SIGNED },
+      [...NONE_OPEN_LAST, "an event", "getPR 3: now", "explainHold 3: now"],
+    ],
+    [
+      "S-470-3 no later read works",
+      { panel: NO_HINT, dialog: CANT_TELL },
+      [...SIGNED_AND_RAN_OUT, "getPR 3: 500", "explainHold 3: 500", "getReleaseRequest 1: 500"],
+    ],
+    ["S-470-3 the request reads as expired", { dialog: EXPIRED }, [...SIGNED_AND_RAN_OUT, "getReleaseRequest 1: now"]],
+    [
+      "S-470-3 someone denies it meanwhile",
+      { dialog: "Someone denied this pull request, so this can't be signed any more." },
+      [...SIGNED_AND_RAN_OUT, "someone denies it, no event", "getPR 3: now", "explainHold 3: now"],
+    ],
+    [
+      "S-470-3 the answer to the reader's own signature is late",
+      { panel: YOU_CAN },
+      [...DIALOG, ...SENT, "close", "the request expires", "an event", "getPR 3: now", "explainHold 3: now", "signature: the late answer"],
+    ],
+    [
+      "S-470-3 a Refresh without explainHold",
+      { panel: NO_HINT },
+      [...SIGNED_AND_RAN_OUT, "close", "Refresh", "getPR 5: now", "explainHold 5: 500", "getPRContent 5: now"],
+    ],
+    ["S-470-3 a Refresh reads it all", { panel: YOU_CAN }, [...SIGNED_AND_RAN_OUT, ...REFRESHED(5)]],
+  ])("%s", async (_, says, script) => {
+    const { problem, walk } = await runWalk(1, coverage, { signersNeeded: 2, deniesNeeded: 1, script });
+    expect(problem).toBeNull();
+    const screen = JSON.parse(walk.screens.at(-1)!) as Record<string, string | null>;
+    for (const [place, said] of Object.entries(says)) {
+      expect(screen[place]).toContain(said);
+    }
+    expect(screen.dialog !== null).toBe("dialog" in says);
+  });
+
+  /** What the row of `text` was last checked against, after these steps. */
+  const lastCheck = async (text: string, script: string[]): Promise<{ row: Sentence; context: Context }> => {
+    const row = SENTENCES.find((sentence) => sentence.text === text)!;
+    const read = vi.spyOn(row, "falseWhen");
+    const { problem } = await runWalk(1, coverage, { signersNeeded: 2, deniesNeeded: 1, script });
+    const context = read.mock.calls.at(-1)![0];
+    read.mockRestore();
+    expect(problem).toBeNull();
+    expect(row.falseWhen!(context, {})).toBeNull();
+    return { row, context };
+  };
+
+  it.each([
+    ["is open, and names another one", SIGNED_NEXT],
+    ["is superseded", SIGNED_SUPERSEDED],
+  ])("S-470-2 a hint that says \"can sign\" is unsure only while it overlaps the reader's signature on a request that %s", async (_, script) => {
+    const { row, context } = await lastCheck(NO_HINT, script);
+    const { facts, page } = context;
+    const signed = facts.filter((fact): fact is RequestFact => fact.kind === "request" && fact.signers.includes(PERSON_ID)).at(-1)!;
+    const now = Math.max(signed.read, page.hint!.read);
+    const youCan = SENTENCES.find(({ text }) => text === "{count} people need to release it. You can be one of them.")!;
+    expect(youCan.falseWhen!(context, { count: "2" })).toContain("the reader has signed");
+    // The same steps, with that explainHold asked for after the signature was read.
+    const hint = { ...page.hint!, asked: signed.read, asOf: now, read: now };
+    const later = facts.map((fact) => (fact === page.hint ? hint : fact));
+    expect(row.falseWhen!({ ...context, page: { ...page, hint }, facts: later }, {})).toContain("explainHold answered");
+    // A read of that request that was asked for after both says that it is open, or that it expired.
+    for (const status of ["open", "expired"] as const) {
+      const again = { ...signed, status, asked: now, asOf: now, read: now + 1 };
+      const more = facts.map((fact) => (fact === signed && status === "expired" ? { ...signed, status } : fact));
+      expect(row.falseWhen!({ ...context, facts: [...more, again] }, {})).toContain("explainHold answered");
+    }
+    // Without the reader's signature.
+    const unsigned = facts.map((fact) => (fact.kind === "request" ? { ...fact, signers: [] } : fact));
+    expect(row.falseWhen!({ ...context, facts: unsigned }, {})).toContain("explainHold answered");
+  });
+
+  it.each([
+    ["the start's answer", SIGNED_AND_RAN_OUT],
+    ["an explainHold that finds none open", NONE_OPEN_LAST],
+  ])("S-470-3 a signed request is unsure only until a later answer: %s comes last", async (_, script) => {
+    const { row, context } = await lastCheck(CANT_TELL, script);
+    const { facts, dialog } = context;
+    const { request } = dialog!;
+    const none = facts.filter((fact): fact is HintFact => fact.kind === "hint" && fact.allowed && fact.request === null).at(-1)!;
+    const now = Math.max(request.read, none.read);
+    const later = { ...none, asked: now, asOf: now, read: now + 1 };
+    // A later explainHold still finds none open, names this one, or names another one.
+    for (const id of [null, request.id, "another request"]) {
+      expect(row.falseWhen!({ ...context, facts: [...facts, { ...later, request: id }] }, {})).toContain("whether it is open");
+    }
+    // A later read of the request says that it is open.
+    const open = { ...request, asked: now, asOf: now, read: now + 1 };
+    expect(row.falseWhen!({ ...context, dialog: { ...dialog!, request: open }, facts: [...facts, open] }, {})).toContain("it is open");
+    // Without the reader's signature, the page has nothing to doubt.
+    const unsigned = { ...request, signers: [] };
+    const others = facts.map((fact) => (fact === request ? unsigned : fact));
+    expect(row.falseWhen!({ ...context, dialog: { ...dialog!, request: unsigned }, facts: others }, {})).toContain("never been told");
   });
 
   /** Seed 7049: the release is recorded after the change was taken back. */
