@@ -8,7 +8,8 @@ import { describe, expect, it, vi } from "vitest";
 import { TEST_IDS } from "./testids";
 import { byTestId, descendants, miniDocument, type MiniElement } from "./testing/miniDom";
 import { placesOf, SENTENCES, type Context } from "./testing/releaseLines";
-import { extraSeeds, runWalk, SEEDS, type Coverage, type ReleaseWalk, type WalkOptions } from "./testing/releaseWalk";
+import { runWalk, SEEDS, type Coverage, type ReleaseWalk, type WalkOptions } from "./testing/releaseWalk";
+import { withExtraSeeds } from "./testing/randomSteps";
 
 const coverage: Coverage = { sentences: new Set(), steps: new Set() };
 const nowhere = (): Coverage => ({ sentences: new Set(), steps: new Set() });
@@ -54,7 +55,7 @@ const SIGNED_THEN_UNKNOWN = [
 ];
 
 describe("random steps on the pull request page and the key confirmation", () => {
-  it.each([...SEEDS, ...extraSeeds()])("S-419-5 says nothing that its row calls false: seed %i", async (seed) => {
+  it.each(withExtraSeeds(SEEDS))("S-419-5 says nothing that its row calls false: seed %i", async (seed) => {
     const { problem } = await runWalk(seed, coverage);
     if (problem) {
       throw new Error(problem);

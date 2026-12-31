@@ -24,6 +24,7 @@ import {
   WINDOW,
 } from "./testing/addKeyFacts";
 import { randomNumbers } from "./testing/releaseWalk";
+import { withExtraSeeds } from "./testing/randomSteps";
 
 const SEEDS = Array.from({ length: 150 }, (_, index) => index + 1);
 const STEPS = 60;
@@ -407,7 +408,7 @@ async function walk(seed: number): Promise<{ log: string[]; screens: string[] }>
 }
 
 describe("random steps while adding a key", () => {
-  it.each(SEEDS)("S-369-4 random steps never contradict the gate: seed %i", async (seed) => {
+  it.each(withExtraSeeds(SEEDS))("S-369-4 random steps never contradict the gate: seed %i", async (seed) => {
     await walk(seed);
   });
 

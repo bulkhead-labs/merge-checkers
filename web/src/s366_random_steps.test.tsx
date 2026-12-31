@@ -23,6 +23,7 @@ import {
   visibleText,
 } from "./testing/miniDom";
 import { prSummary } from "./testing/prSummary";
+import { withExtraSeeds } from "./testing/randomSteps";
 
 const HASH_A = "a".repeat(64);
 const ALICE = PERSON_ID;
@@ -930,7 +931,13 @@ async function walk(seed: number): Promise<void> {
 }
 
 describe("S-366 random steps", () => {
-  it("walks random gates and holds every answer against the model", async () => {
+  it.each(withExtraSeeds(SEEDS))("S-366 random steps hold every answer against the model: seed %i", async (seed) => {
+    await walk(seed);
+    await gate.close();
+    gate = new FakeGate();
+  });
+
+  it("the walks reach every part, badge, failure and row kind", async () => {
     for (const seed of SEEDS) {
       await walk(seed);
       await gate.close();

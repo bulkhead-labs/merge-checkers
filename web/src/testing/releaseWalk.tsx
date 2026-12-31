@@ -44,13 +44,6 @@ export const STEPS = 40;
  */
 export const SEEDS = [...Array.from({ length: 250 }, (_, index) => index + 1), 355, 556, 568];
 
-/** More seeds to walk by hand, never fewer: `MC_WALK_SEEDS=1000-3999 npx vitest run src/s419_random_steps.test.tsx`. */
-export function extraSeeds(): number[] {
-  const { process } = globalThis as { process?: { env: Record<string, string | undefined> } };
-  const [from = 1, to = 0] = (process?.env.MC_WALK_SEEDS ?? "").split("-").filter(Boolean).map(Number);
-  return Array.from({ length: Math.max(0, to - from + 1) }, (_, index) => from + index).filter((seed) => !SEEDS.includes(seed));
-}
-
 /** mulberry32: the same seed gives the same numbers on every machine. */
 export function randomNumbers(seed: number): () => number {
   let state = seed >>> 0;
@@ -763,7 +756,7 @@ export class ReleaseWalk {
       `${this.scripted ? "" : `seed ${this.seed}, `}step ${this.log.length}: ${what}`,
       `Steps: ${this.log.map((name, index) => `${index + 1} ${name}`).join(" · ")}`,
       `Needs ${this.truth.signersNeeded} to sign and ${this.truth.deniesNeeded} to deny.`,
-      ...(this.scripted ? [] : [`Run it again: npx vitest run src/s419_random_steps.test.tsx -t "seed ${this.seed}$"`]),
+      ...(this.scripted ? [] : [`Run it again: MC_WALK_SEEDS=${this.seed}-${this.seed} npx vitest run src/s419_random_steps.test.tsx -t "seed ${this.seed}$"`]),
     ].join("\n");
   }
 
