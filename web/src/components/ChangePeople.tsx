@@ -1,5 +1,5 @@
 import type { CredentialSummary, Proposal, ProposalPolicy, Session } from "../api/client";
-import { revokedKey } from "../lib/changewords";
+import { knowsAction, revokedKey } from "../lib/changewords";
 import { formatWhen } from "../lib/keystate";
 import { personName } from "../lib/prwords";
 import type { KeyContext } from "../lib/useRevokeFacts";
@@ -30,7 +30,7 @@ const LIST_NAMES = { "release.approvers": "release list", "governance.admins": "
 /** People in the release and admin lists that this change touches, each once. */
 export function changedPeople(proposal: Proposal, policy: ProposalPolicy | null): ChangedPerson[] {
   const diff = proposal.policy_diff;
-  if (proposal.action.action !== "policy.change" || !diff) {
+  if (proposal.action.action !== "policy.change" || !diff?.changes) {
     return [];
   }
   const people = new Map<string, string[]>();
@@ -92,14 +92,27 @@ export interface ChangePeopleProps {
   session: Session;
 }
 
+/** Which names on the page aren't signed, and where the id that is signed stands. */
+function unsignedNames(action: Proposal["action"], keyContext: KeyContext, listed: boolean): string | null {
+  if (listed) {
+    return "Names come from the People list and are not part of what you sign. The ids beside them are.";
+  }
+  // An action with something unknown in it has no name in its words, and its ids stand elsewhere.
+  if (!knowsAction(action)) {
+    return null;
+  }
+  if (action.action === "key.enroll") {
+    return "Names come from the People list and are not part of what you sign. The person's id is. You'll find it under Technical details.";
+  }
+  return revokedKey(action, keyContext)
+    ? "Whose key this is comes from the key list and is not part of what you sign. The key's id is. You'll find it under Technical details."
+    : null;
+}
+
 /** The people a rule change lists by id, and which names on the page aren't signed. */
 export function ChangePeople({ proposal, policy, names, keyContext, session }: ChangePeopleProps) {
-  const { action } = proposal;
   const changed = changedPeople(proposal, policy);
-  const unsigned =
-    action.action === "policy.change"
-      ? changed.length > 0
-      : action.action === "key.enroll" || revokedKey(action, keyContext) !== null;
+  const unsigned = unsignedNames(proposal.action, keyContext, changed.length > 0);
   return (
     <>
       {changed.length > 0 ? (
@@ -116,12 +129,7 @@ export function ChangePeople({ proposal, policy, names, keyContext, session }: C
           </ul>
         </>
       ) : null}
-      {unsigned ? (
-        <p className="hint">
-          Names come from the People list and are not part of what you sign. The ids are. You&apos;ll
-          find the ids under Technical details.
-        </p>
-      ) : null}
+      {unsigned ? <p className="hint">{unsigned}</p> : null}
     </>
   );
 }

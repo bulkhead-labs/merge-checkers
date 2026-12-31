@@ -1016,7 +1016,14 @@ fieldset.check-card.nested {
   .decision-box-actions {
     position: sticky;
     bottom: 0;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     background: var(--color-surface);
+  }
+
+  /* Why it can't be approved comes first, or it would start behind the buttons. */
+  .proposal-screen .decision-box > :where(.warning-banner, .problem-banner) {
+    order: -1;
   }
 
   .decision-box-actions .button {

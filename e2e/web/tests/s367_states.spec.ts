@@ -1,5 +1,5 @@
 import { expect, test } from "playwright/test";
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
 
 import { expectScreenFits } from "./support/overflow";
 import { appOrigin, preflightUI } from "./support/ui";
@@ -129,10 +129,19 @@ const key = (credential_id: string, person_id: string) => ({
   revoked_at: null,
 });
 
+/** What goes wrong: the full rules don't load, the text to sign changes, or the key is refused. */
+type Trouble = "no full rules" | "another digest" | "key refused";
+
 /** The page of one change, with its gate played here. The result puts it in another state. */
-async function openChange(page: Page, kind: Kind, first: State): Promise<(next: State) => void> {
+async function openChange(
+  page: Page,
+  kind: Kind,
+  first: State,
+  trouble?: Trouble,
+): Promise<(next: State) => void> {
   await page.unrouteAll({ behavior: "ignoreErrors" });
   let state = first;
+  let digest = "A".repeat(43);
   let openFeed = () => undefined as void;
   const feedOpens = new Promise<void>((resolve) => {
     openFeed = resolve;
@@ -168,8 +177,13 @@ async function openChange(page: Page, kind: Kind, first: State): Promise<(next: 
           }
           return answer({ events: [], head: 5, next_after: 5 });
         case `/v1${CHANGE}`:
-          return answer(changeIn(kind, state));
+          return answer({ ...changeIn(kind, state), digest });
+        case `/v1${CHANGE}/approve`:
+          return answer({ type: "about:blank", title: "forbidden", status: 403, code: "forbidden" }, 403);
         case `/v1${CHANGE}/policy`:
+          if (trouble === "no full rules") {
+            return answer({ type: "about:blank", title: "internal", status: 500, code: "internal" }, 500);
+          }
           return answer({
             base_policy_hash: OLD_RULES,
             policy_hash: NEW_RULES,
@@ -185,9 +199,21 @@ async function openChange(page: Page, kind: Kind, first: State): Promise<(next: 
   await expect(page.locator("#proposal-title")).toBeVisible({ timeout: 15_000 });
   return (next) => {
     state = next;
+    if (trouble === "another digest") {
+      digest = "B".repeat(43);
+    }
     openFeed(); // The page reads again once its live feed opens.
   };
 }
+
+/** How much of the text lies outside the box, above it or behind its pinned buttons, in pixels. */
+const hiddenPart = (line: Locator) =>
+  line.evaluate((el) => {
+    const text = el.getBoundingClientRect();
+    const box = el.closest("aside")!.getBoundingClientRect();
+    const buttons = el.closest("aside")!.querySelector(".decision-box-actions")!.getBoundingClientRect();
+    return Math.max(0, box.top - text.top, text.bottom - buttons.top);
+  });
 
 const DIALOG_ITSELF = "the dialog itself";
 
@@ -266,6 +292,45 @@ test("S-367-2 every kind of change in every state, by keyboard and at both width
       await expect(dialog).toHaveCount(0);
       await expect(approve).toHaveCount(0);
       await expect(page.getByRole("complementary", { name: "Decision" })).toBeFocused();
+    });
+
+    await test.step("on a phone, why it can't be approved is never behind the buttons", async () => {
+      // The gate refuses this key. WebKit has none of the three over plain http.
+      await page.addInitScript(() => {
+        const bytes = new Uint8Array([1, 2, 3]).buffer;
+        const get = async () => ({
+          type: "public-key",
+          rawId: bytes,
+          response: { authenticatorData: bytes, clientDataJSON: bytes, signature: bytes, userHandle: null },
+        });
+        Object.defineProperty(navigator, "credentials", { value: { get } });
+        Object.defineProperty(window, "PublicKeyCredential", { value: class {} });
+        Object.defineProperty(window, "isSecureContext", { value: true });
+      });
+      for (const [width, height] of [
+        [360, 640],
+        [390, 844],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        const inView = async (line: Locator, words: string) => {
+          await expect(line).toContainText(words, { timeout: 15_000 });
+          expect(await hiddenPart(line), `${words} at ${width}x${height}`).toBe(0);
+        };
+        await openChange(page, "policy.change", "not signed", "no full rules");
+        await inView(page.getByTestId("proposal-approve-blocked"), "The full change didn't load.");
+
+        const put = await openChange(page, "key.enroll", "not signed", "another digest");
+        await expect(approve).toBeEnabled({ timeout: 15_000 });
+        put("not signed");
+        await inView(page.getByTestId("proposal-changed"), "This request changed.");
+
+        await openChange(page, "key.enroll", "not signed", "key refused");
+        await approve.click({ timeout: 15_000 });
+        await page.getByTestId("key-confirmation-confirm").click();
+        await expect(dialog).toContainText("not allowed to approve", { timeout: 15_000 });
+        await close.click();
+        await inView(page.locator("aside").getByTestId("error-banner"), "not allowed to approve");
+      }
     });
 
     for (const kind of Object.keys(KINDS) as Kind[]) {

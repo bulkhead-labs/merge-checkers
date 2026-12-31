@@ -16,12 +16,12 @@ import {
   ChangeModel,
   DIGEST,
   falseLine,
-  FULL,
   keyOf,
   type KeysTold,
   type Known,
   NOW,
   PEOPLE,
+  RULE_CHANGES,
   SENTENCES,
   TODAY,
   type Told,
@@ -30,7 +30,7 @@ import {
 import { randomNumbers } from "./testing/releaseWalk";
 import { TEST_IDS } from "./testids";
 
-const SEEDS = Array.from({ length: 150 }, (_, index) => index + 1);
+const SEEDS = Array.from({ length: 250 }, (_, index) => index + 1);
 const STEPS = 40;
 const met = new Set<string>();
 
@@ -56,7 +56,8 @@ const WEIGHTS: Array<[step: RegExp, weight: number]> = [
   [/^(?:cancel the key|the key fails|time passes)$/, 2.5],
   [/another tab/, 1],
   [/superseded|rejects/, 0.3],
-  [/restarts|refresh|gains or loses|lost|refused|used before|no event/, 0.6],
+  [/restarts|refresh|gains or loses|lost|no event/, 0.6],
+  [/refused|used before/, 1.5],
   [/: answered$/, 4],
 ];
 const weightOf = (name: string) => WEIGHTS.find(([words]) => words.test(name))?.[1] ?? 1;
@@ -69,8 +70,10 @@ async function walk(seed: number): Promise<string[]> {
     let left = random() * items.reduce((sum, [name]) => sum + weightOf(name), 0);
     return items.find(([name]) => (left -= weightOf(name)) < 0) ?? items.at(-1)!;
   };
-  const model = new ChangeModel(chance(0.6) ? "key.revoke" : "policy.change", chance(0.35) ? 1 : 2, chance(0.5), chance(0.4));
-  const values = valuesOf(model.kind);
+  const among = <T,>(items: readonly T[]) => items[Math.floor(random() * items.length)]!;
+  const kind = among(["key.revoke", "key.revoke", "key.revoke", "policy.change", "policy.change", "policy.change", "key.enroll", "person.add"] as const);
+  const model = new ChangeModel(kind, chance(0.35) ? 1 : 2, chance(0.5), chance(0.4), among(Object.keys(RULE_CHANGES)));
+  const values = valuesOf(model);
   const gate = new FakeGate();
   gate.holdPeople = true;
   gate.ignoreAbort = chance(0.5);
@@ -161,11 +164,14 @@ async function walk(seed: number): Promise<string[]> {
       ...findAll(page, ({ tagName }) => tagName === "BUTTON").map((button) => button.textContent),
     ];
     if (!el(TEST_IDS.proposal)) {
-      return lines.length <= 6 && !el(TEST_IDS.proposalState) && !el(TEST_IDS.keyConfirmation) && !/Remove|Change the rules/.test(lines.join())
+      return lines.length <= 6 && !el(TEST_IDS.proposalState) && !el(TEST_IDS.keyConfirmation) && !/Remove|Change the rules|Let bob|Add carol/.test(lines.join())
         ? null
         : `says something about a change that isn't loaded: ${lines.join(" | ")}`;
     }
-    const known = (one: Told): Known => ({ change: one.change, keys, full, now: Date.now(), attempt, read });
+    const details = findAll(page, (one) => one.tagName === "DETAILS" && one.textContent.startsWith("Technical details"))
+      .map((one) => visibleText(one, { closed: true }))
+      .join("\n");
+    const known = (one: Told): Known => ({ change: one.change, keys, full, now: Date.now(), attempt, read, details });
     const floor = Math.max(shownAtLeast, read === "ok" ? last!.askedAt : 0);
     const problems = told
       .filter(({ version }) => version >= floor)
@@ -178,7 +184,7 @@ async function walk(seed: number): Promise<string[]> {
     const { change } = fits.at(-1)!;
     const isOpen = change.status === "pending" && !change.approvals.some(({ person_id }) => person_id === PERSON_ID);
     const count = lines.filter((line) => /^(?:alice \(You\)|bob), \d/.test(line)).length;
-    const readable = model.kind === "key.revoke" || full === "loaded";
+    const readable = model.kind !== "policy.change" || full === "loaded";
     const rows: Array<[string, boolean]> = [
       ["the state is not the one of the box", el(TEST_IDS.proposalState)!.getAttribute("data-state") === change.status],
       [`${count} approvals are listed`, count === change.approvals.length],
@@ -280,7 +286,7 @@ async function walk(seed: number): Promise<string[]> {
       const current = fullReads.get(request) === load;
       can["the full rules: answered"] = async () => {
         if (current) full = "loaded";
-        await request.json(FULL);
+        await request.json(model.rules.full);
       };
       can["the full rules: fail"] = async () => {
         if (current) full = "failed";

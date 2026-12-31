@@ -116,7 +116,7 @@ export function changeWords(facts: ChangeFacts): ChangeWords {
     if (effect.kind === "loosening") {
       risks.unshift({ id: "loosening", tone: "bad", title: "This may loosen the gate." });
     }
-    if (effect.egress || proposal.policy_diff?.changes.some((change) => change.egress)) {
+    if (effect.egress || proposal.policy_diff?.changes?.some((change) => change.egress)) {
       risks.push({ id: "egress", tone: "bad", title: "Sends code or keys to a new destination." });
     }
     return {
@@ -132,7 +132,7 @@ export function changeWords(facts: ChangeFacts): ChangeWords {
     return {
       ...words(
         "We can't put this change in plain words",
-        "It has something that this page doesn't know. Its full text is below.",
+        "It has something that this page doesn't know. All that a key would sign is below.",
       ),
       question: "Approve this change?",
     };

@@ -159,14 +159,13 @@ export function proposalDiffNeedsFullText(diff: ProposalPolicyDiff): boolean {
   );
 }
 
-export function formatProposalEffectSentence(effect: ProposalEffect, totalChanges: number): string {
-  const lead =
-    effect.kind === "loosening"
-      ? "May loosen the gate"
-      : effect.kind === "tightening"
-        ? "Tightens the gate"
-        : "No proven gate effect";
-  return `${lead}: ${totalChanges} ${totalChanges === 1 ? "change" : "changes"} in all.`;
+/** No count: the gate's list and "Also in this change" overlap, so neither number is all of it. */
+export function formatProposalEffectSentence(effect: ProposalEffect): string {
+  return effect.kind === "loosening"
+    ? "May loosen the gate."
+    : effect.kind === "tightening"
+      ? "Tightens the gate."
+      : "No proven gate effect.";
 }
 
 export interface ProposalChangeGroup {
@@ -486,19 +485,19 @@ function PolicyChangeDetails({
       >
         <h3 id="proposal-diff-title">What changes</h3>
         <p data-testid={TEST_IDS.proposalEffect}>
-          {formatProposalEffectSentence(proposal.effect, diff.total_changes)}{" "}
+          {formatProposalEffectSentence(proposal.effect)}{" "}
           <Link to="/policy">View today&apos;s rules</Link>
         </p>
         {omittedTotal > 0 ? (
           <p className="hint">
-            Showing {diff.changes.length} of {diff.total_changes} changes (omitted:{" "}
-            {diff.omitted.loosening} loosening, {diff.omitted.tightening} tightening,{" "}
-            {diff.omitted.neutral} neutral).
+            The gate&apos;s own list is cut short. It shows {diff.changes.length} of its{" "}
+            {diff.total_changes} changes (omitted: {diff.omitted.loosening} loosening,{" "}
+            {diff.omitted.tightening} tightening, {diff.omitted.neutral} neutral).
           </p>
         ) : null}
         <div data-testid={TEST_IDS.proposalChanges}>
           {groups.length === 0 ? (
-            <p className="status-text">No policy changes.</p>
+            <p className="status-text">The gate&apos;s own list is empty.</p>
           ) : (
             groups.map((group) => (
               <div key={group.key} className="proposal-change-group">
@@ -510,7 +509,9 @@ function PolicyChangeDetails({
                       <div className="hint mono break-all">{change.path}</div>
                       <BeforeAfter before={change.before || "(empty)"} after={change.after || "(empty)"} />
                       {policyDiffChangeIsShortened(change) ? (
-                        <p className="hint">Value shortened; see full text below.</p>
+                        <p className="hint">
+                          {loadedPolicy ? "Value shortened; see full text below." : "Value shortened."}
+                        </p>
                       ) : null}
                     </li>
                   ))}
@@ -600,7 +601,7 @@ function PolicyChangeDetails({
                   ) : null}
                   {hasUnresolvedFullChange ? (
                     <p className="hint">
-                      Some shortened values do not map to one policy field; the full old and new
+                      Some values do not map to one policy field; the full old and new
                       policies are shown below.
                     </p>
                   ) : null}
@@ -831,7 +832,7 @@ function LoadedProposal({
         <div className="pr-detail-main">
           {known ? null : (
             <section className="detail-section" aria-labelledby="proposal-full-title">
-              <h3 id="proposal-full-title">All of this change</h3>
+              <h3 id="proposal-full-title">What a key would sign</h3>
               {signedText}
             </section>
           )}
@@ -943,8 +944,8 @@ function InviteSection({
   if (action.action === "person.add" && !includesFirstKey) {
     return (
       <p>
-        There is no invite link yet. Use New invite link on <Link to="/people">People</Link> to start
-        one.
+        This change gives no invite link. Use New invite link on <Link to="/people">People</Link> to
+        start one.
       </p>
     );
   }

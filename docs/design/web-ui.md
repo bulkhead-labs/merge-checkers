@@ -900,8 +900,10 @@ returns)
   from it, and the warnings come next (`ChangeRisks`).
 - The decision box (`ChangeBox`) says how it stands, how many more admins are needed,
   when it starts or runs out, and who approved it. It is laid out as on the pull
-  request page: a second column from 1100 px, above the details on narrower screens,
-  where the button stays at the bottom of the window.
+  request page: a second column from 1100 px. On narrower screens the whole box is
+  pinned to the bottom of the window, covers up to 40% of its height and scrolls inside,
+  with its buttons always in view. There, why Approve is off and what a failed try came to
+  stand first in the box. What it covers, warnings too, is reached by scrolling the page.
 - States: "Your decision", "You approved this", "Approved, not in effect yet",
   "Applied", "This ran out", "Out of date" and "Rejected" ("bob rejected this change on
   <time>. It was not applied and the rules stay the same.", with "An admin" while
@@ -923,8 +925,9 @@ returns)
 - **What changes**, for a rule change, has the gate's own list grouped by risk, with
   the old and new values. "Also in this change" lists every value that differs between
   the two rules documents and that no record of that list shows (`unlistedChanges` in
-  `lib/policyleaves.ts`). It knows no field by name, so a new field is listed too. A test
-  changes every field a policy can have, with the gate's real records
+  `lib/policyleaves.ts`). It knows no field by name, so a new field is listed too. The two
+  lists can overlap, so the page gives no number of all changes. A test changes
+  every field a policy can have, with the gate's real records
   (`internal/policydiff/s367_test.go` writes them), and fails when one isn't on the page.
 - **Full text** has old and new prompts, rule fields and shortened values from
   `getProposalPolicy`. Rule changes, omitted changes and shortened values that match no
@@ -935,7 +938,8 @@ returns)
   to each id and who is added to, removed from or stays on each list; it leaves that
   out when the lists were shortened and the full policies didn't load. Logins found by
   id come from `listPeople` and `listKeys`, so the page says that they are not part of
-  what is signed.
+  what is signed, and where the signed id is: beside the name in this list, and under
+  Technical details for a key.
 - Signed fields are `action`, `org`, `base_policy_hash`, `applies_at`, `nonce`
   and `expires`, plus `policy_hash` for `policy.change`, `github_login`,
   `roles` and `first_key` (when true) for `person.add`, `person_id` for

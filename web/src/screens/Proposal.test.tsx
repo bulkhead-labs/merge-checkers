@@ -422,7 +422,7 @@ describe("S-126-3 proposal enrollment invite action", () => {
       />,
     );
     expect(oldPersonAdd).not.toContain(TEST_IDS.proposalInviteCreateButton);
-    expect(oldPersonAdd).toContain("There is no invite link yet");
+    expect(oldPersonAdd).toContain("This change gives no invite link.");
     expect(oldPersonAdd).toContain('href="/people"');
 
     const cases: Array<{ label: string; item: Proposal; withHandler: boolean }> = [
@@ -803,7 +803,7 @@ describe("S-195-10 policy diff on the proposal approval screen", () => {
     expect(proposalApproveBlock(item, { kind: "idle" })).not.toBeNull();
   });
 
-  it("says how many changes there are and when a loosening starts", () => {
+  it("says what the change does to the gate and when a loosening starts", () => {
     const item = policyChangeProposal({
       changes: [
         change({ path: "checks.lint.mode" }),
@@ -826,18 +826,19 @@ describe("S-195-10 policy diff on the proposal approval screen", () => {
         onApprove={() => undefined}
       />,
     );
-    expect(html).toContain("May loosen the gate: 2 changes in all.");
+    expect(html).toContain("May loosen the gate. <a");
+    expect(html).not.toContain("in all");
     expect(html).toContain("It starts once enough admins approve.");
     expect(html).toContain(`data-testid="${TEST_IDS.proposalEffect}"`);
     expect(approveButtonTag(html)).not.toContain("disabled");
   });
 
-  it("counts the changes under each effect and leaves the timing to the box", () => {
-    const say = (kind: "loosening" | "tightening" | "neutral", total: number) =>
-      formatProposalEffectSentence({ kind, egress: true, waits: true, delay_seconds: 600 }, total);
-    expect(say("tightening", 1)).toBe("Tightens the gate: 1 change in all.");
-    expect(say("neutral", 3)).toBe("No proven gate effect: 3 changes in all.");
-    expect(say("loosening", 2)).toBe("May loosen the gate: 2 changes in all.");
+  it("names each effect without a count and leaves the timing to the box", () => {
+    const say = (kind: "loosening" | "tightening" | "neutral") =>
+      formatProposalEffectSentence({ kind, egress: true, waits: true, delay_seconds: 600 });
+    expect(say("tightening")).toBe("Tightens the gate.");
+    expect(say("neutral")).toBe("No proven gate effect.");
+    expect(say("loosening")).toBe("May loosen the gate.");
   });
 
   it("disables Approve with Retry while the diff failed to load, and re-enables when present", () => {
@@ -1011,7 +1012,7 @@ describe("S-195-10 policy diff on the proposal approval screen", () => {
           onApprove={() => undefined}
         />,
       );
-      expect(html, label).toContain(`Showing 1 of ${total} changes`);
+      expect(html, label).toContain(`It shows 1 of its ${total} changes`);
       expect(html, label).toContain("Full base policy (old)");
       expect(html, label).toContain("Full proposed policy (new)");
       expect(approveButtonTag(html), label).not.toContain("disabled");
@@ -1465,7 +1466,7 @@ describe("S-195-10 policy diff on the proposal approval screen", () => {
           onApprove={() => undefined}
         />,
       );
-      expect(html, status).toContain("May loosen the gate: 1 change in all.");
+      expect(html, status).toContain("May loosen the gate. <a");
       expect(html, status).not.toContain("It starts once");
       expect(html, status).not.toContain("It can&#x27;t start before");
       expect(html, status).not.toContain("Planned for");

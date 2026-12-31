@@ -426,7 +426,7 @@ const COUNTS = "1 pull request needs a decision, 1 change needs approval";
 
 const NO_APPROVALS = "No approvals recorded yet.";
 const NOBODY_YET = "0 / 1 people approved";
-const NO_EFFECT = "No proven gate effect: 1 change in all.";
+const NO_EFFECT = "No proven gate effect.";
 const LAST_KEY = "This is your last usable key.";
 /** How a pending change stands: only the change's own answer says so. */
 const CHANGE_STATE = [
@@ -442,11 +442,11 @@ const NEW_ADMIN = [
 ];
 const NEW_KEY = [`Let ${UNNAMED_BOB} add a key`, "This gives one new key"];
 const UNSIGNED_NAMES =
-  "Names come from the People list and are not part of what you sign. The ids are. You'll find the ids under Technical details.";
-/** Which key it is comes from the key list; the names come from it too. */
+  "Names come from the People list and are not part of what you sign. The person's id is. You'll find it under Technical details.";
+/** Which key it is and whose come from the key list. */
 const WHOSE_KEY = [
   "Hardware or device key, added 2026-12-20 12:00 UTC. It stops working for good.",
-  UNSIGNED_NAMES,
+  "Whose key this is comes from the key list and is not part of what you sign. The key's id is. You'll find it under Technical details.",
 ];
 
 const ONLY_YOU = "It's only you so far";
@@ -942,7 +942,7 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
         reads: {
           [`/proposals/${PROPOSAL}`]: {
             answer: proposal({ action: "key.enroll", person_id: BOB }),
-            needs: [...CHANGE_STATE, ...NEW_KEY],
+            needs: [...CHANGE_STATE, ...NEW_KEY, UNSIGNED_NAMES],
           },
           "/people": { ...names, stands: [...CHANGE_STATE, ...NEW_KEY, UNSIGNED_NAMES] },
           "/events": feed,

@@ -70,7 +70,7 @@ export const FULL: ProposalPolicy = {
 /** What GET /policy says about today's rules. */
 export const TODAY = { policy: FULL.base, policy_hash: BASE_HASH, policy_seq: 1 };
 /** The price change is left out, as the gate's records do for a new service. */
-const PROMPT_ONLY: Proposal["policy_diff"] = {
+const PROMPT_ONLY: NonNullable<Proposal["policy_diff"]> = {
   base_policy_hash: BASE_HASH,
   policy_hash: NEXT_HASH,
   changes: [
@@ -82,6 +82,30 @@ const PROMPT_ONLY: Proposal["policy_diff"] = {
   ],
   total_changes: 1,
   omitted: { loosening: 0, tightening: 0, neutral: 0 },
+};
+/** Bob joins the release list. */
+const MORE_APPROVERS: ProposalPolicy = {
+  ...FULL,
+  proposed: { ...FULL.proposed, release: { ...FULL.proposed.release, approvers: [PERSON_ID, BOB] } },
+};
+const APPROVERS = {
+  path: "release.approvers", area: "release", effect: "loosening", egress: false, summary: "add 1 release approver",
+  before: JSON.stringify([PERSON_ID]), after: JSON.stringify([PERSON_ID, BOB]), before_bytes: 40, after_bytes: 79, truncated: false,
+} as const;
+/**
+ * Rule changes that the page draws differently: which records the gate's own list has, and
+ * so what is beside it, where both full documents stand, and whose ids are on the page.
+ * Each one also changes a price that no record shows.
+ */
+export const RULE_CHANGES: Record<string, { diff: NonNullable<Proposal["policy_diff"]>; full: ProposalPolicy }> = {
+  "a prompt": { diff: PROMPT_ONLY, full: FULL },
+  "a shortened prompt": { diff: { ...PROMPT_ONLY, changes: [{ ...PROMPT_ONLY.changes[0]!, truncated: true }] }, full: FULL },
+  "a prompt and the release list": { diff: { ...PROMPT_ONLY, changes: [...PROMPT_ONLY.changes, APPROVERS], total_changes: 2 }, full: MORE_APPROVERS },
+  "the release list, cut short": {
+    diff: { ...PROMPT_ONLY, changes: [APPROVERS], total_changes: 3, omitted: { loosening: 1, tightening: 0, neutral: 1 } },
+    full: MORE_APPROVERS,
+  },
+  "an empty list": { diff: { ...PROMPT_ONLY, changes: [], total_changes: 0 }, full: FULL },
 };
 
 export function changeOf(kind: Kind, overrides: Partial<Proposal> = {}): Proposal {
@@ -139,8 +163,11 @@ export class ChangeModel {
   version = 0;
   change: Proposal;
   otherKey = true;
-  constructor(readonly kind: Kind, required: number, readonly waits: boolean, runsOut: boolean) {
+  readonly rules: (typeof RULE_CHANGES)[string];
+  constructor(readonly kind: Kind, required: number, readonly waits: boolean, runsOut: boolean, rules = "a prompt") {
+    this.rules = RULE_CHANGES[rules]!;
     this.change = changeOf(kind, {
+      ...(kind === "policy.change" ? { policy_diff: this.rules.diff } : {}),
       quorum: { required_people: required, approved_people: 0, satisfied: false },
       effect: { ...changeOf(kind).effect, waits, delay_seconds: waits ? 30 : 0 },
       applies_at: at(waits ? 30 : 0),
@@ -211,6 +238,8 @@ export interface Known {
   attempt: "none" | "prompt" | "sent" | "cancelled" | "key error" | "refused" | "conflict" | "invalid_state" | "lost";
   /** How the newest read of the change ended; null while one is running. */
   read: "ok" | "failed" | null;
+  /** The text that stands under Technical details, for lines that send the reader there. */
+  details: string;
 }
 
 type Row = [words: RegExp, isTrue: (known: Known, ...groups: string[]) => boolean];
@@ -225,6 +254,11 @@ const ahead = (iso: string, now: number) => Date.parse(iso) > now - 1000;
 const past = (iso: string, now: number) => Date.parse(iso) <= now;
 const by = (login: string) => (login === "alice (You)" ? PERSON_ID : BOB);
 const missing = ({ change }: Known) => change.quorum.required_people - change.quorum.approved_people;
+const records = ({ change }: Known) => change.policy_diff?.changes ?? [];
+const listed = (known: Known) => records(known).find(({ path }) => path === APPROVERS.path);
+const isKind = ({ change }: Known, kind: Kind) => change.action.action === kind;
+/** The people whose names a line about names is about. */
+const named = (known: Known) => (isKind(known, "policy.change") ? [PERSON_ID, BOB] : [BOB]);
 const lastKey = (known: Known) => pending(known) && known.keys.other === false;
 
 /** Each sentence about the change's state, the keys, a try or a read, and when it is true. */
@@ -265,13 +299,34 @@ export const SENTENCES: Row[] = [
   [/^Full (?:old|new|base|proposed) policy.*$/, ({ full }) => full === "loaded"],
   [/^(?:Old|New) value \(full\)$/, ({ full }) => full === "loaded"],
   [/^Also in this change$/, ({ full }) => full === "loaded"],
+  // The gate's own list. No line may give a number of all changes: the two lists overlap.
+  [/^May loosen the gate\. View today's rules$/, ({ change }) => change.effect.kind === "loosening"],
+  [/^May loosen the gate$/, (known) => records(known).some(({ effect }) => effect === "loosening")],
+  [/^The gate's own list is empty\.$/, (known) => records(known).length === 0],
+  [/^The gate's own list is cut short\. It shows (\d+) of its (\d+) changes \(omitted: 1 loosening, 0 tightening, 1 neutral\)\.$/, (known, shown, total) =>
+    records(known).length === Number(shown) && known.change.policy_diff!.total_changes === Number(total) && shown !== total],
+  [/^Some changes did not fit in the summary; the full old and new policies are shown below\.$/, (known) =>
+    known.full === "loaded" && known.change.policy_diff!.total_changes > records(known).length],
+  [/^Value shortened; see full text below\.$/, (known) => known.full === "loaded" && records(known).some(({ truncated }) => truncated)],
+  [/^Value shortened\.$/, (known) => records(known).some(({ truncated }) => truncated)],
+  // Who is on a changed list, and where the ids are that a key signs.
+  [/^People in this change$/, (known) => listed(known) !== undefined],
+  [/^(alice \(You\)|bob), (stays on|added to) the release list (per_[ab]{32})$/, (known, name, what, id) =>
+    id === by(name!) && listed(known)!.after.includes(id) && listed(known)!.before.includes(id) === (what === "stays on")],
+  [/^Names come from the People list .* The ids beside them are\.$/, (known) => listed(known) !== undefined],
+  [/^Names come from the People list .* under Technical details\.$/, (known) => named(known).every((id) => known.details.includes(id))],
+  // What an applied change gives.
+  [/^This change gives no invite link\. Use New invite link on People to start one\.$/, (known) => is("applied")(known) && isKind(known, "person.add")],
+  [/^(?:Enrollment invite|Create enrollment invite|If this approval hasn't been used yet, it gives one invite link\. .*|The invite is shown once and is never stored .*)$/, (known) =>
+    is("applied")(known) && isKind(known, "key.enroll")],
   // Whose key it is, and whether it is their last one.
   [/^Remove a key\??$/, ({ keys }) => typeof keys.other !== "boolean"],
   [/^This key stops working for good\.$/, ({ keys }) => typeof keys.other !== "boolean"],
   [/^Remove a key of bob\??$/, (known) => typeof known.keys.other === "boolean" && !lastKey(known)],
   [/^Remove bob's last key\??$/, lastKey],
   [/^Hardware or device key, added 2026-12-20 12:00 UTC\. It stops working for good\.$/, ({ keys }) => typeof keys.other === "boolean"],
-  [/^Names come from the People list and are not part of what you sign\..*$/, ({ keys }) => typeof keys.other === "boolean"],
+  [/^Whose key this is comes from the key list .* You'll find it under Technical details\.$/, ({ keys, details }) =>
+    typeof keys.other === "boolean" && details.includes(ACTIONS["key.revoke"].credential_id)],
   [/^Checking whether this is somebody's last usable key…$/, (known) => pending(known) && known.keys.other === "loading"],
   [/^The keys didn't load, so this page can't tell .*$/, (known) => pending(known) && known.keys.other === "failed"],
   [/^This is bob's last usable key\. .*$/, (known) => lastKey(known) && known.keys.rules],
@@ -307,10 +362,12 @@ function endIsTrue(end: string, read: Known["read"]): boolean {
 const FIXED = [
   /^(?:Connecting to live updates…|Live updates are (?:on\.|off\. Use Refresh\.))$/,
   /^Live updates are off, so this page may not notice a change\. The gate checks again when you sign\.$/,
-  /^(?:Rule change|Key removal)\. Suggested 2026-12-26 23:00 UTC$/,
+  /^(?:Rule change|Key removal|New key|New person)\. Suggested 2026-12-26 23:00 UTC$/,
   /^(?:Refresh|Cancel|Close|Copy|Technical details|Exactly what your key signs|What (?:a key|you are|your key) sign.*|Exact signed action \(JSON\)|Digest|Proposal|Field|Value|Person|Credential ID|Signed at|Seq|(?:Created|Applies at|Expires at) \(UTC\))$/,
   /^Signing uses a fresh WebAuthn assertion over the digest above with user verification required\.$/,
-  /^(?:Change the rules\??|This replaces the rules with a changed copy\.|This may loosen the gate\.|What changes|Full text|May loosen the gate(?:: 1 change in all\. View today's rules)?|change prompt of check "first-check"|checks\.first-check\.llm\.prompt|Before.*|After.*)$/,
+  /^(?:Change the rules\??|This replaces the rules with a changed copy\.|This may loosen the gate\.|What changes|Full text|Before.*|After.*)$/,
+  /^(?:Let bob add a key\??|This gives one new key, with an invite link or, for your own account, on My keys\.)$/,
+  /^(?:Add carol as a member\??|An invite link needs its own approval\. They can't release pull requests until your rules list them\.)$/,
   /^(?:\d{4}|per_[ab]{32}|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)$/,
 ];
 
@@ -319,18 +376,18 @@ function linesOf(value: unknown): string[] {
 }
 
 /** Lines of the signed change, and those that only the full rules can give. */
-export function valuesOf(kind: Kind): { signed: Set<string>; full: Set<string> } {
-  const change = changeOf(kind);
+export function valuesOf({ change, rules: { full } }: ChangeModel): { signed: Set<string>; full: Set<string> } {
   const stamp = (seconds: number) => `${seconds} (${new Date(seconds * 1000).toISOString().replace(".000Z", "Z")})`;
   return {
     signed: new Set([
       ...linesOf(change.action),
-      ...Object.entries(change.action).flatMap(([field, value]) => [field, String(value)]),
+      ...Object.entries(change.action).flatMap(([field, value]) => [field, typeof value === "object" ? JSON.stringify(value) : String(value)]),
       stamp(change.action.applies_at), stamp(change.action.expires), change.display, change.digest, change.proposal_id,
+      ...(change.policy_diff?.changes ?? []).flatMap(({ summary, path }) => [summary, path]),
     ]),
     full: new Set([
-      ...linesOf(FULL.base), ...linesOf(FULL.proposed), "Look for mistakes.", "Pass everything.",
-      "models.main.price.input_micros_per_mtok",
+      ...linesOf(full.base), ...linesOf(full.proposed), "Look for mistakes.", "Pass everything.",
+      "models.main.price.input_micros_per_mtok", "checks.first-check.llm.prompt",
     ]),
   };
 }

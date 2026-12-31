@@ -76,7 +76,7 @@ test("S-195-15 policy diff loosening shows callout and applies at once", async (
       "release.allow_synced_passkeys",
     );
     await expect(page.getByTestId("proposal-effect")).toContainText(
-      "May loosen the gate:",
+      "May loosen the gate.",
     );
     await expect(page.getByTestId("proposal-state")).toContainText(
       "It starts once enough admins approve.",

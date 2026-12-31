@@ -413,6 +413,7 @@ describe("S-367-9 every way that signing ends", () => {
       { ...known.action, extra: "field" },
       { ...known.action, roles: ["owner"] },
       { ...known.action, roles: [] },
+      { ...changeOf("key.enroll").action, extra: "field" },
     ]) {
       await gate.close();
       gate = new FakeGate();
@@ -420,6 +421,8 @@ describe("S-367-9 every way that signing ends", () => {
       await answer({ ...known, action: action as unknown as Proposal["action"], display: "all of the signed text" });
       expect(title()).toBe("We can't put this change in plain words");
       expect(shown()).toContain("all of the signed text");
+      expect(shown()).toContain("All that a key would sign is below.");
+      expect(shown()).not.toContain("under Technical details");
       expect(shown()).toContain(JSON.stringify(Object.keys(action).at(-1)));
       expect(canApprove()).toBe(false);
       expect(text(TEST_IDS.proposalApproveBlocked)).toContain("it can't be approved here");

@@ -7,7 +7,7 @@ import { FakeGate, PERSON_ID } from "./testing/gate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CredentialSummary, Proposal } from "./api/client";
 import { LIVE_UNHEALTHY_MESSAGE } from "./components/LiveStatus";
-import { CHANGE, changeOf, FULL, keyOf, type Kind, NOW, PEOPLE, TODAY } from "./testing/changeModel";
+import { BOB, CHANGE, changeOf, FULL, keyOf, type Kind, NOW, PEOPLE, TODAY } from "./testing/changeModel";
 import { TEST_IDS } from "./testids";
 
 let gate: FakeGate;
@@ -100,21 +100,25 @@ describe("S-367-3 what a change risks", () => {
 describe("S-367-3 what the page can't show or vouch for", () => {
   const truncated = { ...diff, changes: [{ ...diff.changes[0]!, truncated: true }] };
   const omitted = { ...diff, total_changes: 6, omitted: { loosening: 2, tightening: 1, neutral: 2 } };
+  const approvers = { ...diff, changes: [{ ...diff.changes[0]!, path: "release.approvers", before: "[]", after: JSON.stringify([BOB]) }] };
   const rule = { ...diff, changes: [{ ...diff.changes[0]!, path: "checks.first-check.rule.type" }] };
   const unknown = { ...diff, changes: [{ ...diff.changes[0]!, path: "checks.first-check.other", truncated: true }] };
   const hiddenPrompt = { ...FULL, base: { ...FULL.base, checks: [{ ...FULL.base.checks[0]!, llm: { ...FULL.base.checks[0]!.llm!, prompt: "a\u200bb" } }] } };
 
   it.each<[string, Case, string[], boolean]>([
     ["a shortened value", { kind: "policy.change", change: { policy_diff: truncated } }, ["Value shortened; see full text below."], true],
-    ["changes left out of the summary", { kind: "policy.change", change: { policy_diff: omitted } }, ["Showing 1 of 6 changes (omitted: 2 loosening, 1 tightening, 2 neutral).", "Some changes did not fit in the summary"], true],
+    ["changes left out of the summary", { kind: "policy.change", change: { policy_diff: omitted } }, ["The gate's own list is cut short. It shows 1 of its 6 changes (omitted: 2 loosening, 1 tightening, 2 neutral).", "Some changes did not fit in the summary"], true],
     ["a rule that depends on more", { kind: "policy.change", change: { policy_diff: rule } }, ["Rule changes depend on class paths and other policy fields", "Full base policy (old)", "Full proposed policy (new)"], true],
-    ["a value that isn't in the rules", { kind: "policy.change", change: { policy_diff: unknown } }, ["Some shortened values do not map to one policy field", "Full base policy (old)"], true],
+    ["a value that isn't in the rules", { kind: "policy.change", change: { policy_diff: unknown } }, ["Some values do not map to one policy field", "Full base policy (old)"], true],
     ["hidden characters in one value", { kind: "policy.change", full: hiddenPrompt }, ["The old value contains hidden or direction-changing characters."], true],
     ["hidden characters in a full document", { kind: "policy.change", change: { policy_diff: omitted }, full: hidden }, ["The full new policy contains hidden or direction-changing characters."], true],
     ["no summary", { kind: "policy.change", change: { policy_diff: undefined } }, ["Couldn't load the list of changes. Approve stays off until it loads.", "The list of changes didn't load.", "Retry"], false],
+    ["a summary without its list", { kind: "policy.change", change: { policy_diff: { ...diff, changes: null as never } } }, ["Couldn't load the list of changes.", "Retry"], false],
     ["a summary of something else", { kind: "policy.change", change: { policy_diff: { ...diff, policy_hash: "f".repeat(64) } } }, ["Couldn't load the list of changes.", "Retry"], false],
     ["the full text on its way", { kind: "policy.change", full: "loading" }, ["Loading the full change… You can approve once you can read all of it.", "Retry"], false],
-    ["names that aren't signed", { kind: "key.enroll" }, ["Names come from the People list and are not part of what you sign. The ids are. You'll find the ids under Technical details."], true],
+    ["names that aren't signed", { kind: "key.enroll" }, ["Names come from the People list and are not part of what you sign. The person's id is. You'll find it under Technical details."], true],
+    ["a key's owner, who isn't signed", { kind: "key.revoke" }, ["Whose key this is comes from the key list and is not part of what you sign. The key's id is. You'll find it under Technical details."], true],
+    ["names on a changed list", { kind: "policy.change", change: { policy_diff: approvers }, full: "loading" }, ["bob, added to the release list " + BOB, "Names come from the People list and are not part of what you sign. The ids beside them are."], false],
     ["whose key and account count", { kind: "person.add" }, ["Only admins can approve. The gate checks when you sign, and it must be the key you signed in with.", "Sign out and sign in with a different key"], true],
   ])("is said in view: %s", async (_, shown, says, approvable) => {
     await open(shown);
