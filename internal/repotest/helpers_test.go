@@ -24,10 +24,12 @@ const (
 	// satisfy a required status check on an untested head. Draft runs therefore
 	// report under a different job name, and only non-draft runs report `check`
 	// or `e2e` (#271 review B1, #268).
-	workflowDraftCheckSkippedName = "check-draft-skipped"
-	workflowDraftE2ESkippedName   = "e2e-draft-skipped"
-	workflowCheckJobName          = "${{ github.event.pull_request.draft == true && 'check-draft-skipped' || 'check' }}"
-	workflowE2EJobName            = "${{ github.event.pull_request.draft == true && 'e2e-draft-skipped' || 'e2e' }}"
+	workflowDraftCheckSkippedName     = "check-draft-skipped"
+	workflowDraftE2ESkippedName       = "e2e-draft-skipped"
+	workflowDraftE2EWebkitSkippedName = "e2e-webkit-draft-skipped"
+	workflowCheckJobName              = "${{ github.event.pull_request.draft == true && 'check-draft-skipped' || 'check' }}"
+	workflowE2EJobName                = "${{ github.event.pull_request.draft == true && 'e2e-draft-skipped' || 'e2e' }}"
+	workflowE2EWebkitJobName          = "${{ github.event.pull_request.draft == true && 'e2e-webkit-draft-skipped' || 'e2e-webkit' }}"
 )
 
 var workflowPRTypes = []string{"opened", "synchronize", "reopened", "ready_for_review"}

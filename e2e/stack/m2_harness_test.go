@@ -37,6 +37,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"github.com/bulkhead-labs/merge-checkers/internal/devstack"
 	"github.com/bulkhead-labs/merge-checkers/internal/devstack/devstacktest"
+	"github.com/bulkhead-labs/merge-checkers/internal/e2eweb"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
@@ -89,6 +90,12 @@ type m2Fixture struct {
 	proposeToken string
 	sse          *eventStream
 
+	// appURL is the plain loopback HTTP base URL Go-side calls and the UI
+	// preflight use. browserOrigin, when set, is the HTTPS origin the browser
+	// opens (the WebKit HTTPS gate); otherwise the browser uses appOrigin().
+	appURL        string
+	browserOrigin string
+
 	secretsLock sync.Mutex
 	secrets     []string
 
@@ -110,7 +117,10 @@ func startM2Stack(t *testing.T) *devstacktest.Stack {
 }
 
 type m2FixtureOptions struct {
-	skipRuleset bool
+	skipRuleset   bool
+	appURL        string
+	browserOrigin string
+	inviteURL     string
 }
 
 func newM2Fixture(t *testing.T, st *devstacktest.Stack) *m2Fixture {
@@ -132,9 +142,25 @@ func newM2FixtureWithOptions(t *testing.T, st *devstacktest.Stack, opts m2Fixtur
 	fx.httpClient = fx.tracer.client()
 	st.RegisterArtifact("http-trace.jsonl", fx.tracer.Bytes)
 
-	preflightM2UI(t, sf.App.URL)
+	appURL := ""
+	if sf.App != nil {
+		appURL = sf.App.URL
+	}
+	if opts.appURL != "" {
+		appURL = opts.appURL
+	}
+	if appURL == "" {
+		t.Fatal("M2 stack has no app URL")
+	}
+	fx.appURL = strings.TrimRight(appURL, "/")
+	fx.browserOrigin = opts.browserOrigin
+
+	preflightM2UI(t, fx.appURL)
 
 	inviteURL := st.InviteURL()
+	if opts.inviteURL != "" {
+		inviteURL = opts.inviteURL
+	}
 	if inviteURL == "" {
 		t.Fatal("M2 dev stack did not print a one-time invite URL")
 	}
@@ -207,7 +233,7 @@ func newM2FixtureWithOptions(t *testing.T, st *devstacktest.Stack, opts m2Fixtur
 	}
 	fx.addSecret(fx.proposeToken)
 
-	fx.sse = newEventStream(t, sf.App.URL, fx.readToken, fx.httpClient)
+	fx.sse = newEventStream(t, fx.appURL, fx.readToken, fx.httpClient)
 	st.RegisterArtifact("sse-transcript.txt", fx.sse.Transcript)
 
 	fx.ctrl = newM2Controller(fx)
@@ -1046,7 +1072,7 @@ func (fx *m2Fixture) postProposal(ctx context.Context, action map[string]any) (m
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(fx.sf.App.URL, "/")+"/v1/proposals", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fx.appURL+"/v1/proposals", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -1427,7 +1453,7 @@ func (c *m2Controller) handleState(w http.ResponseWriter, r *http.Request) {
 }
 
 func (fx *m2Fixture) getReleaseRequestStatus(id string) (string, error) {
-	req, err := http.NewRequest(http.MethodGet, strings.TrimRight(fx.sf.App.URL, "/")+"/v1/release-requests/"+id, nil)
+	req, err := http.NewRequest(http.MethodGet, fx.appURL+"/v1/release-requests/"+id, nil)
 	if err != nil {
 		return "", err
 	}
@@ -1491,10 +1517,30 @@ func (s *eventStream) waitCtx(ctx context.Context, timeout time.Duration, pred f
 // URL and the per-run controller bearer token. API tokens, invite URLs and
 // other secrets never enter this env.
 func m2PlaywrightEnv(fx *m2Fixture) []string {
-	return append(playwrightSubprocessEnv(fx.sf.App.URL),
+	env := append(playwrightSubprocessEnv(fx.appURL),
 		"MC_E2E_CONTROL_URL="+fx.ctrl.serverURL,
 		"MC_E2E_CONTROL_TOKEN="+fx.m2ControlToken,
 	)
+	if fx.browserOrigin != "" {
+		env = append(env, "MC_E2E_APP_ORIGIN="+fx.browserOrigin)
+	}
+	return env
+}
+
+// newBrowserM2Fixture starts the stack an M2 browser test uses: WebKit gets
+// the HTTPS gate (its Secure __Host- cookies need HTTPS and its passkeys use
+// Playwright's own helper), every other browser keeps today's mc dev stack.
+func newBrowserM2Fixture(t *testing.T) *m2Fixture {
+	t.Helper()
+	if activeBrowser == e2eweb.BrowserWebKit {
+		gate := startHTTPSGate(t)
+		return newM2FixtureWithOptions(t, gate.stack, m2FixtureOptions{
+			appURL:        gate.serveURL,
+			browserOrigin: gate.origin,
+			inviteURL:     gate.inviteURL,
+		})
+	}
+	return newM2Fixture(t, startM2Stack(t))
 }
 
 func newM2PlaywrightCmd(ctx context.Context, fx *m2Fixture, specFile string) (*exec.Cmd, error) {

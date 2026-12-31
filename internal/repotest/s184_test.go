@@ -208,14 +208,21 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 		t.Fatal("workflow missing jobs")
 	}
 	jobs := stringMap(t, jobsRaw, "e2e.jobs")
-	if len(jobs) != 1 {
-		t.Fatalf("jobs = %v, want exactly one job e2e", mapKeys(jobs))
+	if len(jobs) != 2 {
+		t.Fatalf("jobs = %v, want exactly e2e and e2e-webkit", mapKeys(jobs))
 	}
 	jobRaw, ok := jobs["e2e"]
 	if !ok {
 		t.Fatalf("jobs = %v, want job id e2e", mapKeys(jobs))
 	}
+	webkitRaw, ok := jobs["e2e-webkit"]
+	if !ok {
+		t.Fatalf("jobs = %v, want job id e2e-webkit", mapKeys(jobs))
+	}
 	job := stringMap(t, jobRaw, "jobs.e2e")
+	if _, ok := job["needs"]; ok {
+		t.Error("jobs.e2e must not set needs: e2e reports only its own result")
+	}
 	requireDraftGuard(t, job, "jobs.e2e")
 	requireDraftSafeJobName(t, job, "jobs.e2e", workflowE2EJobName, workflowDraftE2ESkippedName, "e2e")
 	if runsOn, ok := job["runs-on"].(string); !ok || runsOn != "ubuntu-latest" {
@@ -260,7 +267,7 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 	foundCheckout, foundSetupNode, foundSetupGo, foundPostgresCache, foundPlaywrightCache := false, false, false, false, false
 	foundUpload := false
 	foundRunScope, foundRunDeps, foundRunInstall, foundRunE2E := false, false, false, false
-	foundRunInstallExtra, foundRunFirefox, foundRunWebKit := false, false, false
+	foundRunInstallExtra, foundRunFirefox := false, false
 	firstRunIndex := -1
 	scopeIndex, setupNodeIndex, goCacheRestoreIndex, depsIndex, playwrightCacheIndex := -1, -1, -1, -1, -1
 	scopeScript := ""
@@ -477,26 +484,20 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 			if timeout != 30 {
 				t.Errorf("make e2e timeout-minutes = %d, want 30", timeout)
 			}
-		case run == "scripts/playwright-install-with-deps.sh 3 520 firefox webkit":
+		case run == "scripts/playwright-install-with-deps.sh 3 520 firefox":
 			foundRunInstallExtra = true
 			if timeout != 30 {
-				t.Errorf("Firefox/WebKit install timeout-minutes = %d, want 30", timeout)
+				t.Errorf("Firefox install timeout-minutes = %d, want 30", timeout)
 			}
-			requireNonPRStepIf(t, step, "Firefox/WebKit install")
+			requireNonPRStepIf(t, step, "Firefox install")
 		case run == "make e2e-browser MC_E2E_BROWSER=firefox":
 			foundRunFirefox = true
 			if timeout != 15 {
 				t.Errorf("Firefox e2e timeout-minutes = %d, want 15", timeout)
 			}
 			requireNonPRStepIf(t, step, "Firefox e2e")
-		case run == "make e2e-browser MC_E2E_BROWSER=webkit":
-			foundRunWebKit = true
-			if timeout != 15 {
-				t.Errorf("WebKit e2e timeout-minutes = %d, want 15", timeout)
-			}
-			requireNonPRStepIf(t, step, "WebKit e2e")
 		default:
-			t.Errorf("unexpected run step %q; want the PR scope step, make web-e2e-deps, Playwright installs, make e2e and the main-only Firefox/WebKit runs", run)
+			t.Errorf("unexpected run step %q; want the PR scope step, make web-e2e-deps, the Playwright Chromium and Firefox installs, make e2e and the main-only Firefox run", run)
 		}
 	}
 	if !foundCheckout {
@@ -520,8 +521,8 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 	if !foundRunScope || !foundRunDeps || !foundRunInstall || !foundRunE2E {
 		t.Errorf("missing required run steps: scope=%v deps=%v install=%v e2e=%v", foundRunScope, foundRunDeps, foundRunInstall, foundRunE2E)
 	}
-	if !foundRunInstallExtra || !foundRunFirefox || !foundRunWebKit {
-		t.Errorf("missing main-only extra browser steps: install=%v firefox=%v webkit=%v", foundRunInstallExtra, foundRunFirefox, foundRunWebKit)
+	if !foundRunInstallExtra || !foundRunFirefox {
+		t.Errorf("missing main-only Firefox steps: install=%v firefox=%v", foundRunInstallExtra, foundRunFirefox)
 	}
 	if scopeIndex < 0 || setupNodeIndex < 0 || scopeIndex > setupNodeIndex {
 		t.Errorf("scope step (%d) must come before setup-node (%d)", scopeIndex, setupNodeIndex)
@@ -537,9 +538,8 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 		"make web-e2e-deps",
 		"scripts/playwright-install-with-deps.sh 3 140 --only-shell chromium",
 		"make e2e",
-		"scripts/playwright-install-with-deps.sh 3 520 firefox webkit",
+		"scripts/playwright-install-with-deps.sh 3 520 firefox",
 		"make e2e-browser MC_E2E_BROWSER=firefox",
-		"make e2e-browser MC_E2E_BROWSER=webkit",
 	}
 	if len(runCommands) != len(wantRuns) {
 		t.Errorf("run commands = %v, want %v", runCommands, wantRuns)
@@ -553,6 +553,7 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 	if jobTimeout < 30+5 {
 		t.Errorf("jobs.e2e.timeout-minutes = %d, want at least make e2e cap 30 + 5 minutes headroom", jobTimeout)
 	}
+	checkE2EWebkitJob(t, webkitRaw, scopeScript)
 
 	lower := strings.ToLower(text)
 	for _, forbidden := range []string{
@@ -572,6 +573,281 @@ func requireNonPRStepIf(t *testing.T, step map[string]any, label string) {
 	if !strings.Contains(ifExpr, "steps.scope.outputs.verdict != 'skip'") ||
 		!strings.Contains(ifExpr, "github.event_name != 'pull_request'") {
 		t.Errorf("%s if = %q, want the scope verdict guard and github.event_name != 'pull_request' (extra browsers never run on pull requests)", label, ifExpr)
+	}
+}
+
+// checkE2EWebkitJob checks the separate WebKit job: same rules as e2e
+// (pinned SHAs, read-only permissions, draft guard and conditional name, its
+// own scope step, 45-minute cap, allowlisted evidence under its own name) and
+// no `needs` in either direction. WebKit runs on every ready PR that needs
+// browser tests; Firefox stays main/dispatch only in the e2e job.
+func checkE2EWebkitJob(t *testing.T, raw any, wantScope string) {
+	t.Helper()
+	job := stringMap(t, raw, "jobs.e2e-webkit")
+	if _, ok := job["needs"]; ok {
+		t.Error("jobs.e2e-webkit must not set needs: e2e-webkit reports only its own result")
+	}
+	if _, ok := job["continue-on-error"]; ok {
+		t.Error("jobs.e2e-webkit must not set continue-on-error")
+	}
+	requireDraftGuard(t, job, "jobs.e2e-webkit")
+	requireDraftSafeJobName(t, job, "jobs.e2e-webkit", workflowE2EWebkitJobName, workflowDraftE2EWebkitSkippedName, "e2e-webkit")
+	if runsOn, ok := job["runs-on"].(string); !ok || runsOn != "ubuntu-latest" {
+		t.Errorf("jobs.e2e-webkit.runs-on = %v, want ubuntu-latest", job["runs-on"])
+	}
+	if timeout, ok := job["timeout-minutes"].(int); !ok || timeout != 45 {
+		t.Errorf("jobs.e2e-webkit.timeout-minutes = %v, want the 45-minute cap", job["timeout-minutes"])
+	}
+	if _, ok := job["permissions"]; ok {
+		t.Error("jobs.e2e-webkit must not override top-level read-only permissions")
+	}
+	for _, forbidden := range []string{"strategy", "matrix", "services", "container"} {
+		if _, ok := job[forbidden]; ok {
+			t.Errorf("jobs.e2e-webkit must not define %q", forbidden)
+		}
+	}
+	envRaw, ok := job["env"]
+	if !ok {
+		t.Fatal("jobs.e2e-webkit missing env with TMPDIR=/var/tmp")
+	}
+	env := stringMap(t, envRaw, "jobs.e2e-webkit.env")
+	if len(env) != 1 || env["TMPDIR"] != "/var/tmp" {
+		t.Errorf("jobs.e2e-webkit.env = %v, want exactly TMPDIR=/var/tmp", env)
+	}
+	stepsRaw, ok := job["steps"]
+	if !ok {
+		t.Fatal("jobs.e2e-webkit missing steps")
+	}
+	stepList, ok := stepsRaw.([]any)
+	if !ok || len(stepList) == 0 {
+		t.Fatalf("jobs.e2e-webkit.steps = %T, want a non-empty list", stepsRaw)
+	}
+	pinned := regexp.MustCompile(`^[^@\s]+@[0-9a-f]{40}$`)
+	foundCheckout, foundSetupNode, foundSetupGo, foundPostgresCache, foundPlaywrightCache, foundUpload := false, false, false, false, false, false
+	scopeIndex, setupNodeIndex, goCacheRestoreIndex, depsIndex, playwrightCacheIndex := -1, -1, -1, -1, -1
+	var runCommands []string
+	seenUpload := false
+	firstRunIndex := -1
+	for i, rawStep := range stepList {
+		step := stringMap(t, rawStep, fmt.Sprintf("jobs.e2e-webkit.steps[%d]", i))
+		if uses, ok := step["uses"].(string); ok {
+			if !pinned.MatchString(uses) {
+				t.Errorf("e2e-webkit step %d uses %q, want a 40-character commit SHA pin", i, uses)
+			}
+			if _, hasRun := step["run"]; hasRun {
+				t.Errorf("e2e-webkit step %d has both uses and run", i)
+			}
+			action, _, _ := strings.Cut(uses, "@")
+			if strings.Contains(action, "download-artifact") {
+				t.Errorf("e2e-webkit step %d must not download artifacts: %s", i, uses)
+			}
+			with := map[string]any{}
+			if raw, ok := step["with"]; ok {
+				with = stringMap(t, raw, "jobs.e2e-webkit.steps.with")
+			}
+			switch action {
+			case "actions/checkout":
+				foundCheckout = true
+				if persist, ok := with["persist-credentials"].(bool); !ok || persist {
+					t.Errorf("actions/checkout persist-credentials = %v, want false", with["persist-credentials"])
+				}
+				if depth, ok := with["fetch-depth"].(int); !ok || depth != 2 {
+					t.Errorf("actions/checkout fetch-depth = %v, want 2 for HEAD^1", with["fetch-depth"])
+				}
+			case "actions/setup-node":
+				foundSetupNode = true
+				setupNodeIndex = i
+				if v, ok := with["node-version-file"].(string); !ok || v != ".nvmrc" {
+					t.Errorf("actions/setup-node node-version-file = %v, want .nvmrc", with["node-version-file"])
+				}
+				if v, ok := with["cache"].(string); !ok || v != "npm" {
+					t.Errorf("actions/setup-node cache = %v, want npm", with["cache"])
+				}
+				cachePaths, _ := with["cache-dependency-path"].(string)
+				for _, want := range []string{"web/package-lock.json", "e2e/web/package-lock.json"} {
+					if !strings.Contains(cachePaths, want) {
+						t.Errorf("setup-node cache-dependency-path = %q, missing %q", cachePaths, want)
+					}
+				}
+			case "actions/setup-go":
+				foundSetupGo = true
+				if v, ok := with["go-version-file"].(string); !ok || v != "go.mod" {
+					t.Errorf("actions/setup-go go-version-file = %v, want go.mod", with["go-version-file"])
+				}
+				if cache, ok := with["cache"].(bool); !ok || cache {
+					t.Errorf("actions/setup-go cache = %v, want explicit false", with["cache"])
+				}
+			case "actions/cache", "actions/cache/restore", "actions/cache/save":
+				path, _ := with["path"].(string)
+				switch {
+				case strings.Contains(path, "~/.cache/ms-playwright"):
+					foundPlaywrightCache = true
+					playwrightCacheIndex = i
+					if strings.Contains(uses, "actions/cache/save") || strings.Contains(uses, "actions/cache/restore") {
+						t.Errorf("WebKit Playwright cache uses %s, want combined actions/cache", uses)
+					}
+					key, _ := with["key"].(string)
+					for _, want := range []string{"2413", "webkit", "hashFiles('e2e/web/package-lock.json')"} {
+						if !strings.Contains(key, want) {
+							t.Errorf("WebKit Playwright cache key = %q, missing %q", key, want)
+						}
+					}
+					if restoreKeys, ok := with["restore-keys"].(string); !ok || !strings.Contains(restoreKeys, "2413") || !strings.Contains(restoreKeys, "webkit") {
+						t.Errorf("WebKit Playwright restore-keys = %v, want a WebKit revision 2413 prefix", with["restore-keys"])
+					}
+				case strings.Contains(path, "~/.cache/mc/postgres"):
+					foundPostgresCache = true
+					wantKey := "mc-pg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/pgcluster/pins.go') }}"
+					if key, _ := with["key"].(string); key != wantKey {
+						t.Errorf("Postgres cache key = %v, want %s", with["key"], wantKey)
+					}
+				case strings.Contains(path, "go/pkg/mod"):
+					wantKey := "go-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}"
+					if key, _ := with["key"].(string); key != wantKey {
+						t.Errorf("Go cache step key = %v, want %s", with["key"], wantKey)
+					}
+					if strings.Contains(uses, "actions/cache/restore") {
+						goCacheRestoreIndex = i
+						if id, _ := step["id"].(string); id != "go-cache" {
+							t.Errorf("Go cache restore id = %v, want go-cache", step["id"])
+						}
+					}
+					if strings.Contains(uses, "actions/cache/save") {
+						t.Errorf("e2e-webkit must restore the Go cache only; ci.yml saves the shared key")
+					}
+				default:
+					t.Errorf("e2e-webkit step %d unexpected cache path %v", i, with["path"])
+				}
+			case "actions/upload-artifact":
+				if seenUpload {
+					t.Error("e2e-webkit has more than one upload-artifact step")
+				}
+				seenUpload = true
+				foundUpload = true
+				if ifExpr, ok := step["if"].(string); !ok || !strings.Contains(ifExpr, "always()") {
+					t.Errorf("e2e-webkit upload-artifact if = %v, want always()", step["if"])
+				}
+				if name, _ := with["name"].(string); !strings.HasPrefix(name, "e2e-evidence-webkit-") {
+					t.Errorf("e2e-webkit upload-artifact name = %v, want e2e-evidence-webkit-*", with["name"])
+				}
+				if v, ok := with["if-no-files-found"].(string); !ok || v != "ignore" {
+					t.Errorf("e2e-webkit upload-artifact if-no-files-found = %v, want ignore", with["if-no-files-found"])
+				}
+				if v, ok := with["retention-days"].(int); !ok || v != 14 {
+					t.Errorf("e2e-webkit upload-artifact retention-days = %v, want 14", with["retention-days"])
+				}
+				pathsRaw, _ := with["path"].(string)
+				for _, line := range strings.Split(pathsRaw, "\n") {
+					line = strings.TrimSpace(line)
+					if line == "" {
+						continue
+					}
+					if !strings.HasPrefix(line, ".mc/e2e-artifacts/") {
+						t.Errorf("e2e-webkit upload path %q is not under .mc/e2e-artifacts/", line)
+					}
+					for _, forbidden := range []string{"**", "keys", "secrets", "control.token", "pg/data", ".sops", ".age", "*.key", ".pem", "mirror-"} {
+						if strings.Contains(line, forbidden) {
+							t.Errorf("e2e-webkit upload path %q contains forbidden/broad pattern %q", line, forbidden)
+						}
+					}
+				}
+			}
+			continue
+		}
+		run, ok := step["run"].(string)
+		if !ok {
+			t.Errorf("e2e-webkit step %d has neither run nor uses", i)
+			continue
+		}
+		if firstRunIndex < 0 {
+			firstRunIndex = i
+		}
+		run = strings.TrimSpace(run)
+		runCommands = append(runCommands, run)
+		if strings.Contains(run, "${{") {
+			t.Errorf("e2e-webkit run step %q interpolates expressions; script injection risk", run)
+		}
+		timeout, ok := step["timeout-minutes"].(int)
+		if !ok || timeout < 1 || timeout > 30 {
+			t.Errorf("e2e-webkit run step %q timeout-minutes = %v, want 1..30", run, step["timeout-minutes"])
+		}
+		id, _ := step["id"].(string)
+		switch {
+		case id == "scope":
+			if firstRunIndex != i {
+				t.Errorf("e2e-webkit scope step (%d) must be the first run step (%d)", i, firstRunIndex)
+			}
+			scopeIndex = i
+			if run != wantScope {
+				t.Errorf("e2e-webkit scope step must be identical to the e2e scope step")
+			}
+			if timeout != 5 {
+				t.Errorf("e2e-webkit scope timeout-minutes = %d, want 5", timeout)
+			}
+			if ifExpr, ok := step["if"].(string); !ok || ifExpr != "github.event_name == 'pull_request'" {
+				t.Errorf("e2e-webkit scope if = %v, want github.event_name == 'pull_request'", step["if"])
+			}
+		case run == "make web-e2e-deps":
+			depsIndex = i
+			if timeout != 5 {
+				t.Errorf("e2e-webkit make web-e2e-deps timeout-minutes = %d, want 5", timeout)
+			}
+		case run == "scripts/playwright-install-with-deps.sh 3 520 webkit":
+			if timeout != 30 {
+				t.Errorf("e2e-webkit WebKit install timeout-minutes = %d, want 30", timeout)
+			}
+		case run == "make e2e-browser MC_E2E_BROWSER=webkit":
+			if timeout != 10 {
+				t.Errorf("e2e-webkit run timeout-minutes = %d, want 10", timeout)
+			}
+		default:
+			t.Errorf("unexpected e2e-webkit run step %q", run)
+		}
+		// Every step after the scope step except the evidence upload runs only
+		// when the scope verdict is not skip, and WebKit steps run on pull
+		// requests too (no non-PR condition anywhere in this job).
+		exit := false
+		if ifExpr, _ := step["if"].(string); strings.Contains(ifExpr, "github.event_name != 'pull_request'") {
+			t.Errorf("e2e-webkit step %q must run on pull requests too", run)
+			exit = true
+		}
+		if !exit && i > scopeIndex {
+			ifExpr, _ := step["if"].(string)
+			if ifExpr != "steps.scope.outputs.verdict != 'skip'" {
+				t.Errorf("e2e-webkit step %d if = %q, want steps.scope.outputs.verdict != 'skip'", i, ifExpr)
+			}
+		}
+		if _, ok := step["continue-on-error"]; ok {
+			t.Errorf("e2e-webkit step %q sets continue-on-error", run)
+		}
+	}
+	if !foundCheckout || !foundSetupNode || !foundSetupGo || !foundPostgresCache || !foundPlaywrightCache || !foundUpload {
+		t.Errorf("e2e-webkit missing required steps: checkout=%v setup-node=%v setup-go=%v postgres-cache=%v playwright-cache=%v upload=%v",
+			foundCheckout, foundSetupNode, foundSetupGo, foundPostgresCache, foundPlaywrightCache, foundUpload)
+	}
+	if scopeIndex < 0 || setupNodeIndex < 0 || scopeIndex > setupNodeIndex {
+		t.Errorf("e2e-webkit scope step (%d) must come before setup-node (%d)", scopeIndex, setupNodeIndex)
+	}
+	if scopeIndex < 0 || goCacheRestoreIndex < 0 || scopeIndex > goCacheRestoreIndex {
+		t.Errorf("e2e-webkit scope step (%d) must come before the Go cache restore (%d)", scopeIndex, goCacheRestoreIndex)
+	}
+	if playwrightCacheIndex < 0 || depsIndex < 0 || playwrightCacheIndex > depsIndex {
+		t.Errorf("e2e-webkit Playwright cache step (%d) must come before make web-e2e-deps (%d)", playwrightCacheIndex, depsIndex)
+	}
+	wantRuns := []string{
+		strings.TrimSpace(wantScope),
+		"make web-e2e-deps",
+		"scripts/playwright-install-with-deps.sh 3 520 webkit",
+		"make e2e-browser MC_E2E_BROWSER=webkit",
+	}
+	if len(runCommands) != len(wantRuns) {
+		t.Errorf("e2e-webkit run commands = %v, want %v", runCommands, wantRuns)
+	} else {
+		for i := range wantRuns {
+			if runCommands[i] != wantRuns[i] {
+				t.Errorf("e2e-webkit run command %d = %q, want %q", i, runCommands[i], wantRuns[i])
+			}
+		}
 	}
 }
 

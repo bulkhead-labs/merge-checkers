@@ -90,17 +90,20 @@ func TestS_358_2_BrowserMatrixSelectsListedTests(t *testing.T) {
 		},
 		{
 			browser: BrowserWebKit,
-			// WebKit does not accept the required __Host- Secure cookies over
-			// the dev stack's http://localhost origin, so the S-54-4
-			// enrollment contract is left out of its list.
+			// WebKit runs the passkey-free screens and the main passkey path
+			// (S-201-9) through Playwright's test passkeys over the HTTPS
+			// gate. The S-54-4 enrollment contract stays out because it
+			// checks the http://localhost origin itself.
 			files: []string{
+				"s201_9_people.spec.ts",
 				"s259_11_setup_status_unknown.spec.ts",
 				"s364_dialog.spec.ts",
 				"s52_1_harness.spec.ts",
 			},
-			selected: []string{"s52_1_harness.spec.ts"},
-			ids:      []string{"S-52-1"},
+			selected: []string{"s52_1_harness.spec.ts", "s201_9_people.spec.ts"},
+			ids:      []string{"S-52-1", "S-201-9"},
 			goTests: []string{
+				"TestS_201_9_AddTeammateWhoReleases",
 				"TestS_259_11_UnknownSetupStatusAndStoredInvites",
 				"TestS_364_KeyConfirmationDialog",
 				"TestS_52_1_PlaywrightHarnessRealStack",
@@ -154,6 +157,7 @@ func TestS_358_2_BrowserMatrixSelectsListedTests(t *testing.T) {
 			"s52_2_virtual_authenticator.spec.ts",
 			"s54_enroll.spec.ts",
 			"s54_enroll_register.spec.ts",
+			"s201_9_people.spec.ts",
 		})
 		if err != nil {
 			t.Fatalf("SelectSpecFiles(%s): %v", browser, err)
