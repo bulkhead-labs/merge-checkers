@@ -272,8 +272,11 @@ const lastRefusal = (c: Context, n: number | null): Refusal | undefined =>
 function canStart(c: Context): Reason {
   const refused = lastRefusal(c, about(c));
   const since = refused && known(c).some((fact) => fact.asOf > refused.asOf && releasable(fact));
+  // As far as the page knows, a check has no verdict yet. The gate refuses to start one then.
+  const missing = lastVerdict(c) ? null : "no answer says that every check has a verdict";
   return (
     waitsForRelease(c) ??
+    missing ??
     (refused && !since ? told(refused, REFUSED) : null)
   );
 }
@@ -287,7 +290,7 @@ const releasable = (fact: Fact): boolean =>
     ? fact.viewer !== null
     : fact.kind === "request"
       ? fact.status === "open"
-      : fact.current && fact.decided && fact.denied;
+      : fact.current && fact.complete && fact.denied;
 
 /** That a decision still waits for a release. */
 function waitsForRelease(c: Context): Reason {
@@ -609,6 +612,18 @@ export const SENTENCES: Sentence[] = [
     in: "panel",
     falseWhen: takesNoRelease,
   },
+  { text: "Waiting for the other checks", in: "panel", falseWhen: checkMissing },
+  {
+    text: "Still waiting for {check}.",
+    in: "panel",
+    falseWhen: (c, { check }) => checkMissing(c) ?? unless(namesMissing(c).includes(check!), NEVER),
+  },
+  {
+    text: "Still waiting for at least one check.",
+    in: "panel",
+    falseWhen: (c) => checkMissing(c) ?? unless(namesMissing(c).length === 0, "an answer has named the check"),
+  },
+  { text: "A release has to wait until every check finishes.", in: "panel", falseWhen: checkMissing },
   { text: "The checks have finished", in: "page", falseWhen: resultMissing },
   { text: "The checks have finished. Use Refresh to see the result.", in: "panel", falseWhen: resultMissing },
   {
@@ -962,6 +977,25 @@ function checksFinished(c: Context, from: number): Reason {
   return over ? told(over, FINISHED) : null;
 }
 
+/** An answer that says that every check of this decision has a verdict. The gate makes a request only then. */
+const lastVerdict = (c: Context): Fact | undefined =>
+  known(c).find((fact) => fact.kind === "request" || fact.complete);
+
+/** That it has a result and a check of it still has no verdict. */
+function checkMissing(c: Context): Reason {
+  const over = lastVerdict(c);
+  const held = known(c).some((fact) => fact.kind !== "request" && fact.decided);
+  return over ? told(over, FINISHED) : (unless(held, NEVER) ?? movedAway(c));
+}
+
+/** The checks that an explainHold named as still running, and that no answer has a verdict from. */
+const namesMissing = (c: Context): string[] => {
+  const answered = known(c).flatMap((fact) => (fact.kind === "request" ? [] : fact.answered));
+  return known(c)
+    .flatMap((fact) => (fact.kind === "hint" ? fact.waitsFor : []))
+    .filter((check) => !answered.includes(check));
+};
+
 function checksRun(c: Context): Reason {
   return c.page.pr.decided ? NEVER : (checksFinished(c, c.page.pr.n) ?? movedAway(c));
 }
@@ -1041,11 +1075,11 @@ function takesNoRelease(c: Context): Reason {
 /** That the checks have finished and the page doesn't have their result. */
 function resultMissing(c: Context): Reason {
   const released = releasedFact(c);
-  return c.page.pr.decided
+  return c.page.pr.complete
     ? told(c.page.pr, "what the result is")
     : released
       ? told(released, RELEASED)
-      : (unless(checksFinished(c, c.page.pr.n), NEVER) ?? movedAway(c));
+      : (unless(lastVerdict(c), NEVER) ?? movedAway(c));
 }
 
 /** That the gate lets it merge now: an answer that there is a newer version ends that too. */
@@ -1112,6 +1146,7 @@ function signedCount(c: Context, count: number, people: string[]): Reason {
 const PERSON = "(?:alice(?: \\(You\\))?|Unknown person \\(per_[bc]{4}…\\))";
 const VALUES: Record<string, string> = {
   change: "\\d+",
+  check: "[a-z0-9-]+",
   commit: "[0-9a-f]{7}",
   count: "\\d+",
   needed: "\\d+",

@@ -434,7 +434,9 @@ row checks and strict envelope rules as the facts above.
 - Readers use the latest `decision.recorded` at the decisions
   row's `recorded_seq`; older records stay in the log. A decision is recorded
   when it is complete, already held or stopped by denies; held is monotone, so a hold settles
-  early and a later verdict cannot change it. `passes` is true only for a
+  early and a later verdict cannot change it. The record's `complete` stays false then:
+  it says whether every check had a verdict when it was written, and the API's
+  `complete` whether each has one now. `passes` is true only for a
   valid, complete approved decision that no deny stops, or a valid, complete
   held, pending or denied decision released by keys. The signer recomputes from the signer-read facts
   and never trusts these fields.

@@ -263,6 +263,17 @@ const RELEASED_BY = `Released: a person released this decision with a key (by ${
 const NO_RELEASE = { viewer: undefined, release: { allowed: false, required_approvals: 1, initiator_rule: "initiators_excluded" } };
 const SHARE = "Open a request for someone else";
 
+/** One check already holds it, and another still runs. */
+const EARLY: Gate = {
+  decision: { complete: false },
+  explain: {
+    ...NO_RELEASE,
+    requires_person: false,
+    reasons: [{ check_id: "ci-workflow-edits", verdict: "deny", weight: 1 }],
+    pending_checks: ["first-check"],
+  },
+};
+
 /** The states of the approved mockup that a read alone can bring about, and those beside them. */
 const STATES: State[] = [
   {
@@ -270,6 +281,17 @@ const STATES: State[] = [
     gate: { decision: { status: "deciding", recorded_seq: null, complete: false, passes: null, verdicts: [] }, explain: { ...NO_RELEASE, outcome: "deciding", requires_person: false } },
     banner: "Checking now",
     box: ["Checking now", "There's nothing to decide yet."],
+    button: null,
+  },
+  {
+    name: "S-457-2 held, and a check still runs",
+    gate: EARLY,
+    banner: "Held: it edits a workflow",
+    box: [
+      "Waiting for the other checks",
+      "Still waiting for first-check.",
+      "A release has to wait until every check finishes.",
+    ],
     button: null,
   },
   {
@@ -480,6 +502,15 @@ test("S-365-5 every state of the pull request page by keyboard, on a phone and i
         await expect(closed).toHaveCount(left - 1);
       }
       await fits("every section open, 390x844");
+    });
+
+    await test.step("S-457-1 the last check finishes: the release, without a press", async () => {
+      const gate = await openPR(page, EARLY);
+      await expect(box).toContainText("Still waiting for first-check.");
+      gate.now = { decision: { verdicts: [RULE, verdict("first-check", "pass", "openai-compatible")] } };
+      gate.tell();
+      await expect(start).toHaveText("Release", { timeout: 15_000 });
+      await expect(box).not.toContainText("Still waiting");
     });
 
     await test.step("a push while the page is open: the new version, then the decision", async () => {

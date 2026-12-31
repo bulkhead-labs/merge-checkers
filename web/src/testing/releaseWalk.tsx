@@ -597,10 +597,14 @@ export class ReleaseWalk {
     }
     if (truth.moved || !truth.decided) {
       add("checks held it", 2, () => truth.decide("held"), "decision.recorded");
+      add("one check held it", 1, () => truth.decide("held early"), "decision.recorded");
       add("checks passed it", 0.3, () => truth.decide("passed"), "decision.recorded");
     }
     if (truth.moved) {
       add("checks are running", 0.5, () => truth.decide("running"), "decision.opened");
+    }
+    if (truth.missing && !truth.moved) {
+      add("the last check finishes", 1.5, () => truth.finish(), "verdict.recorded");
     }
     const sign = (person: string) => () => void truth.sign(truth.create()!, person);
     if (truth.releasable()) {

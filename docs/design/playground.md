@@ -196,7 +196,8 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   ready it waits for the event stream to reach `policy_seq`, saves the policy
   hash and `carol_ready`, and opens PR #4 (`bob/nightly-deploy`). It waits for
   PR #4's decision (script: held, `ci-workflow-edits` deny, `first-check`
-  pass), records the decision's policy hash as the held-merge baseline only
+  pass two seconds later, so the page first shows a hold that nobody can release
+  yet), records the decision's policy hash as the held-merge baseline only
   when the decision held PR #4 and `ci-workflow-edits` denied it (rules that
   approve PR #4 despite the deny set no baseline; a baseline an older run
   saved for an approved decision is dropped on resume), and prints the
@@ -293,7 +294,7 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   is written under the stack directory and passed as `devstack.Config.ModelScript`:
   a default pass verdict plus three `match` entries, each on text that only one
   pull request contains. PR #3's answers `deny` with the finding on the computed
-  line of the login skip; PR #2's and PR #4's answer `pass` with no findings.
+  line of the login skip; PR #2's and PR #4's answer `pass` with no findings, PR #4's after two seconds.
   Each answer has its own summary, which the API returns and `mc play` doesn't
   print. The fake model stays a dev-only loopback process (`cmd/mc/dev_model.go`
   is the only non-test importer of `internal/models/fakemodel`) and the worker,

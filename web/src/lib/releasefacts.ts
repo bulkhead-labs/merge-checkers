@@ -63,7 +63,14 @@ interface DecisionFacts {
    * no more than these. It says nothing about one that overrules more.
    */
   readonly spent: { ids: readonly string[]; at: number } | null;
+  /** The gate has recorded a result. A check that has no verdict yet can still be running. */
   readonly finished: boolean;
+  /** Every check that the policy asks, once an explainHold named them. */
+  readonly checks: readonly string[] | null;
+  /** The checks that any answer has a verdict from. A decision never loses one. */
+  readonly answered: readonly string[];
+  /** Every check has a verdict, whichever answer showed it. */
+  readonly allIn: boolean;
   /** When the newest answer that shows that this is the current decision was asked for. */
   readonly current: number | null;
   /** When explainHold said that it needs a release and can't have one now. */
@@ -116,6 +123,9 @@ const NO_FACTS: DecisionFacts = {
   unreleased: null,
   spent: null,
   finished: false,
+  checks: null,
+  answered: [],
+  allIn: false,
   current: null,
   noRelease: null,
   startRefused: null,
@@ -313,6 +323,15 @@ function releaseUndone(facts: DecisionFacts, ids: readonly string[], at: number)
   };
 }
 
+/** Takes in which checks have a verdict. `all`: the answer says that every one has. */
+function learnChecks(
+  facts: DecisionFacts,
+  { checks, answered, all }: { checks: readonly string[] | null; answered: readonly string[]; all: boolean },
+): DecisionFacts {
+  const next = { ...facts, checks: checks ?? facts.checks, answered: both(facts.answered, answered) };
+  return { ...next, allIn: facts.allIn || all || (next.checks !== null && has(next.answered, next.checks)) };
+}
+
 function learnDetail(known: Known, detail: PRDetail, asked: number): Known {
   const { decision, history: decisions, current } = detail;
   const seen = [decision?.decision_id, ...decisions.map((item) => item.decision_id)];
@@ -327,6 +346,11 @@ function learnDetail(known: Known, detail: PRDetail, asked: number): Known {
     if (current) {
       facts = learnDenies(facts, detail.denies, asked, at);
     }
+    facts = learnChecks(facts, {
+      checks: null,
+      answered: decision.verdicts.map(({ check }) => check),
+      all: decision.complete,
+    });
     if (recordSaysReleased(detail)) {
       facts = released(facts, releaseIn(decision.denies), asked, at);
     }
@@ -373,6 +397,14 @@ function learnExplain(known: Known, explain: ExplainHold, asked: number): Known 
     } else if (allowed) {
       facts = notReleased(facts, { ids, stops: denies.state === "stops" }, asked, at);
     }
+    const answered = explain.reasons.map((reason) => reason.check_id);
+    const checks = both(answered, explain.pending_checks);
+    // Without a recorded result an empty list can also mean that nothing is known yet.
+    facts = learnChecks(facts, {
+      checks: checks.length > 0 || outcome !== "deciding" ? checks : null,
+      answered,
+      all: allowed,
+    });
     const waits = explain.requires_person && !allowed;
     return {
       ...facts,
@@ -450,6 +482,8 @@ function learnRequest(known: Known, request: ReleaseRequest, asked: number): Kno
     const facts = {
       ...withDenies(old, request.overrules.map((deny) => ({ ...deny, overruled: complete }))),
       finished: true,
+      // The gate makes a request only once every check has a verdict.
+      allIn: true,
       // The gate says so only about the current decision.
       current: status === "open" || status === "released" ? Math.max(old.current ?? 0, asked) : old.current,
     };
@@ -597,7 +631,8 @@ export function isReleased(known: Known, decision: string): boolean {
 /**
  * Whether the page can say "Released" about the decision on screen. A release that isn't
  * on the record yet never will be once there is a newer commit, base or policy, unless
- * an answer from after that says that it counts.
+ * an answer from after that says that it counts. A `getPR` that still misses a verdict is
+ * older than the release: the gate counts one only once every check has a verdict.
  */
 export function showsReleased(known: Known): boolean {
   const { detail } = known;
@@ -609,7 +644,7 @@ export function showsReleased(known: Known): boolean {
     !isDenied(known) &&
     (recordSaysReleased(detail!) ||
       released.asked >= known.detailAt ||
-      (detail!.current && (!recordFinished(detail!) || (decision!.complete && decision!.valid))))
+      (detail!.current && (!recordFinished(detail!) || decision!.valid)))
   );
 }
 
@@ -622,13 +657,23 @@ function recordFinished({ decision }: PRDetail): boolean {
   return decision !== null && decision.recorded_seq !== null && decision.status !== "deciding";
 }
 
-/** "checking": as far as the page knows. "finished": they are done, but getPR is from before that. */
-export function checksState(known: Known): "checking" | "finished" | "recorded" {
-  return known.detail && recordFinished(known.detail)
-    ? "recorded"
-    : shown(known).finished
-      ? "finished"
-      : "checking";
+/**
+ * "checking": as far as the page knows. "waiting": there is a result, and a check without a
+ * verdict. "finished": every check has one, but getPR is from before that.
+ */
+export function checksState(known: Known): "checking" | "waiting" | "finished" | "recorded" {
+  const { detail } = known;
+  if (detail && recordFinished(detail) && (detail.decision!.complete || !detail.decision!.valid)) {
+    return "recorded";
+  }
+  const { finished, allIn } = shown(known);
+  return !finished ? "checking" : allIn ? "finished" : "waiting";
+}
+
+/** The checks without a verdict, as far as any answer named them. */
+export function waitingFor(known: Known): string[] {
+  const { checks, answered } = shown(known);
+  return (checks ?? []).filter((check) => !answered.includes(check));
 }
 
 /** True when it needs a release and the gate takes none for this decision now. */

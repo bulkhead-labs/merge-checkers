@@ -77,7 +77,9 @@ One pass takes a PR from ingest through one run per check to a combined decision
     settleable (complete, held or stopped by denies), and later only when a release flips
     `Passes()` from false to true (the outcome stays the same), when denies
     start or stop holding the commit, or when the checks on a stopped commit give
-    another result. Only a deny takes a recorded pass away; any other
+    another result. When a check holds the commit before the others finish, their verdicts
+    add no record, so that record keeps `complete: false`; the API works out
+    `complete` from the verdicts at each read. Only a deny takes a recorded pass away; any other
     recomputation that no longer passes is an error. It takes the org head lock
     before it reads, so a deny or release can't land between reading and
     recording. Otherwise equal `Passes()` is a no-op; a stale

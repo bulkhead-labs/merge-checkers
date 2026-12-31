@@ -2204,6 +2204,11 @@ components:
           enum: [deciding, held, pending, approved]
         complete:
           type: boolean
+          description: |
+            Every check in the decision's policy has a verdict now, also when the
+            last one came after the result was recorded. Nobody can release the
+            decision before that. False while `status` is `deciding` or `valid` is
+            false.
         valid:
           type: boolean
         opened_seq:
@@ -2514,6 +2519,11 @@ components:
           enum: [deciding, held, pending, approved]
         complete:
           type: boolean
+          description: |
+            Every check in the decision's policy has a verdict now, also when the
+            last one came after the result was recorded. Nobody can release the
+            decision before that. False while `status` is `deciding` or `valid` is
+            false.
         valid:
           type: boolean
         opened_seq:

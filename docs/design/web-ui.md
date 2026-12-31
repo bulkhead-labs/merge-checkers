@@ -568,6 +568,10 @@ claim too.
   or the commit can change back. There an answer is newer only when it was asked for
   after the other one had arrived. Where neither helps, the answer that offers less
   wins, until a later answer settles it.
+- A check that has a verdict in any answer keeps it. Every check has one once `getPR`
+  says `complete`, `explainHold` names none that is pending, or a release request
+  exists. After that an older `getPR` gives `finished`, never `waiting`, or `released`
+  when an answer says that a release counts.
 - Facts are kept per decision. A decision that `explainHold` names and that is neither
   `getPR`'s nor in its `history` is a newer one. So is one from the `history` when
   `explainHold` was asked after that `getPR` arrived: installing an old policy again
@@ -646,8 +650,9 @@ claim too.
 | `released` | Released | none |
 | `approved` | Passed | none |
 | `finished`: `getPR` is from before the checks finished | The checks have finished | Refresh |
+| `waiting`: one check already holds it, and another has no verdict yet | Waiting for the other checks | none |
 | `deciding` | Checking now | none |
-| `invalid` | This can't be released | none |
+| `invalid`: the gate couldn't work out a result | This can't be released | none |
 | `already_signed` | 1 of 2 people released this, or You've signed | Open the request |
 | `can_sign` | Your decision; Denied; or Denied before, so a person decides | Release, or Overrule and release |
 | `worked_on_pr` | You can't release your own work | Open a request for someone else |
@@ -658,6 +663,12 @@ claim too.
 | `unknown`, no answer about who can release it | Couldn't check who can release it | Release, or none right after a refusal |
 
 - While a deny stops it, the states before anyone can decide have the title "Denied".
+- An objection or a failed check holds a pull request at once, and the gate takes no
+  release before every check has a verdict. Until then the box is `waiting`: the banner
+  and the badge say Held, and the box names the checks without a verdict ("Still waiting
+  for `first-check`."), or says "Still waiting for at least one check." when no
+  `explainHold` named them. The last verdict (`verdict.recorded`) makes the page read
+  again, and then the box offers the release.
 - The hint about who can release it never locks signing; the server decides. Release
   opens the key confirmation on this page. "Open the request" and "Open a request for
   someone else" open the request's own page, to share.

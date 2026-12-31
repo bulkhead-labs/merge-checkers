@@ -15,8 +15,9 @@ import (
 
 // buildDecision assembles the full Decision body from the decisions
 // projection and verified facts: decision.recorded for passes/reasons, the
-// latest signer.settled for settlement and the denies now on its commit. A fact
-// that fails verification is ErrChainInvalid, never a partial body.
+// verdicts for complete (see checksComplete), the latest signer.settled for
+// settlement and the denies now on its commit. A fact that fails verification is
+// ErrChainInvalid, never a partial body.
 func (s *Service) buildDecision(ctx context.Context, tx pgx.Tx, q *queries.Queries, views *denyViews, org string, row queries.Decision) (apigen.Decision, error) {
 	summaryStatus, status, err := outcomeStatus(rowOutcome(row))
 	if err != nil {
@@ -30,6 +31,14 @@ func (s *Service) buildDecision(ctx context.Context, tx pgx.Tx, q *queries.Queri
 	})
 	if err != nil {
 		return apigen.Decision{}, fmt.Errorf("api: list verdicts with runs: %w", err)
+	}
+	recorded, err := loadRecorded(ctx, tx, org, row)
+	if err != nil {
+		return apigen.Decision{}, err
+	}
+	complete, err := checksComplete(ctx, tx, row, recorded, verdictRows)
+	if err != nil {
+		return apigen.Decision{}, err
 	}
 	verdicts := make([]apigen.DecisionVerdict, 0, len(verdictRows))
 	for _, v := range verdictRows {
@@ -65,18 +74,11 @@ func (s *Service) buildDecision(ctx context.Context, tx pgx.Tx, q *queries.Queri
 
 	var passes *bool
 	var reasons *[]apigen.Reason
-	if row.RecordedSeq.Valid {
-		rec, err := facts.LoadDecisionRecorded(ctx, tx, org, row.DecisionID, row.RecordedSeq.Int64)
-		if err != nil {
-			if errors.Is(err, facts.ErrInvalid) {
-				return apigen.Decision{}, ErrChainInvalid
-			}
-			return apigen.Decision{}, err
-		}
-		p := rec.Passes
+	if recorded != nil {
+		p := recorded.Passes
 		passes = &p
-		list := make([]apigen.Reason, 0, len(rec.Reasons))
-		for _, r := range rec.Reasons {
+		list := make([]apigen.Reason, 0, len(recorded.Reasons))
+		for _, r := range recorded.Reasons {
 			item := apigen.Reason{Code: r.Code}
 			if r.Subject != "" {
 				subj := r.Subject
@@ -122,7 +124,7 @@ func (s *Service) buildDecision(ctx context.Context, tx pgx.Tx, q *queries.Queri
 		PolicyHash:  row.PolicyHash,
 		Class:       apigen.DecisionClass(row.Class),
 		Status:      status,
-		Complete:    row.Complete,
+		Complete:    complete,
 		Valid:       row.Valid,
 		OpenedSeq:   row.OpenedSeq,
 		RecordedSeq: recordedSeq,

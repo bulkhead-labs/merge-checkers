@@ -474,7 +474,17 @@ export function prBadgeStatus(known: Known): string {
     return "released";
   }
   const checks = checksState(known);
-  return checks === "recorded" ? decision.status || "unknown" : checks === "finished" ? "finished" : "deciding";
+  switch (checks) {
+    case "recorded":
+      return decision.status || "unknown";
+    case "waiting":
+      // Only an objection or a failed check gives a result this early, and that holds it.
+      return "held";
+    case "finished":
+      return "finished";
+    case "checking":
+      return "deciding";
+  }
 }
 
 /** One check card: AI when the verdict's run carries a provider; unknown without a run. */
