@@ -1266,8 +1266,12 @@ paths.
   `getPR` still takes the latest decision, so the two can differ after a PR went
   back to an earlier commit.
 - `decided_in_pr` is set only on an outdated row, when the decision for its latest
-  snapshot and the latest rules belongs to another PR of the repo on the same
-  commit and base. That decision is fixed, so this PR gets no checks of its own.
+  snapshot and the latest rules was opened for another PR of the repo, which had
+  the same head, base and base ref then. That PR may have moved on since, so its
+  own row can be about another version: don't read this PR's result from it. That
+  decision is fixed, so this PR gets no checks of its own, and the other fields of
+  the row are about its own older decision, whether that one was held, passed,
+  released or denied.
   `released_by` is the sorted distinct people of the counted releases of the
   decision that passes because of a release or of the overruling judgement;
   it is null when the decision was not released or a deny stops it.

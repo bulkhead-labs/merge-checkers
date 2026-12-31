@@ -88,8 +88,9 @@ The API is the product: the UI, the CLI and the MCP server should all be its cli
   carries the untrusted `title` from the PR's latest verified input, the
   recorded `passes`, `outdated_by` (`pull_request` when the latest snapshot
   changed head, base or base ref; `rules` when only the policy hash differs;
-  null when current), `decided_in_pr` (the other PR on the same commit and base
-  that holds the decision an outdated row would wait for, else null), `released_by` (sorted distinct person ids of the counted
+  null when current), `decided_in_pr` (the other PR that the
+  decision an outdated row would wait for was opened for, else null; that PR had the
+  same commit and base then and may have moved on since), `released_by` (sorted distinct person ids of the counted
   releases when the decision passes because of one or a release overruled a
   deny; null otherwise or when a deny stops it) and `denied_by` (`people`,
   `needed` and, for one deny, the untrusted `reason`; null when

@@ -182,10 +182,11 @@ func outdatedBy(row queries.Decision, hasSnap bool, snap facts.PRSnapshot, hasPo
 	return nil
 }
 
-// decidedInPR is the other pull request that holds the decision for row's PR now,
-// or nil. A decision is fixed for its commit, base and rules, so when two pull
-// requests have the same ones only the first to be checked gets it. No new checks
-// will come for the other. It asks only for a row that is outdated.
+// decidedInPR is the other pull request that the decision for row's PR now was
+// opened for, or nil. A decision is fixed for its commit, base and rules, so when two
+// pull requests have the same ones only the first to be checked gets it. No new checks
+// will come for the other. The one it names may have moved on since: nothing here says
+// which version that one has now. It asks only for a row that is outdated.
 func decidedInPR(ctx context.Context, q *queries.Queries, org string, row queries.Decision, snap facts.PRSnapshot, policyHash string) (*int64, error) {
 	key := engine.Key{Org: org, Repo: row.Repo, Head: snap.Head, Base: snap.Base, BaseRef: snap.BaseRef, PolicyHash: policyHash}
 	other, err := q.GetDecisionByID(ctx, queries.GetDecisionByIDParams{OrgID: org, DecisionID: engine.DecisionID(key)})

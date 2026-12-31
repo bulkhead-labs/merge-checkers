@@ -158,6 +158,55 @@ function namesSentence(ids: readonly string[], names: Record<string, string> | n
   return out;
 }
 
+/** "Denied by alice: “reason”": the reason only when there is exactly one deny. */
+function deniedWords(
+  start: string,
+  denied: NonNullable<PRSummary["denied_by"]>,
+  names: Record<string, string> | null | undefined,
+): Sentence {
+  const by = concat(`${start} by `, namesSentence(denied.people, names));
+  if (denied.reason === null) {
+    return concat(by, ".");
+  }
+  if (textHasHiddenCharacters(denied.reason)) {
+    return concat(by, ". Open it to read the reason.");
+  }
+  return concat(by, ": \u201c", [{ untrusted: denied.reason }], "\u201d");
+}
+
+/** "1 of 2 denies, by bob." */
+function denyCount(
+  denied: NonNullable<PRSummary["denied_by"]>,
+  names: Record<string, string> | null | undefined,
+): Sentence {
+  return concat(
+    `${denied.people.length} of ${denied.needed} denies, by `,
+    namesSentence(denied.people, names),
+    ".",
+  );
+}
+
+/**
+ * What people's denies say on a row whose decision another pull request holds. A
+ * deny is about a commit, so it is told as what happened: a release on the other
+ * pull request may have overruled it since.
+ */
+function deniesElsewhere(item: PRSummary, names: Record<string, string> | null | undefined): Sentence {
+  const denied = item.denied_by;
+  if (!denied) {
+    return [];
+  }
+  const sameCommit = item.outdated_by === "rules";
+  if (item.decision.deny_state === "below") {
+    return sameCommit
+      ? denyCount(denied, names)
+      : concat("The version before had ", denyCount(denied, names));
+  }
+  return sameCommit
+    ? deniedWords("This commit was denied", denied, names)
+    : concat("The version before was denied by ", namesSentence(denied.people, names), ".");
+}
+
 function unabbreviated(sentenceWords: Sentence, text: string): Sentence {
   return sentenceWords.length > 0 ? sentenceWords : [text];
 }
@@ -188,29 +237,17 @@ export function rowReason(
       break;
     }
     case "other_pr":
-      base = [
-        `It now has the same commit as pull request #${item.decided_in_pr}, so it is decided there.`,
-      ];
-      break;
+      // Only what stays true whatever the other pull request does next.
+      return sentence(
+        `The checks that count for this version were started for pull request #${item.decided_in_pr}, which had the same commit then. This row can't show their result.`,
+        deniesElsewhere(item, names),
+      );
     case "denied": {
       if (!denied) {
         base = ["The gate's answer for this one is incomplete. Open it to see more."];
         break;
       }
-      if (denied.reason !== null) {
-        const person = denied.people[0] ?? "";
-        const who: Sentence =
-          names === null || names === undefined
-            ? [peopleLine([person], null)]
-            : [{ untrusted: personName(person, names) }];
-        if (textHasHiddenCharacters(denied.reason)) {
-          base = concat("Denied by ", who, ". Open it to read the reason.");
-        } else {
-          base = concat("Denied by ", who, ": \u201c", [{ untrusted: denied.reason }], "\u201d");
-        }
-      } else {
-        base = concat("Denied by ", namesSentence(denied.people, names), ".");
-      }
+      base = deniedWords("Denied", denied, names);
       break;
     }
     case "overruled":
@@ -263,12 +300,7 @@ export function rowReason(
       base = ["The gate's answer for this one is incomplete. Open it to see more."];
   }
   if (decision.deny_state === "below" && denied) {
-    const suffix = concat(
-      `${denied.people.length} of ${denied.needed} denies, by `,
-      namesSentence(denied.people, names),
-      ".",
-    );
-    return sentence(base, suffix);
+    return sentence(base, denyCount(denied, names));
   }
   return base;
 }

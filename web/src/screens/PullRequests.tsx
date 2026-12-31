@@ -155,7 +155,9 @@ export function PullRequestsScreen({
               aria-labelledby="prs-waiting-title"
             >
               <h3 id="prs-waiting-title" className="pr-part-title">
-                Not decided yet
+                {waiting.some((row) => row.cls.incomplete)
+                  ? "Not decided yet, or unknown"
+                  : "Not decided yet"}
               </h3>
               <PartRows rows={waiting} policy={policy} names={names} />
             </section>
@@ -174,7 +176,8 @@ export function PullRequestsScreen({
           ) : null}
           <p className="hint">
             The gate can&apos;t tell yet when a pull request was closed on GitHub, so a closed
-            one may still be listed.
+            one may still be listed. A pull request isn&apos;t listed until checks were started
+            for it.
           </p>
         </>
       )}

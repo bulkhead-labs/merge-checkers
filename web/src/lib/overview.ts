@@ -737,7 +737,7 @@ export function needsYouCountLine(parts: {
 
 /**
  * "Nothing needs you" only when both lists answered, are not failed, held is
- * not stale, no held row is under table rows 1 or 10, and both are empty.
+ * not stale, no held row is under table rows 1, 1b or 10, and both are empty.
  */
 export function needsYouNothing(input: {
   held: CountPart | null;

@@ -401,7 +401,7 @@ const DENIED_WORD = "Denied by ben: “It logs the token.”";
 const DENIED_ROW_WITHOUT_NAMES = "Denied by 1 person: “It logs the token.”";
 const RELEASED_ROW = ["Released edit", "app #9", "Released", "Released by ben."];
 const CLOSED_NOTE =
-  "The gate can't tell yet when a pull request was closed on GitHub, so a closed one may still be listed.";
+  "The gate can't tell yet when a pull request was closed on GitHub, so a closed one may still be listed. A pull request isn't listed until checks were started for it.";
 const NO_NEEDS = "Nothing needs a decision.";
 const NO_PRS = "No pull requests with a decision yet.";
 

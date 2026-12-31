@@ -371,3 +371,94 @@ func TestS_366_1_DecidedInAnotherPR(t *testing.T) {
 		t.Errorf("new commit = outdated_by %s, decided_in_pr %d", s366Outdated(item), s366DecidedIn(item))
 	}
 }
+
+// TestS_366_1_DecidedInAnotherPRStates: PR 1 holds the decision that counts for PR 2's
+// version, before and after PR 1 moves on. PR 2's row carries its own old decision, so
+// decided_in_pr must be there whatever that one was: it alone says that the rest is old.
+func TestS_366_1_DecidedInAnotherPRStates(t *testing.T) {
+	commit := strings.Repeat("d", 40)
+	release := func(e *s256Env, id string) {
+		e.t.Helper()
+		if _, err := e.approve(e.aliceP, e.alice, e.request(id)); err != nil {
+			e.t.Fatal(err)
+		}
+		e.combine(id)
+	}
+	own := map[string]struct {
+		seed  decisionSeed
+		after func(e *s256Env, id string)
+		// passes, denyState and status are what PR 2's own old decision says.
+		passes, denyState, status string
+	}{
+		"held":     {decisionSeed{}, nil, "false", "none", "held"},
+		"deciding": {decisionSeed{SkipVerdict: true, SkipRecorded: true}, nil, "null", "none", "deciding"},
+		"passed":   {decisionSeed{Outcome: engine.OutcomeApproved, VerdictKind: engine.VerdictPass}, nil, "true", "none", "approved"},
+		"released": {decisionSeed{}, release, "true", "none", "held"},
+		"denied": {decisionSeed{}, func(e *s256Env, id string) {
+			e.deny(e.bob, id, s386Deny{})
+			e.combine(id)
+		}, "false", "stops", "held"},
+		"overruled": {decisionSeed{}, func(e *s256Env, id string) {
+			e.deny(e.bob, id, s386Deny{})
+			e.combine(id)
+			release(e, id)
+		}, "true", "overruled", "held"},
+	}
+	counts := map[string]struct {
+		seed    decisionSeed
+		release bool
+	}{
+		"held":     {decisionSeed{}, false},
+		"running":  {decisionSeed{SkipVerdict: true, SkipRecorded: true}, false},
+		"released": {decisionSeed{}, true},
+	}
+	for ownName, o := range own {
+		for countsName, c := range counts {
+			for _, changed := range []string{"rules", "pull_request"} {
+				t.Run(fmt.Sprintf("%s changed, own %s, PR 1's %s", changed, ownName, countsName), func(t *testing.T) {
+					e := newS386Env(t, 1, nil)
+					seed := o.seed
+					seed.InitiatorsComplete = true
+					if changed == "rules" {
+						seed.Head = commit
+					}
+					id := e.seed(2, seed)
+					if o.after != nil {
+						o.after(e, id)
+					}
+					if changed == "rules" {
+						p := e.policy
+						p.Repos = []string{"acme/app", "acme/other"}
+						e.newPolicy()
+						e.policy, e.policyHash = p, engine.HashPolicy(p)
+					}
+					first := c.seed
+					first.Head, first.InitiatorsComplete = commit, true
+					firstID := e.seed(1, first)
+					if c.release {
+						release(e, firstID)
+					}
+					e.snapshot(2, func(s *facts.PRSnapshot) { s.Head = commit })
+
+					check := func(when string) {
+						t.Helper()
+						item := s366Item(t, e, 2)
+						if item.Decision.DecisionId != id || s366Outdated(item) != changed || s366DecidedIn(item) != 1 {
+							t.Errorf("%s: PR 2 = decision %s, outdated_by %s, decided_in_pr %d, want its own old one, %s and 1",
+								when, item.Decision.DecisionId, s366Outdated(item), s366DecidedIn(item), changed)
+						}
+						if got := []string{boolText(item.Passes), string(item.Decision.DenyState), string(item.Decision.Status)}; !slices.Equal(got, []string{o.passes, o.denyState, o.status}) {
+							t.Errorf("%s: PR 2's own decision = %v, want %s, %s, %s", when, got, o.passes, o.denyState, o.status)
+						}
+						if item := s366Item(t, e, 1); item.DecidedInPr != nil || item.OutdatedBy != nil {
+							t.Errorf("%s: PR 1 = outdated_by %s, decided_in_pr %d, want neither", when, s366Outdated(item), s366DecidedIn(item))
+						}
+					}
+					check("both on the commit")
+					e.seed(1, decisionSeed{Head: strings.Repeat("e", 40), Outcome: engine.OutcomeApproved, VerdictKind: engine.VerdictPass, InitiatorsComplete: true})
+					check("PR 1 moved on")
+				})
+			}
+		}
+	}
+}

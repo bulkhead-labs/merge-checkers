@@ -1773,11 +1773,14 @@ type PRSnapshotSummary struct {
 
 // PRSummary defines model for PRSummary.
 type PRSummary struct {
-	// DecidedInPr The number of the pull request in this repo that holds the decision
-	// for this one's latest version under the latest rules, when
-	// `outdated_by` is set and that is another pull request on the same
-	// commit and base. No new checks will come for this one then. Null
-	// otherwise.
+	// DecidedInPr Set only when `outdated_by` is: the number of another pull request
+	// in this repo. The decision for this one's latest head, base and base
+	// ref under the latest rules was opened for that pull request, which
+	// had the same ones then. It may have moved on since, so its row can be
+	// about another version. The gate opens no second decision for them, so
+	// no new checks will come for this pull request, and `decision`,
+	// `passes`, `released_by` and `denied_by` here are about its own older
+	// decision. Null otherwise.
 	DecidedInPr *int64          `json:"decided_in_pr"`
 	Decision    DecisionSummary `json:"decision"`
 

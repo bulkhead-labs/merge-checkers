@@ -1,6 +1,7 @@
 /**
  * S-366 random walk over the one pull request list: a small model of the gate
- * takes random steps (new pull request, push, push back to an earlier commit, a check result, an advisory
+ * takes random steps (new pull request, push, push back to an earlier commit, push to
+ * another pull request's commit, checks starting, a check result, an advisory
  * objection, deny, second deny, release, overrule, new rules, restart). The
  * page does Refresh, Load more and live updates, and answers come early, late,
  * never or as a 500. After every step the rows must be what the model last
@@ -24,11 +25,10 @@ import {
 import { prSummary } from "./testing/prSummary";
 
 const HASH_A = "a".repeat(64);
-const HASH_B = "b".repeat(64);
 const ALICE = PERSON_ID;
 const BOB = "per_" + "b".repeat(32);
 const NAMES: Record<string, string> = { [ALICE]: "alice" };
-const SEEDS = Array.from({ length: 80 }, (_, index) => index + 1);
+const SEEDS = Array.from({ length: 240 }, (_, index) => index + 1);
 const STEPS = 24;
 
 function randomNumbers(seed: number): () => number {
@@ -131,16 +131,22 @@ interface Snapshot {
   /** Worked out from each commit's own decision, never from the row sent. */
   waitsForPerson: string[];
   hasOwnDecision: string[];
+  /** Whose current version was checked for another pull request, by title. */
+  checkedFor: Map<string, number>;
   policyHash: string;
 }
 
 class ListModel {
   version = 0;
   policyHash = HASH_A;
+  rulesBefore: string | null = null;
+  rulesCount = 0;
   opened = 0;
   seq = 0;
   pushCount = 0;
   prs: MPR[] = [];
+  /** The pull request that each commit was first checked for under each rules. It never changes. */
+  owners = new Map<string, number>();
   snapshots = new Map<number, Snapshot>();
 
   constructor() {
@@ -175,7 +181,26 @@ class ListModel {
       earlier: new Map(),
     };
     this.prs.push(pr);
+    this.claim(pr);
     return pr;
+  }
+
+  private owner(pr: MPR): number | undefined {
+    return this.owners.get(`${pr.head}|${this.policyHash}`);
+  }
+
+  /** Whether pr gets the decision for its version: only the first one checked does. */
+  private claim(pr: MPR): boolean {
+    if (this.owner(pr) === undefined) {
+      this.owners.set(`${pr.head}|${this.policyHash}`, pr.number);
+    }
+    return this.owner(pr) === pr.number;
+  }
+
+  /** The other pull request that holds the decision for pr's version, or null. */
+  private elsewhere(pr: MPR): number | null {
+    const owner = this.owner(pr);
+    return owner === undefined || owner === pr.number ? null : owner;
   }
 
   private pick(random: () => number): MPR {
@@ -196,6 +221,7 @@ class ListModel {
       title: pr.title,
       passes: pr.passes,
       outdated_by: outdated,
+      decided_in_pr: outdated === null ? null : this.elsewhere(pr),
       released_by: pr.releasedBy,
       denied_by:
         pr.denyState === "none"
@@ -235,6 +261,12 @@ class ListModel {
       prs: rows,
       policyHash: this.policyHash,
       hasOwnDecision: own.map(({ title }) => title),
+      checkedFor: new Map(
+        this.prs.flatMap((pr) => {
+          const other = this.elsewhere(pr);
+          return other === null ? [] : [[pr.title, other] as const];
+        }),
+      ),
       waitsForPerson: own
         .filter(
           ({ decision: d }) =>
@@ -249,6 +281,42 @@ class ListModel {
 
   snapshot(version: number): Snapshot {
     return this.snapshots.get(version)!;
+  }
+
+  /** The gate opens a decision for pr's version, unless another one has it. */
+  private start(pr: MPR): void {
+    if (!this.claim(pr)) {
+      return;
+    }
+    this.refreshDecision(pr);
+    pr.status = "deciding";
+    pr.passes = null;
+    pr.recordedSeq = null;
+    pr.complete = false;
+    pr.verdicts = [];
+    pr.denyState = "none";
+    pr.deniedPeople = [];
+    pr.releasedBy = null;
+    pr.openedSeq = ++this.opened;
+  }
+
+  /** Which cases of a commit checked for another pull request the walks reach. */
+  private noteElsewhere(): void {
+    for (const pr of this.prs) {
+      const other = this.prs.find((p) => p.number === this.elsewhere(pr));
+      if (!other) {
+        continue;
+      }
+      coverage.elsewhere.add(other.head === pr.head ? "other still there" : "other moved on");
+      coverage.elsewhere.add(pr.decisionHead === pr.head ? "rules changed" : "pushed");
+      if (other.decisionHead === pr.head && other.status === "deciding") {
+        coverage.elsewhere.add("other's checks running");
+      }
+      if (pr.decisionHead === pr.head) {
+        const own = pr.denyState === "stops" ? "denied" : pr.denyState === "overruled" ? "overruled" : pr.status;
+        coverage.elsewhere.add(`own old decision ${own === "held" && pr.passes ? "released" : own}`);
+      }
+    }
   }
 
   private refreshDecision(pr: MPR): void {
@@ -292,6 +360,9 @@ class ListModel {
       "new_pr",
       "push",
       "push_back",
+      "same_commit",
+      "same_commit",
+      "start",
       "check",
       "advisory",
       "deny",
@@ -312,6 +383,9 @@ class ListModel {
       name = "deny";
     }
     if (name === "push_back" && !this.prs.some((p) => [...p.earlier.keys()].some((head) => head !== p.head))) {
+      name = "push";
+    }
+    if (name === "same_commit" && new Set(this.prs.map((p) => p.head)).size < 2) {
       name = "push";
     }
     switch (name) {
@@ -338,8 +412,23 @@ class ListModel {
         Object.assign(pr, pr.earlier.get(head)!);
         break;
       }
+      case "same_commit": {
+        const pr = this.pick(random);
+        const other = this.prs.find((p) => p.head !== pr.head)!;
+        pr.earlier.set(pr.decisionHead, decided(pr));
+        pr.head = other.head;
+        Object.assign(pr, pr.earlier.get(pr.head) ?? {});
+        break;
+      }
+      case "start": {
+        this.start(this.pick(random));
+        break;
+      }
       case "check": {
         const pr = this.pick(random);
+        if (!this.claim(pr)) {
+          break;
+        }
         this.refreshDecision(pr);
         pr.status = "held";
         pr.passes = false;
@@ -365,6 +454,9 @@ class ListModel {
       }
       case "advisory": {
         const pr = this.pick(random);
+        if (!this.claim(pr)) {
+          break;
+        }
         this.refreshDecision(pr);
         pr.status = "approved";
         pr.passes = true;
@@ -397,6 +489,9 @@ class ListModel {
       }
       case "release": {
         const pr = this.pick(random);
+        if (!this.claim(pr)) {
+          break;
+        }
         this.refreshDecision(pr);
         if (pr.denyState === "stops" || pr.denyState === "overruled") {
           pr.denyState = "overruled";
@@ -411,6 +506,9 @@ class ListModel {
       }
       case "overrule": {
         const pr = this.prs.find((p) => p.deniedPeople.length > 0)!;
+        if (!this.claim(pr)) {
+          break;
+        }
         this.refreshDecision(pr);
         pr.denyState = "overruled";
         pr.status = "held";
@@ -422,11 +520,23 @@ class ListModel {
         break;
       }
       case "new_rules":
-        this.policyHash = this.policyHash === HASH_A ? HASH_B : HASH_A;
+        // Mostly rules that no commit was checked under yet, sometimes the ones before.
+        [this.policyHash, this.rulesBefore] = [
+          this.rulesBefore !== null && random() < 0.3
+            ? this.rulesBefore
+            : (++this.rulesCount).toString(16).padStart(64, "b"),
+          this.policyHash,
+        ];
+        // The gate checks everything again, one after the other; two that share a
+        // commit race for its decision.
+        if (new Set(this.prs.map((p) => p.head)).size < this.prs.length || random() < 0.5) {
+          this.start(this.pick(random));
+        }
         break;
       case "restart":
         break;
     }
+    this.noteElsewhere();
     this.version += 1;
     this.save();
     return name;
@@ -456,6 +566,7 @@ const coverage = {
   noPrsClaim: false,
   backOverOwnDecision: false,
   heldAfterBack: false,
+  elsewhere: new Set<string>(),
 };
 
 function display(sentence: string): string {
@@ -571,6 +682,7 @@ async function walk(seed: number): Promise<void> {
         return cls.part === "needs" || cls.incomplete;
       });
       expect(bad, `${message}\nnothing needs a decision was not true`).toBe(false);
+      expect([...snap.checkedFor], `${message}\nthe page can't know what these need`).toEqual([]);
     }
     // What a person must do, from the commits' own decisions and not from the
     // rows: this holds even if the rows sent were the wrong ones.
@@ -580,6 +692,27 @@ async function walk(seed: number): Promise<void> {
       if (row.includes("Wait for the new checks.")) {
         expect(snap.hasOwnDecision, `${message}\nno new checks will come: ${row}`).not.toContain(row.split("|")[1]);
       }
+    }
+    // A version checked for another pull request: the row says for which, and claims
+    // no result, whatever its own old decision was and wherever the other one is now.
+    for (const row of rows) {
+      const [part, title, badge, reason] = row.split("|") as [string, string, string, string];
+      const other = snap.checkedFor.get(title);
+      expect(/were started for pull request #(\d+),/.exec(reason)?.[1], `${message}\nwho was checked: ${row}`).toBe(
+        other?.toString(),
+      );
+      if (other !== undefined) {
+        expect(`${part}|${badge}`, `${message}\nclaims a result: ${row}`).toBe("waiting|Unknown");
+        expect(reason, `${message}\nclaims a result: ${row}`).not.toMatch(
+          /passed|Released|Denied|still running|Wait for|checked again|found a problem/,
+        );
+      }
+    }
+    if (rows.some((row) => row.startsWith("waiting|"))) {
+      const heading = findAll(gate.page, (el) => el.getAttribute("id") === "prs-waiting-title")[0]?.textContent;
+      expect(heading, `${message}\nheading over: ${rows.join("\n")}`).toBe(
+        rows.some((row) => row.split("|")[2] === "Unknown") ? "Not decided yet, or unknown" : "Not decided yet",
+      );
     }
     if (text.includes("No pull requests with a decision yet.")) {
       coverage.noPrsClaim = true;
@@ -819,5 +952,18 @@ describe("S-366 random steps", () => {
     expect(coverage.emptyClaim).toBe(true);
     expect(coverage.backOverOwnDecision).toBe(true);
     expect(coverage.heldAfterBack).toBe(true);
+    expect([...coverage.elsewhere].sort()).toEqual([
+      "other moved on",
+      "other still there",
+      "other's checks running",
+      "own old decision approved",
+      "own old decision deciding",
+      "own old decision denied",
+      "own old decision held",
+      "own old decision overruled",
+      "own old decision released",
+      "pushed",
+      "rules changed",
+    ]);
   }, 120_000);
 });

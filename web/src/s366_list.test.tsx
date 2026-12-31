@@ -127,6 +127,63 @@ function renderList(props: Partial<Parameters<typeof PullRequestsScreen>[0]> = {
   );
 }
 
+const ELSEWHERE =
+  "The checks that count for this version were started for pull request #4, which had the same commit then. This row can't show their result.";
+const DENIED_BY_ALICE = { people: [ALICE], needed: 1, reason: "Wait." };
+const ONE_OF_TWO = { people: [BOB], needed: 2, reason: "Only one." };
+
+/**
+ * Another pull request holds the decision that counts (table row 1b). The row's own
+ * decision is an old one, so whatever it says, the row claims no result.
+ */
+const decidedElsewhere = (
+  [
+    ["held", {}],
+    ["pending", { decision: { status: "pending" } }],
+    ["can't be released", { decision: { valid: false } }],
+    ["passed", { passes: true, decision: { status: "approved", verdicts: [{ check: "a", kind: "pass" }] } }],
+    ["released", { passes: true, released_by: [CAROL] }],
+    ["checks still running", { passes: null, decision: { status: "deciding", recorded_seq: null } }],
+    ["denied", { denied_by: DENIED_BY_ALICE, decision: { deny_state: "stops" } }],
+    [
+      "denied with hidden characters",
+      { denied_by: { ...DENIED_BY_ALICE, reason: "wait\u202ehere" }, decision: { deny_state: "stops" } },
+    ],
+    [
+      "denied by two",
+      { denied_by: { people: [ALICE, BOB], needed: 2, reason: null }, decision: { deny_state: "stops" } },
+    ],
+    [
+      "overruled",
+      { passes: true, released_by: [CAROL], denied_by: DENIED_BY_ALICE, decision: { deny_state: "overruled" } },
+    ],
+    ["too few denies", { denied_by: ONE_OF_TWO, decision: { deny_state: "below" } }],
+  ] as Array<[string, Parameters<typeof prSummary>[0]]>
+).flatMap(([name, own]) => {
+  // A deny is about a commit: this one after a rules change, an earlier one after a push.
+  const denies: Record<string, [string, string]> = {
+    denied: [" This commit was denied by alice: “Wait.”", " The version before was denied by alice."],
+    "denied with hidden characters": [
+      " This commit was denied by alice. Open it to read the reason.",
+      " The version before was denied by alice.",
+    ],
+    "denied by two": [
+      " This commit was denied by alice and bob.",
+      " The version before was denied by alice and bob.",
+    ],
+    overruled: [" This commit was denied by alice: “Wait.”", " The version before was denied by alice."],
+    "too few denies": [" 1 of 2 denies, by bob.", " The version before had 1 of 2 denies, by bob."],
+  };
+  return (["rules", "pull_request"] as const).map((outdated, index) => ({
+    name: `row 1b ${outdated} changed, decided in another pull request, own decision ${name}`,
+    item: row({ ...own, outdated_by: outdated, decided_in_pr: 4 }),
+    names: NAMES,
+    part: "waiting",
+    badge: "unknown",
+    sentence: ELSEWHERE + (denies[name]?.[index] ?? ""),
+  }));
+});
+
 describe("S-366-1 the list's state table and sentences", () => {
   const heldAlone = () => row({ decision: { verdicts: [{ check: "rule-1", kind: "deny" }] } });
   const cases: Array<{
@@ -171,20 +228,7 @@ describe("S-366-1 the list's state table and sentences", () => {
       badge: "checking",
       sentence: "It changed after the last decision. Wait for the new checks.",
     },
-    {
-      name: "row 2 decided in another pull request",
-      item: row({ outdated_by: "pull_request", decided_in_pr: 4 }),
-      part: "waiting",
-      badge: "unknown",
-      sentence: "It now has the same commit as pull request #4, so it is decided there.",
-    },
-    {
-      name: "row 8 decided in another pull request",
-      item: row({ outdated_by: "rules", decided_in_pr: 4 }),
-      part: "waiting",
-      badge: "unknown",
-      sentence: "It now has the same commit as pull request #4, so it is decided there.",
-    },
+    ...decidedElsewhere,
     {
       name: "row 1 missing decided_in_pr",
       item: row({ decided_in_pr: undefined }),
@@ -505,6 +549,26 @@ describe("S-366-1 the list's state table and sentences", () => {
     } else {
       expect(rendered.html).not.toContain(">Review</a>");
     }
+  });
+
+  it.each(decidedElsewhere)("S-366-4 never says that nothing is left beside $name", ({ item }) => {
+    // The other pull request has moved on and passed.
+    const other = row({
+      number: 4,
+      title: "Four",
+      passes: true,
+      decision: { status: "approved", verdicts: [{ check: "a", kind: "pass" }] },
+    });
+    const html = renderList({ items: [item, other], names: NAMES });
+    expect(html).not.toContain("Nothing needs a decision.");
+    expect(stripTags(html)).toContain("Not decided yet, or unknown");
+    // Without that row both are as before.
+    const alone = renderList({ items: [row({ outdated_by: "pull_request" }), other], names: NAMES });
+    expect(alone).toContain("Nothing needs a decision.");
+    expect(stripTags(alone)).toContain("Not decided yet");
+    expect(stripTags(alone)).not.toContain("or unknown");
+    // A pull request without a decision of its own isn't listed, and the page says so.
+    expect(stripTags(alone)).toContain("A pull request isn't listed until checks were started for it.");
   });
 
   it("S-366-1 names the check phrases with AI first, three at most, then a count", () => {

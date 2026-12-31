@@ -24,7 +24,7 @@ export interface PRClassification {
   badge: PRBadge;
   kind: PRRowKind;
   /**
-   * Table rows 1, 2 and 10: the gate's answer is missing or not understood, or
+   * Table rows 1, 1b and 10: the gate's answer is missing or not understood, or
    * another pull request holds it. The page can't say then that nothing is left.
    */
   incomplete: boolean;
@@ -141,14 +141,12 @@ export function classifyRow(item: PRSummary): PRClassification {
   const denyState = decision.deny_state;
   const outdated = item.outdated_by;
   const passes = item.passes;
-  // Another pull request on the same commit holds the decision, so no new checks
-  // will come for this one.
-  const otherPR: PRClassification | null =
-    item.decided_in_pr !== null
-      ? { part: "waiting", badge: "unknown", kind: "other_pr", incomplete: true }
-      : null;
-  if (outdated === "pull_request" && otherPR) {
-    return otherPR;
+  // Another pull request holds the decision that counts for this one's version, so
+  // no new checks will come for this one. The row's own decision is an old one,
+  // whatever it says, and the other pull request can move on or be released: the
+  // row can't tell the result.
+  if (item.decided_in_pr !== null) {
+    return { part: "waiting", badge: "unknown", kind: "other_pr", incomplete: true };
   }
   if (outdated === "pull_request") {
     return { part: "waiting", badge: "checking", kind: "outdated_pr", incomplete: false };
@@ -169,9 +167,6 @@ export function classifyRow(item: PRSummary): PRClassification {
     return { part: "decided", badge: "approved", kind: "passed", incomplete: false };
   }
   if ((status === "held" || status === "pending") && outdated === "rules") {
-    if (otherPR) {
-      return otherPR;
-    }
     return { part: "waiting", badge: "held", kind: "outdated_rules", incomplete: false };
   }
   if ((status === "held" || status === "pending") && passes === false) {

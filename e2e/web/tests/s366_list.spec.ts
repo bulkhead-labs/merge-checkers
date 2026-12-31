@@ -119,6 +119,12 @@ const ROWS: Row[] = [
     denied_by: { people: [BOB], needed: 1, reason: LONG_REASON },
     decision: { deny_state: "stops" },
   }),
+  row(11, "Checked for another", {
+    passes: true,
+    outdated_by: "rules",
+    decided_in_pr: 8,
+    decision: { status: "approved", verdicts: [{ check: "ci-workflow-edits", kind: "pass" }] },
+  }),
 ];
 
 const NEEDS = ROWS.filter(
@@ -251,6 +257,10 @@ test("S-366-1 S-366-2 one pull request list: parts, badges, words, routes and st
       await expect(page.getByTestId("prs-waiting")).toContainText("Checks are still running.");
       await expect(page.getByTestId("prs-waiting")).toContainText("The rules have changed since. It has to be checked again first.");
       await expect(page.getByTestId("prs-waiting")).toContainText("The gate's answer for this one is incomplete. Open it to see more.");
+      await expect(page.getByRole("heading", { name: "Not decided yet, or unknown" })).toBeVisible();
+      const elsewhere = page.getByTestId("prs-waiting").locator("li.pr-row", { hasText: "Checked for another" });
+      await expect(elsewhere).toContainText("Unknown");
+      await expect(elsewhere).toContainText("were started for pull request #8, which had the same commit then. This row can't show their result.");
       await expect(page.getByTestId("prs-decided")).toContainText("Released by alice.");
       await expect(page.getByTestId("prs-decided")).toContainText("Every check passed.");
       await expect(page.getByTestId("prs-decided")).toContainText("Denied by alice: “It logs the token.”");

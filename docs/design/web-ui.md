@@ -277,7 +277,9 @@ claim too.
   are not in Needs a decision adds See all to `/prs`; changes link to
   `/policy`. "Nothing needs you. New holds and changes appear here." shows
   only when both lists answered, neither failed, the held read is not stale,
-  no held row fell under state table rows 1 or 10, and both lists are empty;
+  no held row fell under state table rows 1, 1b or 10, and both lists are empty.
+  Home reads only `needs_release`, so it isn't told about a pull request whose own
+  older decision passed or whose checks were started for another one (#460);
   one failed list shows its error beside the other list's rows.
 - Setup: the same five step labels as Setup and Create organization, built by
   `setupSteps`: steps 1 to 3 done when signed in, step 4 when
@@ -414,20 +416,22 @@ claim too.
   | # | When | Part | Badge |
   | --- | --- | --- | --- |
   | 1 | A field the row needs is missing or has an unknown value | Not decided yet | Unknown |
-  | 2 | `outdated_by` is `pull_request` | Not decided yet | Checking, or Unknown with `decided_in_pr` |
+  | 1b | `decided_in_pr` is set, whatever the row's own older decision says | Not decided yet | Unknown |
+  | 2 | `outdated_by` is `pull_request` | Not decided yet | Checking |
   | 3 | `deny_state` is `stops` | Decided | Denied |
   | 4 | `deny_state` is `overruled` | Decided | Released |
   | 5 | status `deciding`, or `recorded_seq` null | Not decided yet | Checking |
   | 6 | `held` or `pending`, `passes` true | Decided | Released |
   | 7 | `approved`, `passes` true | Decided | Passed |
-  | 8 | `held` or `pending`, `outdated_by` is `rules` | Not decided yet | Held, or Unknown with `decided_in_pr` |
+  | 8 | `held` or `pending`, `outdated_by` is `rules` | Not decided yet | Held |
   | 9 | `held` or `pending`, `passes` false (also `complete: false`) | Needs a decision | Held |
   | 10 | Anything else | Not decided yet | Unknown |
 
   "Denied" and "deny" appear only when `denied_by` or `deny_state` says so. A
   check never "denied". Parts are Needs a decision, then Not decided yet and
-  Decided, each only when it has rows; no rows at all after a good answer shows only "No
-  pull requests with a decision yet.".
+  Decided, each only when it has rows. Not decided yet is headed "Not decided yet, or
+  unknown" while it has a row under 1, 1b or 10, which may be decided. No rows at all
+  after a good answer shows only "No pull requests with a decision yet.".
 - Row words (`rowReason` returns a `Sentence`, drawn through `Words.tsx` with
   names and reasons as untrusted `<bdi>` text):
   - Checks that didn't pass: "AI check `x` found a problem.", "Rule `x` found
@@ -441,8 +445,13 @@ claim too.
     The API sends `pull_request` only when the PR has no decision of its own for
     its current commit and base, so a PR that went back to an earlier commit shows
     that commit's decision (held, released or denied) and isn't told to wait.
-  - Rows 2 and 8 with `decided_in_pr`: "It now has the same commit as pull request
-    #4, so it is decided there."
+  - Row 1b: "The checks that count for this version were started for pull request #4,
+    which had the same commit then. This row can't show their result." #4 can move on,
+    be released or still be checking, and this row isn't told, so it says only what
+    stays true. A deny is told as what happened, because a release on #4 may have
+    overruled it: "This commit was denied by alice: “reason”" after a rules change,
+    "The version before was denied by alice." after a push. Too few denies add
+    "1 of 2 denies, by bob." or "The version before had 1 of 2 denies, by bob.".
   - Row 5: "Checks are still running." plus any check phrases.
   - Row 8: the check phrases, then "The rules have changed since. It has to be
     checked again first.".
@@ -464,11 +473,13 @@ claim too.
     its page.
 - Needs a decision shows "Nothing needs a decision." only when the newest load
   succeeded, there is no error, the rows are not stale, the needs read has no
-  cursor left, no row is under rows 1 or 10 and none is decided in another PR. With a cursor left it says
+  cursor left and no row is under rows 1, 1b or 10. With a cursor left it says
   "None in the part loaded so far. Use Load more to see the rest."; with an
   error or stale rows it shows no empty line. Once rows are loaded the
   footnote says "The gate can't tell yet when a pull request was closed on
-  GitHub, so a closed one may still be listed.".
+  GitHub, so a closed one may still be listed. A pull request isn't listed until
+  checks were started for it.". The second sentence matters when a pull request's only
+  version was checked for another one: it has no row at all (#460).
 - First load failure shows only the error banner and never "Nothing needs a
   decision."; a failed Refresh keeps the rows with the banner and stale note;
   a failed live refetch keeps the rows with the stale note only, and an older
