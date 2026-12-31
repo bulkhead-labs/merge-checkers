@@ -63,6 +63,7 @@ const DETAIL: PRDetail = {
   },
   history: [],
   history_truncated: false,
+  viewer_deny: null,
 };
 const decided = (change: Partial<NonNullable<PRDetail["decision"]>>): PRDetail => ({
   ...DETAIL,

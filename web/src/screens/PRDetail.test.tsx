@@ -125,6 +125,7 @@ function detail(overrides: Partial<PRDetail> = {}): PRDetail {
       },
     ],
     history_truncated: true,
+    viewer_deny: null,
     denies: { state: "none", needed: 0, people: 0, items: [] },
     ...overrides,
   };

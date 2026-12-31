@@ -151,6 +151,7 @@ export const DETAIL: PRDetail = {
   decision: HELD_DECISION,
   history: [],
   history_truncated: false,
+  viewer_deny: null,
 };
 
 export const CONTENT: PRContent = {

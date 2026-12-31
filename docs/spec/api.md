@@ -821,7 +821,7 @@ return `Cache-Control: no-store`. An `Idempotency-Key` is only checked for its
 format. Neither says whether the PR has merged: the gate doesn't know.
 
 - `POST /v1/prs/{owner}/{repo}/{number}/deny/begin` (`beginDeny`, `{reason}`) —
-  returns `200 {deny_id, action, display, expires_at, options:
+  returns `200 {deny_id, action, display, needed, expires_at, options:
   WebAuthnRequestOptions}` and writes nothing. `reason` is 1 to 500 characters
   under the rules in [`decision-events.md`](decision-events.md#denyrecorded).
   `DenyAction` mirrors `engine.DenyAction`: `action` (`deny`), `org`, `repo`,
@@ -830,7 +830,10 @@ format. Neither says whether the PR has merged: the gate doesn't know.
   `display` is that action in words, one quoted field per line.
   `options.challenge` is its digest, `deny_id` the same digest in hex, and
   `options.allow_credential_ids` the caller's keys that may sign. It lasts 5
-  minutes and replaces a deny begun earlier in this session.
+  minutes and replaces a deny begun earlier in this session. `needed` is how
+  many different people in all must deny the PR's latest commit to stop it: the
+  number in the policy that `action` names, or a lower one that a deny still
+  standing on the commit carries. It isn't part of what is signed.
 - `POST /v1/prs/{owner}/{repo}/{number}/deny/finish` (`finishDeny`,
   `{assertion}`) — returns `200 {deny_id, seq, at}`. In one transaction it
   appends one `credential.asserted` (purpose `deny`, action the deny id) and one
@@ -839,14 +842,25 @@ format. Neither says whether the PR has merged: the gate doesn't know.
   well-formed attempt uses up the begun deny, right or wrong. A push since begin
   doesn't matter.
 
-| Answer | When |
-| --- | --- |
-| `403 forbidden` | not on the release list, no key the release rules accept, or a wrong key or signature |
-| `404 not_found` | another org, or the gate has never seen the PR |
-| `409 invalid_state` | the caller's own deny of this PR still stands, the caller has signed 64 denies for this commit that no release has overruled (other people's never count), the PR's base branch isn't stored, or the only accepted keys are still waiting |
-| `409 invalid_state`, "Start again." | finish without a begun deny for this PR in this session: it ran out, was used, or was lost in a restart |
-| `409 conflict` | the rules changed since begin |
-| `500 chain_invalid` | the PR, the rules, a key or a deny on the commit can't be verified |
+A deny **stands** while no counted release overrules it on the decision for the
+PR's latest commit, base and policy. A release on another base or under other
+rules doesn't count there, so an overruled deny can stand again after either
+changes. The `detail` of each refusal is a sentence for the person, in the past
+tense, so a page can keep showing it:
+
+| Answer | When | `detail` |
+| --- | --- | --- |
+| `403 forbidden` | not on the release list | You weren't on the release list, so you couldn't deny it. |
+| `403 forbidden` | begin: no key the release rules accept | You had no key that the rules accepted. |
+| `403 forbidden` | the gate has no policy, or finish: a wrong key or signature | the general one |
+| `404 not_found` | another org, or the gate has never seen the PR | the general one |
+| `409 invalid_state` | begin: the only accepted keys are still waiting | Every key you could deny with was still waiting before it could be used. My keys shows until when. |
+| `409 invalid_state` | the caller's own deny of this PR still stands | You had already denied this pull request, and that deny still stood for its latest commit. |
+| `409 invalid_state` | at least 64 of the caller's denies for this commit from other PRs still stand (other people's never count) | You had already signed at least 64 denies for this commit from other pull requests, and they still stood. |
+| `409 invalid_state` | begin: the PR's base branch isn't stored | The gate didn't know this pull request's base branch. If it is open, try again after the next push. |
+| `409 invalid_state` | finish without a begun deny for this PR in this session: it ran out, was used, was replaced, or was lost in a restart | The gate had no open deny of this pull request from this sign-in. It may have run out, been used or replaced, or the gate may have restarted. Start again. |
+| `409 conflict` | finish: the rules changed since begin | The rules changed after you started. Read them, then start again. |
+| `500 chain_invalid` | the PR, the rules, a key or a deny on the commit can't be verified | the general one |
 
 ### Release requests
 
@@ -1336,8 +1350,8 @@ paths.
   is case-insensitive.
 - Body: `{owner, repo, number, snapshot: {seq, head_sha, base_sha, base_ref,
   complete}|null, input: {input_hash, readable, reasons}|null, current: bool,
-  decision: Decision|null, denies: DenyView, history: [DecisionSummary],
-  history_truncated: bool}`.
+  decision: Decision|null, denies: DenyView, viewer_deny: ViewerDeny|null,
+  history: [DecisionSummary], history_truncated: bool}`.
 - `DenyView = {state, needed, people, items:[{deny_id, pr, head_sha, person_id,
   reason, at, overruled}]}`: the verified denies on a commit, oldest first, from
   every PR that has pointed at it. `head_sha` is the commit that the deny was
@@ -1347,6 +1361,15 @@ paths.
   also when the gate has no decision for it yet; the one in `decision` is for
   that decision's commit. A deny that can't be verified is `500 chain_invalid`,
   never "no deny".
+- `ViewerDeny = {state, key_usable_at?}`: what `beginDeny` would answer the
+  signed-in person now. `state` is the first that applies, in the order
+  `beginDeny` checks: `not_on_release_list`, `key_waiting`, `key_refused`,
+  `already_denied`, `deny_limit`, `no_base_branch`, else `can_deny`.
+  `key_usable_at` comes only with `key_waiting`: the earliest `usable_after` of
+  their keys that the policy accepts. It is null for a bearer token, for a PR
+  without a snapshot and without a policy. It is a hint: `beginDeny` and
+  `finishDeny` never read it. One of the person's own keys that can't be verified
+  is `500 chain_invalid`.
 - `snapshot` and `input` come from the latest verified `pr.snapshot` and
   `pr.input`; `decision` is the latest decision (highest effective order:
   later of `opened_seq` and the newest `policy.version` seq for its policy

@@ -13,6 +13,7 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 	"github.com/bulkhead-labs/merge-checkers/internal/authz"
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/flow"
@@ -58,15 +59,8 @@ func (s *Service) BeginDeny(ctx context.Context, p Principal, params GetPRParams
 	if err != nil {
 		return apigen.DenyBeginResponse{}, err
 	}
-	// The initiator rule doesn't apply to a deny, because it only stops a change.
-	if !slices.Contains(policy.Release.Approvers, p.PersonID) {
-		return apigen.DenyBeginResponse{}, ErrForbidden
-	}
-	credentialIDs, err := denyKeys(ctx, tx, p, policy.Release, now)
+	standing, err := loadDenyStanding(ctx, tx, p, nil, snap, policy, policyHash, now)
 	if err != nil {
-		return apigen.DenyBeginResponse{}, err
-	}
-	if err := checkDenyRoom(ctx, tx, p, snap, policyHash, now); err != nil {
 		return apigen.DenyBeginResponse{}, err
 	}
 	nonce, err := release.NewNonce()
@@ -81,8 +75,8 @@ func (s *Service) BeginDeny(ctx context.Context, p Principal, params GetPRParams
 		Reason: reason, Nonce: nonce, Expires: now.Unix() + facts.DenyTTLSeconds,
 	}
 	if facts.ValidateDenyAction(action) != nil {
-		// The rest is known to be well formed, so this is a snapshot without a base
-		// branch, from before the gate stored it. The gate never passes one.
+		// Not expected: loadDenyStanding checked the base branch, and the rest is
+		// known to be well formed.
 		return apigen.DenyBeginResponse{}, ErrInvalidState
 	}
 	digest, err := action.Digest()
@@ -108,13 +102,14 @@ func (s *Service) BeginDeny(ctx context.Context, p Principal, params GetPRParams
 			Reason: action.Reason, Nonce: action.Nonce, Expires: action.Expires,
 		},
 		Display:   release.DisplayDeny(action),
+		Needed:    standing.needed,
 		ExpiresAt: entry.expiresAt,
 		Options: apigen.WebAuthnRequestOptions{
 			Challenge:          base64.RawURLEncoding.EncodeToString(digest[:]),
 			RpId:               rp.RPID,
 			TimeoutMs:          60000,
 			UserVerification:   apigen.WebAuthnRequestOptionsUserVerificationRequired,
-			AllowCredentialIds: &credentialIDs,
+			AllowCredentialIds: &standing.credentialIDs,
 		},
 	}, nil
 }
@@ -157,16 +152,16 @@ func (s *Service) FinishDeny(ctx context.Context, p Principal, params GetPRParam
 		return apigen.DenyFinishResponse{}, err
 	}
 	if policyHash != action.PolicyHash {
-		return apigen.DenyFinishResponse{}, ErrConflict
+		return apigen.DenyFinishResponse{}, ErrDenyRulesChanged
 	}
 	if !slices.Contains(policy.Release.Approvers, p.PersonID) {
-		return apigen.DenyFinishResponse{}, ErrForbidden
+		return apigen.DenyFinishResponse{}, ErrDenyNotListed
 	}
 	snap, err := denySnapshot(ctx, tx, p.Org, params)
 	if err != nil {
 		return apigen.DenyFinishResponse{}, err
 	}
-	if err := checkDenyRoom(ctx, tx, p, snap, policyHash, now); err != nil {
+	if _, err := checkDenyRoom(ctx, tx, p, nil, snap, policyHash, now); err != nil {
 		return apigen.DenyFinishResponse{}, err
 	}
 	if err := recordDenyAssertion(ctx, tx, p, policy.Release, action, decoded, now); err != nil {
@@ -195,6 +190,80 @@ func (s *Service) FinishDeny(ctx context.Context, p Principal, params GetPRParam
 		return apigen.DenyFinishResponse{}, fmt.Errorf("api: commit deny: %w", err)
 	}
 	return apigen.DenyFinishResponse{DenyId: denyID, Seq: ev.Seq, At: now}, nil
+}
+
+// denyStanding is what a person who may deny a PR now needs to know to do it.
+type denyStanding struct {
+	credentialIDs []string
+	// needed is how many people it takes to stop the PR's latest commit.
+	needed int
+	// keyUsableAt is set only with ErrDenyKeyWaiting.
+	keyUsableAt time.Time
+}
+
+// loadDenyStanding decides whether the caller may deny the PR at snap now, under
+// policy. BeginDeny and the viewer_deny hint both ask it, so they can't differ.
+// Each refusal is its own ErrDeny error. views is nil when the caller has none.
+func loadDenyStanding(ctx context.Context, tx pgx.Tx, p Principal, views *denyViews, snap facts.PRSnapshot, policy engine.Policy, policyHash string, now time.Time) (denyStanding, error) {
+	// The initiator rule doesn't apply to a deny, because it only stops a change.
+	if !slices.Contains(policy.Release.Approvers, p.PersonID) {
+		return denyStanding{}, ErrDenyNotListed
+	}
+	ids, usableAt, err := denyKeys(ctx, tx, p, policy.Release, now)
+	if err != nil {
+		return denyStanding{keyUsableAt: usableAt}, err
+	}
+	denies, err := checkDenyRoom(ctx, tx, p, views, snap, policyHash, now)
+	if err != nil {
+		return denyStanding{}, err
+	}
+	// A snapshot from before the gate stored the base branch. The gate never passes
+	// one.
+	if !checkname.ValidBaseRef(snap.BaseRef) {
+		return denyStanding{}, ErrDenyNotReady
+	}
+	needed := policy.DeniesNeeded()
+	for _, d := range denies {
+		needed = min(needed, d.Needed)
+	}
+	return denyStanding{credentialIDs: ids, needed: needed}, nil
+}
+
+// viewerDeny is getPR's hint for the signed-in person: what BeginDeny would answer
+// now. It is nil for a bearer token and for a PR without a snapshot. Neither
+// BeginDeny nor FinishDeny reads it. It loads the snapshot as BeginDeny does.
+func viewerDeny(ctx context.Context, tx pgx.Tx, p Principal, params GetPRParams, views *denyViews, policy engine.Policy, policyHash string, now time.Time) (*apigen.ViewerDeny, error) {
+	if p.Kind != KindSession {
+		return nil, nil
+	}
+	snap, err := denySnapshot(ctx, tx, p.Org, params)
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	standing, err := loadDenyStanding(ctx, tx, p, views, snap, policy, policyHash, now)
+	out := &apigen.ViewerDeny{}
+	switch {
+	case err == nil:
+		out.State = apigen.ViewerDenyCanDeny
+	case errors.Is(err, ErrDenyNotListed):
+		out.State = apigen.ViewerDenyNotOnReleaseList
+	case errors.Is(err, ErrDenyKeyRefused):
+		out.State = apigen.ViewerDenyKeyRefused
+	case errors.Is(err, ErrDenyKeyWaiting):
+		out.State, out.KeyUsableAt = apigen.ViewerDenyKeyWaiting, &standing.keyUsableAt
+	case errors.Is(err, ErrDenyRepeated):
+		out.State = apigen.ViewerDenyAlreadyDenied
+	case errors.Is(err, ErrDenyLimit):
+		out.State = apigen.ViewerDenyDenyLimit
+	case errors.Is(err, ErrDenyNotReady):
+		out.State = apigen.ViewerDenyNoBaseBranch
+	default:
+		return nil, err
+	}
+	return out, nil
 }
 
 func checkDenyPath(p Principal, params GetPRParams) error {
@@ -244,31 +313,33 @@ func denyKeyKindAllowed(rule engine.ReleaseRule, key facts.CredentialEnrolled) b
 }
 
 // denyKeys returns the credential ids of the caller's own keys that the rules
-// accept now. It is ErrDenyKeyWaiting when a key only has to wait, and
-// ErrForbidden when none will do.
-func denyKeys(ctx context.Context, tx pgx.Tx, p Principal, rule engine.ReleaseRule, now time.Time) ([]string, error) {
+// accept now. It is ErrDenyKeyWaiting, with the time the first key can be used, when
+// a key only has to wait, and ErrDenyKeyRefused when none will do.
+func denyKeys(ctx context.Context, tx pgx.Tx, p Principal, rule engine.ReleaseRule, now time.Time) ([]string, time.Time, error) {
 	own, err := ownKeys(ctx, tx, p)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	var ids []string
-	waiting := false
+	var first int64
 	for _, state := range own {
 		switch {
 		case !denyKeyKindAllowed(rule, state.Enrolled):
 		case state.Enrolled.UsableAfter > now.Unix():
-			waiting = true
+			if first == 0 || state.Enrolled.UsableAfter < first {
+				first = state.Enrolled.UsableAfter
+			}
 		default:
 			ids = append(ids, state.Enrolled.CredentialID)
 		}
 	}
 	switch {
 	case len(ids) > 0:
-		return ids, nil
-	case waiting:
-		return nil, ErrDenyKeyWaiting
+		return ids, time.Time{}, nil
+	case first > 0:
+		return nil, time.Unix(first, 0).UTC(), ErrDenyKeyWaiting
 	default:
-		return nil, ErrForbidden
+		return nil, time.Time{}, ErrDenyKeyRefused
 	}
 }
 
@@ -309,40 +380,44 @@ func snapshotKey(org string, snap facts.PRSnapshot, policyHash string) engine.Ke
 // denies that no release has overruled on the PR's latest commit: one is from this
 // PR, or maxStandingDenies of them were signed for this commit. Denies of PRs that
 // others pushed to this commit later don't count towards that limit, and neither
-// do other people's.
-func checkDenyRoom(ctx context.Context, tx pgx.Tx, p Principal, snap facts.PRSnapshot, policyHash string, now time.Time) error {
-	views, err := newDenyViews(ctx, tx, p.Org, now)
-	if err != nil {
-		return err
+// do other people's. Otherwise it returns everyone's denies on that commit that no
+// release has overruled. views is nil when the caller has none.
+func checkDenyRoom(ctx context.Context, tx pgx.Tx, p Principal, views *denyViews, snap facts.PRSnapshot, policyHash string, now time.Time) ([]release.CommitDeny, error) {
+	if views == nil {
+		var err error
+		if views, err = newDenyViews(ctx, tx, p.Org, now); err != nil {
+			return nil, err
+		}
 	}
 	view, err := views.commit(ctx, snapshotKey(p.Org, snap, policyHash))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	denies, err := views.reader.Commit(ctx, snap.Repo, snap.Head)
 	if err != nil {
-		return denyError(err)
+		return nil, denyError(err)
 	}
 	overruled := map[string]bool{}
 	for _, d := range view.Items {
 		overruled[d.DenyId] = d.Overruled
 	}
+	denies = slices.DeleteFunc(denies, func(d release.CommitDeny) bool { return overruled[d.ID] })
 	signed := 0
 	for _, d := range denies {
-		if d.Person != p.PersonID || overruled[d.ID] {
+		if d.Person != p.PersonID {
 			continue
 		}
 		if d.Record.Action.PR == snap.PR {
-			return ErrInvalidState
+			return nil, ErrDenyRepeated
 		}
 		if d.Record.Action.Head == snap.Head {
 			signed++
 		}
 	}
 	if signed >= maxStandingDenies {
-		return ErrInvalidState
+		return nil, ErrDenyLimit
 	}
-	return nil
+	return denies, nil
 }
 
 // recordDenyAssertion verifies the signature over action with one of the
