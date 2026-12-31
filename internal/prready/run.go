@@ -184,6 +184,34 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	checkCounts := goCounts.Add(webCounts)
 
+	var walks WalkSummary
+	webChanged := false
+	for _, path := range changed {
+		if strings.HasPrefix(path, "web/") {
+			webChanged = true
+			break
+		}
+	}
+	if webChanged {
+		walkTests, err := DiscoverWalkTests(dir)
+		if err != nil {
+			return r.fail("random steps: %v", err)
+		}
+		for _, wt := range walkTests {
+			start, end, err := WalkSeeds(startHead, wt.Path, wt.Count)
+			if err != nil {
+				return r.fail("random steps %s: %v", wt.Path, err)
+			}
+			if err := r.runWalk(wt, start, end); err != nil {
+				return r.fail("%v", err)
+			}
+			walks.Ranges = append(walks.Ranges, WalkRange{Path: wt.Path, Start: start, End: end})
+		}
+	} else {
+		fmt.Fprintf(r.stderr, "pr-ready: skipping random steps: %s\n", WalkSkipReason)
+		walks.Skipped = true
+	}
+
 	if _, err := runMake("build"); err != nil {
 		return r.fail("%v", err)
 	}
@@ -232,7 +260,7 @@ func Run(ctx context.Context, opts Options) error {
 		return r.fail("PR #%d head moved during checks: started at %s, now %s; push and rerun", opts.PR, startHead, postPR.HeadRefOid)
 	}
 
-	block := FormatBlock(opts.PR, startHead, checkCounts, buildCounts, e2eCounts, !e2eNeeded)
+	block := FormatBlock(opts.PR, startHead, checkCounts, buildCounts, e2eCounts, !e2eNeeded, walks)
 	if _, err := io.WriteString(r.stdout, block); err != nil {
 		return r.fail("write block: %v", err)
 	}
@@ -360,7 +388,7 @@ func sanitizedMakeEnv(env []string) []string {
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
 		switch name {
-		case "MAKEFLAGS", "MFLAGS", "MAKELEVEL":
+		case "MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "GNUMAKEFLAGS", "MAKEFILES":
 			continue
 		}
 		out = append(out, kv)

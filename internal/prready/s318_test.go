@@ -15,7 +15,7 @@ func TestS_318_1_DocOrScreenChangeWithoutClaimsSectionRunsLongChecks(t *testing.
 	}{
 		{"readme", "README.md", "# changed\n", []string{"check", "build"}, false},
 		{"design doc", "docs/design/foo.md", "# foo\n", []string{"check", "build"}, false},
-		{"screen", "web/src/screens/Holds.tsx", "export default 1;\n", []string{"check", "build", "e2e"}, true},
+		{"screen", "web/src/screens/Holds.tsx", "export default 1;\n", []string{"check", "random-steps", "build", "e2e"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -156,6 +156,7 @@ func TestS_318_2_OtherPRReadyChecksUnchanged(t *testing.T) {
 		}
 		wantBlock := "pr-ready: PR #5 at " + sha + "\n" +
 			"- make check: passed (15 passed, 0 skipped)\n" +
+			"- random steps: skipped — no changed path under web/ (0 passed, 0 skipped)\n" +
 			"- make build: passed (0 passed, 0 skipped)\n" +
 			"- make e2e: skipped — no changed path matches .github/workflows/e2e.yml paths (0 passed, 0 skipped)\n"
 		if !strings.HasSuffix(stdout, wantBlock) {
@@ -171,11 +172,12 @@ func TestS_318_2_OtherPRReadyChecksUnchanged(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Run failed: %v\n%s", err, stderr)
 		}
-		if calls := f.makeCalls(); !equalStrings(calls, []string{"check", "build", "e2e"}) {
-			t.Errorf("make calls = %v, want [check build e2e]", calls)
+		if calls := f.makeCalls(); !equalStrings(calls, []string{"check", "random-steps", "build", "e2e"}) {
+			t.Errorf("make calls = %v, want [check random-steps build e2e]", calls)
 		}
 		wantBlock := "pr-ready: PR #5 at " + sha + "\n" +
 			"- make check: passed (15 passed, 0 skipped)\n" +
+			expectedWalkLine(t, sha, fixtureWalkTests()...) +
 			"- make build: passed (0 passed, 0 skipped)\n" +
 			"- make e2e: passed (7 passed, 0 skipped)\n"
 		if !strings.HasSuffix(stdout, wantBlock) {

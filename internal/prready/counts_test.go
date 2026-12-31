@@ -75,17 +75,22 @@ func TestS_278_5_CountsAdd(t *testing.T) {
 
 func TestS_278_5_FormatBlock(t *testing.T) {
 	const sha = "0123456789abcdef0123456789abcdef01234567"
-	got := FormatBlock(278, sha, Counts{Passed: 15, Skipped: 0}, Counts{}, Counts{Passed: 7, Skipped: 0}, false)
+	walks := WalkSummary{Ranges: []WalkRange{{Path: "web/src/s419_random_steps.test.tsx", Start: 10000, End: 11999}}}
+	got := FormatBlock(278, sha, Counts{Passed: 15, Skipped: 0}, Counts{}, Counts{Passed: 7, Skipped: 0}, false, walks)
 	want := "pr-ready: PR #278 at " + sha + "\n" +
 		"- make check: passed (15 passed, 0 skipped)\n" +
+		"- random steps: passed (web/src/s419_random_steps.test.tsx 10000-11999)\n" +
 		"- make build: passed (0 passed, 0 skipped)\n" +
 		"- make e2e: passed (7 passed, 0 skipped)\n"
 	if got != want {
 		t.Errorf("FormatBlock =\n%s\nwant\n%s", got, want)
 	}
 
-	skipped := FormatBlock(278, sha, Counts{Passed: 15, Skipped: 0}, Counts{}, Counts{}, true)
+	skipped := FormatBlock(278, sha, Counts{Passed: 15, Skipped: 0}, Counts{}, Counts{}, true, WalkSummary{Skipped: true})
 	if !strings.HasSuffix(skipped, "- make e2e: skipped — no changed path matches .github/workflows/e2e.yml paths (0 passed, 0 skipped)\n") {
 		t.Errorf("FormatBlock skipped e2e line = %q", skipped)
+	}
+	if !strings.Contains(skipped, "- random steps: skipped — no changed path under web/ (0 passed, 0 skipped)\n") {
+		t.Errorf("FormatBlock skipped random steps line = %q", skipped)
 	}
 }

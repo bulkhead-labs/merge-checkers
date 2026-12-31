@@ -57,6 +57,7 @@ func TestS_278_5_RunsUnderMakeTarget(t *testing.T) {
 	}
 	wantBlock := "pr-ready: PR #5 at " + sha + "\n" +
 		"- make check: passed (15 passed, 0 skipped)\n" +
+		"- random steps: skipped — no changed path under web/ (0 passed, 0 skipped)\n" +
 		"- make build: passed (0 passed, 0 skipped)\n" +
 		"- make e2e: passed (7 passed, 0 skipped)\n"
 	if !strings.Contains(out, wantBlock) {
@@ -72,7 +73,7 @@ func TestS_278_5_RunsUnderMakeTarget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read make env log: %v", err)
 	}
-	if !strings.Contains(string(envLog), "MAKEFLAGS=unset\nMFLAGS=unset\nMAKELEVEL=unset\n") {
+	if !strings.Contains(string(envLog), "MAKEFLAGS=unset\nMFLAGS=unset\nMAKELEVEL=unset\nMAKEOVERRIDES=unset\nGNUMAKEFLAGS=unset\nMAKEFILES=unset\n") {
 		t.Errorf("child make inherited outer make variables:\n%s", envLog)
 	}
 

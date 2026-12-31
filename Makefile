@@ -3,7 +3,7 @@ SHELL := bash
 .NOTPARALLEL:
 export CGO_ENABLED := 0
 
-.PHONY: check fmt-check vet openapi sqlc sqlc-check api-gen api-check web-deps web web-api-gen web-check web-e2e-deps web-e2e-check test e2e e2e-browser e2e-browser-check e2e-mirror pr-ready fmt build play race help
+.PHONY: check fmt-check vet openapi sqlc sqlc-check api-gen api-check web-deps web web-api-gen web-check web-e2e-deps web-e2e-check test e2e e2e-browser e2e-browser-check e2e-mirror random-steps pr-ready fmt build play race help
 
 OAPI_CODEGEN := github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.9.0
 
@@ -78,6 +78,9 @@ web-check: web-deps
 	fi
 	@cd web && npm run typecheck
 	@cd web && npm run test
+	@tmp="$$(mktemp)"; trap 'rm -f "$$tmp"' EXIT; \
+	(cd web && MC_WALK_SEEDS=999999937 ./node_modules/.bin/vitest list _random_steps --json="$$tmp"); \
+	go run ./internal/tools/walkguard -list "$$tmp" -root . -sentinel 999999937
 
 web-e2e-deps:
 	@echo "==> web-e2e-deps"
@@ -106,6 +109,13 @@ e2e-browser: e2e-browser-check web web-e2e-deps
 e2e-mirror:
 	@echo "==> e2e-mirror"
 	@scripts/mirror-e2e.sh
+
+random-steps:
+	@if [ -z "$(WALK_TEST)" ] || [ -z "$(WALK_SEEDS)" ] || [ -z "$(WALK_REPORT)" ]; then \
+		echo "usage: make random-steps WALK_TEST=<file> WALK_SEEDS=<start>-<end> WALK_REPORT=<file>" >&2; exit 2; \
+	fi
+	@echo "==> random-steps $(WALK_TEST) seeds $(WALK_SEEDS)"
+	@cd web && MC_WALK_SEEDS="$(WALK_SEEDS)" ./node_modules/.bin/vitest run "$(WALK_TEST)" --reporter=default --reporter=json --outputFile.json="$(WALK_REPORT)"
 
 pr-ready:
 	@go run ./internal/tools/prready --pr "$(PR)"
@@ -143,7 +153,8 @@ help:
 	@echo "  e2e    build the UI and run the real-stack e2e tests locally through mc dev (includes M1 and M2 browser Playwright); set MC_E2E_BROWSER=chromium|firefox|webkit|brave"
 	@echo "  e2e-browser  build the UI and run only the browser e2e tests selected for MC_E2E_BROWSER (brave also needs MC_E2E_BRAVE_PATH=/abs/path/to/brave)"
 	@echo "  e2e-mirror  optional real Silo + ClickHouse mirror pipeline e2e (container runtime required; run one heavy job at a time)"
-	@echo "  pr-ready  check a PR is ready for review on its head, run checks and path-filtered e2e, print the paste block (PR=<n>)"
+	@echo "  random-steps  run one random-step test with extra seeds from the head (WALK_TEST, WALK_SEEDS, WALK_REPORT)"
+	@echo "  pr-ready  check a PR is ready for review on its head, run checks, web random steps and path-filtered e2e, print the paste block (PR=<n>)"
 	@echo "  race   run tests with the race detector (CI-only; needs a C compiler)"
 	@echo "  fmt    rewrite Go files with gofmt"
 	@echo "  build  build bin/mc (depends on web)"
