@@ -54,20 +54,22 @@ func TestS_47_2_UnbackedOperationsReturnNotImplemented(t *testing.T) {
 	if unimplemented != 0 {
 		t.Fatalf("unimplemented operations = %d, want 0", unimplemented)
 	}
-	if len(table) != 35 {
-		t.Fatalf("operation table = %d, want 35", len(table))
+	if len(table) != 37 {
+		t.Fatalf("operation table = %d, want 37", len(table))
 	}
 
 	// The former M2 stubs and the add-key steps are session-only operations: no
 	// credential is 401 and any bearer token is 403 insufficient_scope.
 	requests := map[string]struct{ method, path string }{
-		"CreateEnrollInvite": {http.MethodPost, "/v1/enroll/invites"},
-		"RevokeKey":          {http.MethodPost, "/v1/keys/AQID/revoke"},
-		"BeginAddKey":        {http.MethodPost, "/v1/keys/add/begin"},
-		"ConfirmAddKey":      {http.MethodPost, "/v1/keys/add/confirm"},
-		"FinishAddKey":       {http.MethodPost, "/v1/keys/add/finish"},
-		"BeginDeny":          {http.MethodPost, "/v1/prs/acme/app/1/deny/begin"},
-		"FinishDeny":         {http.MethodPost, "/v1/prs/acme/app/1/deny/finish"},
+		"CreateEnrollInvite":   {http.MethodPost, "/v1/enroll/invites"},
+		"RevokeKey":            {http.MethodPost, "/v1/keys/AQID/revoke"},
+		"BeginAddKey":          {http.MethodPost, "/v1/keys/add/begin"},
+		"ConfirmAddKey":        {http.MethodPost, "/v1/keys/add/confirm"},
+		"FinishAddKey":         {http.MethodPost, "/v1/keys/add/finish"},
+		"BeginDeny":            {http.MethodPost, "/v1/prs/acme/app/1/deny/begin"},
+		"FinishDeny":           {http.MethodPost, "/v1/prs/acme/app/1/deny/finish"},
+		"BeginRejectProposal":  {http.MethodPost, "/v1/proposals/prp_00000000000000000000000000000000/reject/begin"},
+		"FinishRejectProposal": {http.MethodPost, "/v1/proposals/prp_00000000000000000000000000000000/reject/finish"},
 	}
 	for name, req := range requests {
 		op, ok := table[name]

@@ -53,6 +53,15 @@ var (
 	// ErrDenyKeyWaiting wraps ErrInvalidState when the only keys the person could
 	// deny with are still in their waiting time.
 	ErrDenyKeyWaiting = fmt.Errorf("%w: the person's key is still waiting", ErrInvalidState)
+	// ErrRejectRestart wraps ErrInvalidState when this session has no begun reject
+	// of the proposal that can still be signed. The next step is always begin.
+	ErrRejectRestart = fmt.Errorf("%w: start the reject again", ErrInvalidState)
+	// ErrRejectKeyWaiting wraps ErrInvalidState when the only keys the person could
+	// reject with are still in their waiting time.
+	ErrRejectKeyWaiting = fmt.Errorf("%w: the person's key is still waiting", ErrInvalidState)
+	// ErrRejectOwnRemoval wraps ErrForbidden when the proposal revokes one of the
+	// person's own keys or takes them off the admin list.
+	ErrRejectOwnRemoval = fmt.Errorf("%w: another admin has to reject this change", ErrForbidden)
 	// ErrSyncedKeyNotAllowed and ErrKeyModelNotAllowed wrap ErrForbidden when
 	// the current policy refuses the kind of key being added.
 	ErrSyncedKeyNotAllowed = fmt.Errorf("%w: synced passkey is not allowed by the policy", ErrForbidden)

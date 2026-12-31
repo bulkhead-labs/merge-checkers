@@ -97,7 +97,7 @@ func (s *Service) BeginDeny(ctx context.Context, p Principal, params GetPRParams
 	if err != nil {
 		return apigen.DenyBeginResponse{}, mapRPError(err)
 	}
-	entry := denyEntry{personID: p.PersonID, action: action, expiresAt: time.Unix(action.Expires, 0).UTC()}
+	entry := pendingEntry[engine.DenyAction]{personID: p.PersonID, action: action, expiresAt: time.Unix(action.Expires, 0).UTC()}
 	s.denies.put(p.SessionID, entry, now)
 	return apigen.DenyBeginResponse{
 		DenyId: denyID,

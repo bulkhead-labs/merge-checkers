@@ -150,6 +150,8 @@ func TestS_55_2_SessionReadsStartsPrivilegedRefusalAndBothCredentials(t *testing
 		"FinishAddKey":          {http.MethodPost, "/v1/keys/add/finish"},
 		"BeginDeny":             {http.MethodPost, "/v1/prs/acme/app/1/deny/begin"},
 		"FinishDeny":            {http.MethodPost, "/v1/prs/acme/app/1/deny/finish"},
+		"BeginRejectProposal":   {http.MethodPost, "/v1/proposals/" + proposalID + "/reject/begin"},
+		"FinishRejectProposal":  {http.MethodPost, "/v1/proposals/" + proposalID + "/reject/finish"},
 		"ApproveReleaseRequest": {http.MethodPost, "/v1/release-requests/" + requestID + "/approve"},
 		"ApproveProposal":       {http.MethodPost, "/v1/proposals/" + proposalID + "/approve"},
 	}
@@ -200,6 +202,8 @@ func TestS_55_2_SessionReadsStartsPrivilegedRefusalAndBothCredentials(t *testing
 			"FinishAddKey":           {http.MethodPost, "/v1/keys/add/finish"},
 			"BeginDeny":              {http.MethodPost, "/v1/prs/acme/app/1/deny/begin"},
 			"FinishDeny":             {http.MethodPost, "/v1/prs/acme/app/1/deny/finish"},
+			"BeginRejectProposal":    {http.MethodPost, "/v1/proposals/" + proposalID + "/reject/begin"},
+			"FinishRejectProposal":   {http.MethodPost, "/v1/proposals/" + proposalID + "/reject/finish"},
 			"CreateReleaseRequest":   {http.MethodPost, "/v1/release-requests"},
 			"GetReleaseRequest":      {http.MethodGet, "/v1/release-requests/" + requestID},
 			"ApproveReleaseRequest":  {http.MethodPost, "/v1/release-requests/" + requestID + "/approve"},

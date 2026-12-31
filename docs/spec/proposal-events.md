@@ -182,9 +182,8 @@ closed as `500 chain_invalid`.
 
 ## `proposal.rejected`
 
-An admin said no with a key: the change never applies. Nothing appends this event
-in the product yet; the two API calls that do are #438. Everything that reads
-proposals already honours it.
+An admin said no with a key: the change never applies. `finishRejectProposal`
+appends it ([`api.md`](api.md#rejecting-a-proposal)).
 
 - Subject: the proposal id.
 - Payload: exactly `{"action", "person_id", "assertion"}`. `action` is the whole
@@ -210,7 +209,8 @@ proposals already honours it.
   nonce). No other event is written, so the rules stay the same.
 - The event time must be at or before `expires` and at most 5 minutes before it.
 - **Which proposals:** a pending one that has not expired, or an approved one that
-  still waits for `applies_at`, also after `expires_at`.
+  still waits for `applies_at`, also after `expires_at`. The API also refuses one
+  whose base policy is out of date; the projector and the loader don't check that.
 - **Who:** anyone who may approve the change (`proposals.CheckApprover`), one
   person whatever `governance.admin_quorum` says, including who suggested or
   approved it. `proposals.CheckRejecter` then refuses a person who would block

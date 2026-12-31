@@ -330,9 +330,10 @@ rules as `mc dev`/`mc demo`). From a checkout, run it as `./bin/mc play ...`.
   current decision for the same head (including a base or policy change and a
   policy rollback A -> B -> A, which the gate answers through its read API). The starter-rules proposal is created by Setup
   and the AI review check proposal is created by `mc play` through the API, so
-  an expired or superseded AI proposal is rebuilt by `mc play` from the
-  current policy (there is nothing to start again in the UI; approve the new
-  one under Home -> Needs you). The state file is version 3.
+  an expired, superseded or rejected AI proposal is rebuilt by `mc play` from
+  the current policy (there is nothing to start again in the UI; approve the new
+  one under Home -> Needs you). One that is approved and still waiting is kept,
+  also past its expiry. The state file is version 3.
 - A playground with a saved state file from an older version (including the old
   `local/app` world) is refused before anything is written or started: stop it
   and run `./bin/mc play --name NAME --fresh`; nothing is deleted without `--fresh`.

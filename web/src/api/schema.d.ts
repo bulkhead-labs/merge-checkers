@@ -742,9 +742,10 @@ export interface paths {
          *     409 conflict.
          *
          *     An open proposal for the same action is returned, not replaced. An
-         *     approved one stays open until it applies, also after `expires_at`; one
-         *     without its approvals is replaced once it expires. A rejected, applied
-         *     or superseded proposal is closed, so the same action opens a new one.
+         *     approved one stays open, also after `expires_at`, until it applies, an
+         *     admin rejects it or another policy change supersedes it; one without its
+         *     approvals is replaced once it expires. A rejected, applied or superseded
+         *     proposal is closed, so the same action opens a new one.
          *     Replaying an `Idempotency-Key` returns its proposal in whatever state
          *     it is in, also when it was rejected: send a new key to suggest the
          *     change again.
@@ -831,6 +832,70 @@ export interface paths {
          *     assertion only; no bearer token is accepted.
          */
         post: operations["approveProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/proposals/{proposal_id}/reject/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start rejecting a proposal with a key
+         * @description Session-only, for a person who could approve this proposal, with a key
+         *     the base policy accepts now. One admin is enough, also one who suggested
+         *     or approved it. Returns the exact action and the options to sign it.
+         *     Nothing is recorded until finishRejectProposal. A proposal can be
+         *     rejected while it is pending and not expired, and while an approved one
+         *     waits for applies_at, also after expires_at. The step runs out after 5
+         *     minutes, and each call replaces the one that was open in this session.
+         *     Someone who isn't an admin of the base policy, or has no key it accepts,
+         *     is 403. So is an admin whose own key the proposal revokes or whom it
+         *     takes off the admin list, whichever key they use: another admin has to
+         *     reject it. A proposal that is applied, superseded, rejected, expired or
+         *     based on an old policy is 409 invalid_state, and so is a person whose
+         *     only accepted keys are still in their waiting time.
+         */
+        post: operations["beginRejectProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/proposals/{proposal_id}/reject/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject a proposal with a fresh WebAuthn assertion
+         * @description Session and fresh assertion only. The body is only the assertion over
+         *     the challenge from beginRejectProposal; the action is never
+         *     client-supplied. The begun reject belongs to this session and this
+         *     proposal and is used up by the first attempt, right or wrong. Everything
+         *     beginRejectProposal checks is checked again. A valid one records one
+         *     `credential.asserted` and one `proposal.rejected` in one transaction. The
+         *     proposal then never applies, the policy stays the same, and the same
+         *     action can be proposed again. No open reject (ran out, used, another
+         *     session or proposal, or a server restart) is 409 invalid_state: call
+         *     beginRejectProposal again. So is a proposal that closed or expired in the
+         *     meantime. A key that isn't the person's own or that the base policy
+         *     doesn't accept, a bad signature and a counter regression (which is
+         *     recorded) are 403. If the answer is lost, read getProposal.
+         */
+        post: operations["finishRejectProposal"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1543,7 +1608,27 @@ export interface components {
         KeyList: {
             items: components["schemas"]["CredentialSummary"][];
         };
-        /** @description A fresh WebAuthn assertion approving a stored release request or proposal, confirming a new key or denying a PR. */
+        /** @description Mirrors engine.RejectAction; exactly what a reject signs. */
+        RejectAction: {
+            /** @enum {string} */
+            action: "proposal.reject";
+            org: string;
+            proposal_id: string;
+            /** @description The digest of the exact change being rejected. */
+            proposal_digest: string;
+            nonce: string;
+            /** Format: int64 */
+            expires: number;
+        };
+        RejectBeginResponse: {
+            action: components["schemas"]["RejectAction"];
+            /** @description Plain text of the exact action being signed and of the change it rejects. */
+            display: string;
+            /** Format: date-time */
+            expires_at: string;
+            options: components["schemas"]["WebAuthnRequestOptions"];
+        };
+        /** @description A fresh WebAuthn assertion approving a stored release request or proposal, confirming a new key, denying a PR or rejecting a proposal. */
         AssertionApprovalRequest: {
             assertion: components["schemas"]["WebAuthnAssertion"];
         };
@@ -3168,6 +3253,78 @@ export interface operations {
         };
         responses: {
             /** @description The proposal after this approval. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    beginRejectProposal: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key (1..128 bytes), validated but not replayed; each call replaces the previous step. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The action to sign and the WebAuthn request options. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RejectBeginResponse"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    finishRejectProposal: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key (1..128 bytes), validated but not replayed; a begun reject works once. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssertionApprovalRequest"];
+            };
+        };
+        responses: {
+            /** @description The rejected proposal. */
             200: {
                 headers: {
                     [name: string]: unknown;

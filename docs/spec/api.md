@@ -2,8 +2,8 @@
 
 The REST API is served under `/v1`, defined first in `api/openapi.yaml`
 (OpenAPI 3.1) and generated with oapi-codegen v2.9.0. This document covers the
-full `/v1` contract (35 operations). All 35 are backed (#55, #54, #56,
-#58, #59, #125, #126 PR 1, #164, #195 PR2, #201 PR 2, #259 V6a, #359, #386): the ten read
+full `/v1` contract (37 operations). All 37 are backed (#55, #54, #56,
+#58, #59, #125, #126 PR 1, #164, #195 PR2, #201 PR 2, #259 V6a, #359, #386, #438): the ten read
 operations
 `streamEvents` (the SSE stream and its JSON page form), `listPRs`, `getPR`,
 `getPRContent`, `getDecision`, `getPolicy`, `listPeople`, `getProposalPolicy`,
@@ -16,9 +16,11 @@ four public enrollment operations (`beginEnrollGitHubLink`,
 `revokeKey`; the three session-only steps for adding another key to your own
 account (`beginAddKey`, `confirmAddKey`, `finishAddKey`); the two session-only steps for denying
 a pull request (`beginDeny`, `finishDeny`); the three release-request operations (`createReleaseRequest`,
-`getReleaseRequest`, `approveReleaseRequest`); and the five proposal
+`getReleaseRequest`, `approveReleaseRequest`); and the seven proposal
 operations (`createProposal`, `listProposals`, `getProposal`,
-`getProposalPolicy`, `approveProposal`). No operation returns `501 not_implemented`. Token issuance is host-only
+`getProposalPolicy`, `approveProposal`, and the session-only
+`beginRejectProposal` and `finishRejectProposal`). No operation returns
+`501 not_implemented`. Token issuance is host-only
 through `mc token`; there is no HTTP, MCP or UI token path.
 
 The MCP endpoint at `/mcp` is specified in [`mcp.md`](mcp.md). M6-B added no
@@ -297,6 +299,8 @@ tests cover both services and every exported service method.
 | `getProposal` | GET `/proposals/{proposal_id}` | read | `gate.read` | backed (#58) |
 | `getProposalPolicy` | GET `/proposals/{proposal_id}/policy` | read | `gate.read` | backed (#195 PR2) |
 | `approveProposal` | POST `/proposals/{proposal_id}/approve` | session + fresh assertion | none (key-signed) | backed (#58) |
+| `beginRejectProposal` | POST `/proposals/{proposal_id}/reject/begin` | session | `gate.read` + may approve it | backed (#438) |
+| `finishRejectProposal` | POST `/proposals/{proposal_id}/reject/finish` | session + fresh assertion | none (key-signed) | backed (#438) |
 
 `createProposal` picks the permission from the action type: `policy.change` ->
 `policy.propose`, `person.add` / `key.enroll` / `key.revoke` ->
@@ -305,11 +309,12 @@ action itself arrives with #200 PR 5). The `none (key-signed)` approval
 operations still require a browser session, a fresh WebAuthn assertion and
 the policy's key lists/admin quorum; a role never grants signing power.
 
-`approveReleaseRequest`, `approveProposal`, `confirmAddKey` and `finishDeny` carry
+`approveReleaseRequest`, `approveProposal`, `confirmAddKey`, `finishDeny` and
+`finishRejectProposal` carry
 `x-mc-fresh-assertion: true`; their body is only
 `AssertionApprovalRequest = {"assertion": WebAuthnAssertion}` over the
-server-computed digest, never a client-supplied action. Except for a deny, all other
-privileged acts go through creating a release request or proposal first.
+server-computed digest, never a client-supplied action. Except for a deny and a
+reject, all other privileged acts go through creating a release request or proposal first.
 
 ## Errors
 
@@ -326,11 +331,11 @@ string an agent can act on:
 | --- | --- | --- |
 | `unauthenticated` | 401 | missing, malformed, unknown, expired or revoked bearer token; missing, unknown, expired, ended or revoked-credential session; failed sign-in assertion; malformed, unknown, expired or consumed enrollment invite token or challenge/cookie; missing/malformed/tampered/expired/mismatched `__Host-mc_enroll` sign-in proof cookie on redeem or register, or cancelled/failed GitHub sign-in (fixed sign-in-failed message) |
 | `insufficient_scope` | 403 | valid token whose scope does not allow the operation or required permission, or a valid bearer on an operation that does not declare `bearer` (including session-only operations) |
-| `forbidden` | 403 | authenticated caller or valid assertion refused: missing session permission (from #231 PR 3), not an admin, wrong GitHub account or approved-person mismatch, backup-flag/AAGUID policy refusal, release initiator policy refusal, a deny by someone not on the release list or without an accepted key, missing/failed fresh assertion, origin/CSRF mismatch, a session on an operation that does not declare `session` |
+| `forbidden` | 403 | authenticated caller or valid assertion refused: missing session permission (from #231 PR 3), not an admin, wrong GitHub account or approved-person mismatch, backup-flag/AAGUID policy refusal, release initiator policy refusal, a deny by someone not on the release list or without an accepted key, a reject by someone who could not approve the proposal or whose own key or admin place it removes, missing/failed fresh assertion, origin/CSRF mismatch, a session on an operation that does not declare `session` |
 | `invalid_parameter` | 400 | malformed query, header, body or path parameter, including binder errors, both cookie and bearer, malformed/duplicate session cookie, malformed sign-in body/assertion fields, bad limits/patterns |
 | `invalid_cursor` | 400 | malformed or out-of-range cursor |
 | `not_found` | 404 | no such operation or resource (another org's resource is 404) |
-| `invalid_state` | 409 | resource exists but its state refuses the act: expired/superseded/redeemed invite, request or proposal closed, decision not held or denied, stale base policy hash, expired `key.enroll` action, current policy hash on `policy.change`, new policy governance admin that is not an existing admin person, invitation for a proposal that is not a verified applied `key.enroll` or `person.add` (with signed `first_key: true`) proposal, a `person.add` without `first_key`, a `person.add` invite under a current policy that no longer uses one approval round, a target who already enrolled a key (including a revoked one), an unlinked `key.enroll` target with no applied `person.add` approved login, already authorized invite, revocation of an already revoked credential, no open step for adding a key in this session (never begun, run out, used, or its approval used or changed), a session key still in its waiting time, no begun deny for this PR in this session, a deny by a person whose deny of the PR still stands or who has signed 64 denies for the commit that no release has overruled, or a deny by a person whose accepted keys are all still waiting |
+| `invalid_state` | 409 | resource exists but its state refuses the act: expired/superseded/redeemed invite, request or proposal closed, decision not held or denied, stale base policy hash, expired `key.enroll` action, current policy hash on `policy.change`, new policy governance admin that is not an existing admin person, invitation for a proposal that is not a verified applied `key.enroll` or `person.add` (with signed `first_key: true`) proposal, a `person.add` without `first_key`, a `person.add` invite under a current policy that no longer uses one approval round, a target who already enrolled a key (including a revoked one), an unlinked `key.enroll` target with no applied `person.add` approved login, already authorized invite, revocation of an already revoked credential, no open step for adding a key in this session (never begun, run out, used, or its approval used or changed), a session key still in its waiting time, no begun deny for this PR in this session, a deny by a person whose deny of the PR still stands or who has signed 64 denies for the commit that no release has overruled, a deny or a reject by a person whose accepted keys are all still waiting, no begun reject for this proposal in this session, or a reject of a proposal that is closed, expired or based on an old policy |
 | `conflict` | 409 | duplicate, race, replay or idempotency conflict: nonce reuse, credential already enrolled, consumed/used registration challenge, duplicate `person.add` GitHub login (linked or waiting, ignoring case), a `person.add` first-key invite registering after a key already exists, same `Idempotency-Key` with a different body |
 | `method_not_allowed` | 405 | path exists, method does not (`Allow` lists every method declared for the path) |
 | `not_acceptable` | 406 | `Accept` allows neither `text/event-stream` nor `application/json` |
@@ -519,9 +524,9 @@ proposal approval records one `proposal.approved` event (and one adjacent
 `Session = {org, person, expires_at}`;
 `Person = {person_id, github_login, github_id|null, roles:[admin|member]}`;
 `PersonSummary = {person_id, github_login}`. `x-mc-fresh-assertion` stays on
-`approveReleaseRequest`, `approveProposal`, `confirmAddKey` and `finishDeny` as session-only
-table entries; all verify the fresh assertion over the server-computed digest
-(#56, #58, #359, #386).
+`approveReleaseRequest`, `approveProposal`, `confirmAddKey`, `finishDeny` and
+`finishRejectProposal` as session-only table entries; all verify the fresh
+assertion over the server-computed digest (#56, #58, #359, #386, #438).
 
 ### Enrollment
 
@@ -1004,7 +1009,7 @@ approvals:[Approval], rejection?: Approval, quorum: QuorumState, approve_url,
 effect, policy_diff?}`; `ProposalSummary` carries the same list fields without
 `approvals` and without `policy_diff`. `rejection` is present exactly when
 `status` is `rejected`: who rejected the change, with which key, when, and the
-`proposal.rejected` event's seq. No call rejects a change yet (#438). `effect` (required on both) is
+`proposal.rejected` event's seq ([Rejecting a proposal](#rejecting-a-proposal)). `effect` (required on both) is
 `{kind: loosening|tightening|neutral, egress, waits, delay_seconds}` computed
 by `internal/policydiff.Classify` against the signed base policy; `waits` and
 `delay_seconds` come only from the signed `applies_at - created_at` in whole
@@ -1165,6 +1170,42 @@ specified in [`proposal-events.md`](proposal-events.md).
   rows or orgs. The optional `Idempotency-Key` header is validated (1..128
   bytes) but approvals are not replayed: nonce replay is `409 conflict`.
   Returns the updated `Proposal`.
+
+### Rejecting a proposal
+
+Both operations are backed (#438), need a session and an exact `Origin`, and
+return `Cache-Control: no-store`. An `Idempotency-Key` is only checked for its
+format. There is no MCP tool for them.
+
+- `POST /v1/proposals/{proposal_id}/reject/begin` (`beginRejectProposal`, no
+  body) — returns `200 {action, display, expires_at, options:
+  WebAuthnRequestOptions}` and writes nothing. `RejectAction` mirrors
+  `engine.RejectAction`: `action` (`proposal.reject`), `org`, `proposal_id`,
+  `proposal_digest`, `nonce`, `expires`. `display` is that action in words,
+  followed by the change it rejects. `options.challenge` is the action's digest and
+  `options.allow_credential_ids` the caller's keys that may sign. It lasts 5
+  minutes and replaces a reject begun earlier in this session.
+- `POST /v1/proposals/{proposal_id}/reject/finish` (`finishRejectProposal`,
+  `{assertion}`) — returns `200 Proposal` with `status: rejected` and
+  `rejection`. Everything begin checked is checked again. In one transaction it
+  appends one `credential.asserted` (purpose `reject`, action the proposal id) and
+  one [`proposal.rejected`](proposal-events.md#proposalrejected), or keeps nothing.
+  The one exception is a counter regression, which is recorded and is `403
+  forbidden`. The first well-formed attempt uses up the begun reject, right or
+  wrong.
+
+One person who could approve the proposal is enough, whatever `admin_quorum`
+says, also when they suggested or approved it. A pending proposal can be rejected
+until `expires_at`, an approved one until it applies.
+
+| Answer | When |
+| --- | --- |
+| `403 forbidden` | not an admin of the base policy, no key it accepts, or a wrong key or signature |
+| `403 forbidden`, "another admin has to reject it" | the proposal revokes one of the caller's own keys or takes them off the admin list, whichever key they use |
+| `404 not_found` | no such proposal in this org |
+| `409 invalid_state` | applied, superseded, rejected, expired, or based on an old policy, or the only accepted keys are still waiting |
+| `409 invalid_state`, "Start again." | finish without a begun reject for this proposal in this session: it ran out, was used, or was lost in a restart |
+| `500 chain_invalid` | the proposal or a key can't be verified |
 
 ## Read endpoints
 
@@ -1500,11 +1541,12 @@ paths.
   500/network failures without leaking secrets. The operation count at that PR
   was 24 operations / 24 backed / 0 stubs; it is now 26 operations / 26
   backed / 0 stubs after #164 added `explainHold` and `runDoctor`, and it is
-  now 35 operations / 35 backed / 0 stubs after #195 PR2 added
+  now 37 operations / 37 backed / 0 stubs after #195 PR2 added
   `getProposalPolicy`, #259 V6a added `getSetupStatus` and
   `inspectEnrollInvite`, #201 PR 2 added `listPeople`, #359 added
-  `beginAddKey`, `confirmAddKey` and `finishAddKey`, and #386 added `beginDeny`
-  and `finishDeny`.
+  `beginAddKey`, `confirmAddKey` and `finishAddKey`, #386 added `beginDeny`
+  and `finishDeny`, and #438 added `beginRejectProposal` and
+  `finishRejectProposal`.
 - The UI `/posture` view reads `getPolicy` for policy-derived posture
   (gated repositories, checks and model/vendor mapping, thresholds, class
   paths, raw release/governance values, sorted model cards) and `runDoctor`

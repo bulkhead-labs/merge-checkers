@@ -123,8 +123,25 @@ Policy, people and keys should change only through a proposal that admins read i
 
 ### Rejecting a change
 
-- **Not reachable yet:** the log, every reader and the screens know a rejected
-  change, but no call or button can reject one.
+- **Two calls, no button yet:** `beginRejectProposal` checks the person, their
+  keys and the change, and returns the text and digest to sign. It writes nothing.
+  `finishRejectProposal` takes only the signature, checks everything again under
+  the org head lock, and writes `credential.asserted` and `proposal.rejected` in
+  one transaction, or nothing. A key counter that went backwards is the one
+  refusal that is recorded. Both need a browser session; no token or MCP tool can
+  reject.
+- The begun reject lives in the app's memory for 5 minutes, one per session, so a
+  restart loses it and the person starts again. The first attempt uses it up. A
+  person keeps at most 16 over all their sessions; one more drops their own
+  oldest. It is the same store as for denies (`pendingStore`), with separate
+  entries.
+- **At the same time as something else:** approvals, the sweep and rejects all
+  take the org head lock first, so the first one wins and the other sees what it
+  did. A final approval that applies the change beats a later reject. One that
+  leaves it waiting doesn't.
+- A change whose base policy is out of date can't be rejected (`409
+  invalid_state`), because it can't apply any more. The two calls check that; the
+  event itself doesn't.
 - One admin's signature closes a pending change, or an approved one that still
   waits for its time. It never applies, the rules stay the same, and the same
   change can be suggested again as a new proposal.
@@ -246,7 +263,7 @@ Policy, people and keys should change only through a proposal that admins read i
 
 ## Not built yet
 
-- The API calls (#438) and the button (#379) that reject a change.
+- The button that rejects a change (#379). Today a reject takes the two API calls.
 - An optional waiting period for changes that loosen the gate, and cancelling a proposal (#240).
 - Telling every admin about a proposal (#168).
 - Price, limits and capability of added or removed model endpoints in the diff, and warnings for the remaining invisible characters (#254).

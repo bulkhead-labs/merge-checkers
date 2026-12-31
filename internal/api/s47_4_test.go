@@ -41,6 +41,7 @@ func TestS_47_4_CredentialTableRefusesScopedTokensOnPrivilegedOperations(t *test
 		"ApproveProposal":       true,
 		"ConfirmAddKey":         true,
 		"FinishDeny":            true,
+		"FinishRejectProposal":  true,
 	}
 	for i := 0; i < iface.NumMethod(); i++ {
 		name := iface.Method(i).Name

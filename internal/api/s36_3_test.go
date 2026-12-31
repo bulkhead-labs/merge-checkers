@@ -276,6 +276,22 @@ func TestS_36_3_EveryServiceMethodChecksPrincipalAndScope(t *testing.T) {
 				return err
 			},
 		},
+		"BeginRejectProposal": {
+			sessionOnly: true,
+			sessionErr:  api.ErrNotFound,
+			call: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.BeginRejectProposal(ctx, p, "prp_"+strings.Repeat("0", 32))
+				return err
+			},
+		},
+		"FinishRejectProposal": {
+			sessionOnly: true,
+			sessionErr:  api.ErrInvalidParameter,
+			call: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.FinishRejectProposal(ctx, p, "prp_"+strings.Repeat("0", 32), facts.ReleaseAssertion{})
+				return err
+			},
+		},
 		"FinishAddKey": {
 			sessionOnly: true,
 			sessionErr:  api.ErrInvalidState,
@@ -365,8 +381,8 @@ func TestS_36_3_StaticReadOnlySurface(t *testing.T) {
 
 	forbidden := regexp.MustCompile(`(?i)(token|setting)`)
 	rt := reflect.TypeOf(&api.Service{})
-	if rt.NumMethod() != 28 {
-		t.Errorf("Service has %d exported methods, want reads/sessions/keys/policy plus release requests, proposals, enrollment invites, adding a key, denying a PR, explain_hold and run_doctor", rt.NumMethod())
+	if rt.NumMethod() != 30 {
+		t.Errorf("Service has %d exported methods, want reads/sessions/keys/policy plus release requests, proposals, enrollment invites, adding a key, denying a PR, rejecting a proposal, explain_hold and run_doctor", rt.NumMethod())
 	}
 	for i := 0; i < rt.NumMethod(); i++ {
 		if forbidden.MatchString(rt.Method(i).Name) {

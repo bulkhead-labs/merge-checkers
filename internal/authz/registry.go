@@ -10,21 +10,22 @@ import "fmt"
 // against api.OperationScopes() and api/openapi.yaml.
 var operationPermissions = map[string]Permission{
 	// Current /v1 read operations.
-	"streamEvents":      PermissionAuditRead,
-	"listPRs":           PermissionGateRead,
-	"getPR":             PermissionGateRead,
-	"getPRContent":      PermissionCodeRead,
-	"getDecision":       PermissionGateRead,
-	"getPolicy":         PermissionGateRead,
-	"explainHold":       PermissionGateRead,
-	"runDoctor":         PermissionGateRead,
-	"listKeys":          PermissionGateRead,
-	"listPeople":        PermissionGateRead,
-	"getReleaseRequest": PermissionGateRead,
-	"listProposals":     PermissionGateRead,
-	"getProposal":       PermissionGateRead,
-	"getProposalPolicy": PermissionGateRead,
-	"beginDeny":         PermissionGateRead, // writes nothing; the release list decides who may deny
+	"streamEvents":        PermissionAuditRead,
+	"listPRs":             PermissionGateRead,
+	"getPR":               PermissionGateRead,
+	"getPRContent":        PermissionCodeRead,
+	"getDecision":         PermissionGateRead,
+	"getPolicy":           PermissionGateRead,
+	"explainHold":         PermissionGateRead,
+	"runDoctor":           PermissionGateRead,
+	"listKeys":            PermissionGateRead,
+	"listPeople":          PermissionGateRead,
+	"getReleaseRequest":   PermissionGateRead,
+	"listProposals":       PermissionGateRead,
+	"getProposal":         PermissionGateRead,
+	"getProposalPolicy":   PermissionGateRead,
+	"beginDeny":           PermissionGateRead, // writes nothing; the release list decides who may deny
+	"beginRejectProposal": PermissionGateRead, // writes nothing; the base policy's admins decide who may reject
 
 	// Current /v1 propose-start operations.
 	"createReleaseRequest": PermissionReleaseRequest,
@@ -52,6 +53,7 @@ var operationPermissions = map[string]Permission{
 	"approveReleaseRequest": PermissionNone,
 	"approveProposal":       PermissionNone,
 	"finishDeny":            PermissionNone,
+	"finishRejectProposal":  PermissionNone,
 	"confirmAddKey":         PermissionNone,
 	"finishAddKey":          PermissionNone,
 
