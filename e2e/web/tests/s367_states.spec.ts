@@ -189,19 +189,24 @@ async function openChange(page: Page, kind: Kind, first: State): Promise<(next: 
   };
 }
 
+const DIALOG_ITSELF = "the dialog itself";
+
 /** What Tab stops at, by its text, until one comes round again. */
 async function tabStops(page: Page): Promise<string[]> {
   const stops: string[] = [];
   for (let i = 0; i < 40; i++) {
     await page.keyboard.press("Tab");
-    const stop = await page.evaluate(() => {
+    const stop = await page.evaluate((dialogItself) => {
       const el = document.activeElement;
       if (!el || el === document.body || el === document.documentElement) {
         return ""; // The browser's own controls are outside the page.
       }
+      if (el.matches("dialog[open]")) {
+        return dialogItself;
+      }
       const behind = document.querySelector("dialog[open]") && !el.closest("dialog");
       return `${behind ? "behind the dialog: " : ""}${(el.textContent ?? "").trim()}`;
-    });
+    }, DIALOG_ITSELF);
     if (stops.includes(stop)) {
       break;
     }
@@ -234,6 +239,8 @@ test("S-367-2 every kind of change in every state, by keyboard and at both width
         "Exactly what your key signs",
         "Cancel",
         "Approve with your key",
+        // WebKit also stops at any open <dialog>, before its first control: here, once Tab comes round.
+        ...(browser.browserType().name() === "webkit" ? [DIALOG_ITSELF] : []),
       ]);
       await page.keyboard.press("Escape");
       await expect(dialog).toHaveCount(0);
