@@ -579,9 +579,8 @@ func (s *Service) GetPR(ctx context.Context, p Principal, params GetPRParams) (a
 		}
 	}
 
-	var policyHash string
 	hasPolicy := false
-	_, policyHash, err = facts.LatestPolicy(ctx, tx, p.Org)
+	policy, policyHash, err := facts.LatestPolicy(ctx, tx, p.Org)
 	switch {
 	case err == nil:
 		hasPolicy = true
@@ -592,7 +591,8 @@ func (s *Service) GetPR(ctx context.Context, p Principal, params GetPRParams) (a
 		return apigen.PRDetail{}, err
 	}
 
-	views, err := newDenyViews(ctx, tx, p.Org, s.now())
+	now := s.now().UTC().Truncate(time.Microsecond)
+	views, err := newDenyViews(ctx, tx, p.Org, now)
 	if err != nil {
 		return apigen.PRDetail{}, err
 	}
@@ -603,6 +603,13 @@ func (s *Service) GetPR(ctx context.Context, p Principal, params GetPRParams) (a
 	denies, err := views.commit(ctx, denyKey)
 	if err != nil {
 		return apigen.PRDetail{}, err
+	}
+	// Without a policy nobody may deny, and there is nothing to say why.
+	var viewer *apigen.ViewerDeny
+	if hasPolicy {
+		if viewer, err = viewerDeny(ctx, tx, p, params, views, policy, policyHash, now); err != nil {
+			return apigen.PRDetail{}, err
+		}
 	}
 
 	current := hasSnap && hasDecision && hasPolicy &&
@@ -615,6 +622,8 @@ func (s *Service) GetPR(ctx context.Context, p Principal, params GetPRParams) (a
 		Current: current,
 		Denies:  denies,
 		History: make([]apigen.DecisionSummary, 0),
+
+		ViewerDeny: viewer,
 	}
 	if hasSnap {
 		detail.Snapshot = &apigen.PRSnapshotSummary{

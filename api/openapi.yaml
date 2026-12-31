@@ -337,11 +337,13 @@ paths:
         doesn't know about merges, and a deny undoes none. The step runs out
         after 5 minutes, and each call replaces the one that was open in this
         session. Someone not on the list, or without a key the rules accept, is
-        403. 409 invalid_state means that the person's key is still in its
-        waiting time, that they already denied this PR and no release has
-        overruled that on its latest commit, that they signed 64 denies for this
-        commit that no release has overruled, or that the gate hasn't stored the
-        PR's base branch yet. Other people's denies never cause a 409.
+        403. 409 invalid_state means that every key they could deny with is
+        still in its waiting time, that their own deny of this PR still stands
+        for its latest commit, that at least 64 of their denies for this commit
+        from other PRs still stand, or that the gate hasn't stored the PR's base
+        branch yet. A deny stands while no counted release overrules it on the
+        decision for the PR's latest commit, base and policy. The problem's
+        `detail` says which of these it was. Other people's denies never cause a 409.
       security:
         - session: []
       parameters:
@@ -414,7 +416,8 @@ paths:
         has had or gets, so a push since beginDeny doesn't matter. No open deny
         (ran out, used, another session or PR, or a server restart) is 409
         invalid_state: call beginDeny again. So is a deny that would now be a
-        repeat. A policy change since beginDeny is 409 conflict. A key that
+        repeat or pass the limit of 64. A policy change since beginDeny is 409
+        conflict. The problem's `detail` says which of these it was. A key that
         isn't the person's own or that the rules don't accept, a bad signature
         and a counter regression (which is recorded) are 403. If the answer is
         lost, read getPR to see whether `deny_id` was recorded.
@@ -2108,6 +2111,7 @@ components:
         - deny_id
         - action
         - display
+        - needed
         - expires_at
         - options
       properties:
@@ -2120,6 +2124,14 @@ components:
         display:
           type: string
           description: Plain text of the exact action being signed.
+        needed:
+          type: integer
+          minimum: 1
+          description: |
+            How many different people in all must deny the PR's latest commit to
+            stop it: the number in the policy that the action names,
+            or a lower one that a deny still standing on the commit carries. Not
+            part of what is signed.
         expires_at:
           type: string
           format: date-time
@@ -2635,6 +2647,7 @@ components:
         - history
         - history_truncated
         - denies
+        - viewer_deny
       properties:
         owner:
           type: string
@@ -2670,6 +2683,58 @@ components:
             PR has no decision, for example a second PR on a denied commit.
           allOf:
             - $ref: '#/components/schemas/DenyView'
+        viewer_deny:
+          description: |
+            Null for a bearer token, for a PR without a snapshot and when the
+            gate has no policy.
+          anyOf:
+            - $ref: '#/components/schemas/ViewerDeny'
+            - type: 'null'
+    ViewerDeny:
+      type: object
+      description: |
+        Whether the signed-in person could deny this PR now. A hint only:
+        beginDeny makes the same checks again and still decides. It says nothing
+        about whether the PR has merged.
+      required:
+        - state
+      properties:
+        state:
+          type: string
+          description: |
+            The first match wins, in the order beginDeny checks:
+            `not_on_release_list` - the policy does not list them as an approver;
+            `key_waiting` - no key works yet and at least one that the policy
+            accepts only has to wait for its `usable_after`;
+            `key_refused` - they have no key that the policy accepts;
+            `already_denied` - their own deny of this PR still stands for its
+            latest commit;
+            `deny_limit` - at least 64 of their denies for this commit from other
+            PRs still stand;
+            `no_base_branch` - the gate hasn't stored the PR's base branch;
+            `can_deny` - none of these.
+          enum:
+            - can_deny
+            - not_on_release_list
+            - key_refused
+            - key_waiting
+            - already_denied
+            - deny_limit
+            - no_base_branch
+          x-enum-varnames:
+            - ViewerDenyCanDeny
+            - ViewerDenyNotOnReleaseList
+            - ViewerDenyKeyRefused
+            - ViewerDenyKeyWaiting
+            - ViewerDenyAlreadyDenied
+            - ViewerDenyDenyLimit
+            - ViewerDenyNoBaseBranch
+        key_usable_at:
+          type: string
+          format: date-time
+          description: |
+            Present only with `key_waiting`: the earliest `usable_after` of the
+            person's keys that the policy accepts.
     ExplainHoldReason:
       type: object
       description: One policy check's effective verdict and weight for the decision.

@@ -908,6 +908,39 @@ func (e VerdictSummaryKind) Valid() bool {
 	}
 }
 
+// Defines values for ViewerDenyState.
+const (
+	ViewerDenyAlreadyDenied    ViewerDenyState = "already_denied"
+	ViewerDenyCanDeny          ViewerDenyState = "can_deny"
+	ViewerDenyDenyLimit        ViewerDenyState = "deny_limit"
+	ViewerDenyKeyRefused       ViewerDenyState = "key_refused"
+	ViewerDenyKeyWaiting       ViewerDenyState = "key_waiting"
+	ViewerDenyNoBaseBranch     ViewerDenyState = "no_base_branch"
+	ViewerDenyNotOnReleaseList ViewerDenyState = "not_on_release_list"
+)
+
+// Valid indicates whether the value is a known member of the ViewerDenyState enum.
+func (e ViewerDenyState) Valid() bool {
+	switch e {
+	case ViewerDenyAlreadyDenied:
+		return true
+	case ViewerDenyCanDeny:
+		return true
+	case ViewerDenyDenyLimit:
+		return true
+	case ViewerDenyKeyRefused:
+		return true
+	case ViewerDenyKeyWaiting:
+		return true
+	case ViewerDenyNoBaseBranch:
+		return true
+	case ViewerDenyNotOnReleaseList:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WebAuthnAttestationTransports.
 const (
 	WebAuthnAttestationTransportsBle      WebAuthnAttestationTransports = "ble"
@@ -1418,6 +1451,12 @@ type DenyBeginResponse struct {
 	Display   string    `json:"display"`
 	ExpiresAt time.Time `json:"expires_at"`
 
+	// Needed How many different people in all must deny the PR's latest commit to
+	// stop it: the number in the policy that the action names,
+	// or a lower one that a deny still standing on the commit carries. Not
+	// part of what is signed.
+	Needed int `json:"needed"`
+
 	// Options Request options the UI maps to navigator.credentials.get.
 	Options WebAuthnRequestOptions `json:"options"`
 }
@@ -1900,6 +1939,10 @@ type PRDetail struct {
 	Owner            string             `json:"owner"`
 	Repo             string             `json:"repo"`
 	Snapshot         *PRSnapshotSummary `json:"snapshot"`
+
+	// ViewerDeny Null for a bearer token, for a PR without a snapshot and when the
+	// gate has no policy.
+	ViewerDeny *ViewerDeny `json:"viewer_deny"`
 }
 
 // PRInputSummary defines model for PRInputSummary.
@@ -2862,6 +2905,41 @@ type VerdictSummary struct {
 
 // VerdictSummaryKind defines model for VerdictSummary.Kind.
 type VerdictSummaryKind string
+
+// ViewerDeny Whether the signed-in person could deny this PR now. A hint only:
+// beginDeny makes the same checks again and still decides. It says nothing
+// about whether the PR has merged.
+type ViewerDeny struct {
+	// KeyUsableAt Present only with `key_waiting`: the earliest `usable_after` of the
+	// person's keys that the policy accepts.
+	KeyUsableAt *time.Time `json:"key_usable_at,omitempty"`
+
+	// State The first match wins, in the order beginDeny checks:
+	// `not_on_release_list` - the policy does not list them as an approver;
+	// `key_waiting` - no key works yet and at least one that the policy
+	// accepts only has to wait for its `usable_after`;
+	// `key_refused` - they have no key that the policy accepts;
+	// `already_denied` - their own deny of this PR still stands for its
+	// latest commit;
+	// `deny_limit` - at least 64 of their denies for this commit from other
+	// PRs still stand;
+	// `no_base_branch` - the gate hasn't stored the PR's base branch;
+	// `can_deny` - none of these.
+	State ViewerDenyState `json:"state"`
+}
+
+// ViewerDenyState The first match wins, in the order beginDeny checks:
+// `not_on_release_list` - the policy does not list them as an approver;
+// `key_waiting` - no key works yet and at least one that the policy
+// accepts only has to wait for its `usable_after`;
+// `key_refused` - they have no key that the policy accepts;
+// `already_denied` - their own deny of this PR still stands for its
+// latest commit;
+// `deny_limit` - at least 64 of their denies for this commit from other
+// PRs still stand;
+// `no_base_branch` - the gate hasn't stored the PR's base branch;
+// `can_deny` - none of these.
+type ViewerDenyState string
 
 // WebAuthnAssertion A WebAuthn assertion; binary fields are unpadded base64url.
 type WebAuthnAssertion struct {
@@ -4242,11 +4320,13 @@ type ClientInterface interface {
 	// doesn't know about merges, and a deny undoes none. The step runs out
 	// after 5 minutes, and each call replaces the one that was open in this
 	// session. Someone not on the list, or without a key the rules accept, is
-	// 403. 409 invalid_state means that the person's key is still in its
-	// waiting time, that they already denied this PR and no release has
-	// overruled that on its latest commit, that they signed 64 denies for this
-	// commit that no release has overruled, or that the gate hasn't stored the
-	// PR's base branch yet. Other people's denies never cause a 409.
+	// 403. 409 invalid_state means that every key they could deny with is
+	// still in its waiting time, that their own deny of this PR still stands
+	// for its latest commit, that at least 64 of their denies for this commit
+	// from other PRs still stand, or that the gate hasn't stored the PR's base
+	// branch yet. A deny stands while no counted release overrules it on the
+	// decision for the PR's latest commit, base and policy. The problem's
+	// `detail` says which of these it was. Other people's denies never cause a 409.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -4263,11 +4343,13 @@ type ClientInterface interface {
 	// doesn't know about merges, and a deny undoes none. The step runs out
 	// after 5 minutes, and each call replaces the one that was open in this
 	// session. Someone not on the list, or without a key the rules accept, is
-	// 403. 409 invalid_state means that the person's key is still in its
-	// waiting time, that they already denied this PR and no release has
-	// overruled that on its latest commit, that they signed 64 denies for this
-	// commit that no release has overruled, or that the gate hasn't stored the
-	// PR's base branch yet. Other people's denies never cause a 409.
+	// 403. 409 invalid_state means that every key they could deny with is
+	// still in its waiting time, that their own deny of this PR still stands
+	// for its latest commit, that at least 64 of their denies for this commit
+	// from other PRs still stand, or that the gate hasn't stored the PR's base
+	// branch yet. A deny stands while no counted release overrules it on the
+	// decision for the PR's latest commit, base and policy. The problem's
+	// `detail` says which of these it was. Other people's denies never cause a 409.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -4285,7 +4367,8 @@ type ClientInterface interface {
 	// has had or gets, so a push since beginDeny doesn't matter. No open deny
 	// (ran out, used, another session or PR, or a server restart) is 409
 	// invalid_state: call beginDeny again. So is a deny that would now be a
-	// repeat. A policy change since beginDeny is 409 conflict. A key that
+	// repeat or pass the limit of 64. A policy change since beginDeny is 409
+	// conflict. The problem's `detail` says which of these it was. A key that
 	// isn't the person's own or that the rules don't accept, a bad signature
 	// and a counter regression (which is recorded) are 403. If the answer is
 	// lost, read getPR to see whether `deny_id` was recorded.
@@ -4306,7 +4389,8 @@ type ClientInterface interface {
 	// has had or gets, so a push since beginDeny doesn't matter. No open deny
 	// (ran out, used, another session or PR, or a server restart) is 409
 	// invalid_state: call beginDeny again. So is a deny that would now be a
-	// repeat. A policy change since beginDeny is 409 conflict. A key that
+	// repeat or pass the limit of 64. A policy change since beginDeny is 409
+	// conflict. The problem's `detail` says which of these it was. A key that
 	// isn't the person's own or that the rules don't accept, a bad signature
 	// and a counter regression (which is recorded) are 403. If the answer is
 	// lost, read getPR to see whether `deny_id` was recorded.
@@ -5474,11 +5558,13 @@ func (c *Client) GetPRContent(ctx context.Context, owner string, repo string, nu
 // doesn't know about merges, and a deny undoes none. The step runs out
 // after 5 minutes, and each call replaces the one that was open in this
 // session. Someone not on the list, or without a key the rules accept, is
-// 403. 409 invalid_state means that the person's key is still in its
-// waiting time, that they already denied this PR and no release has
-// overruled that on its latest commit, that they signed 64 denies for this
-// commit that no release has overruled, or that the gate hasn't stored the
-// PR's base branch yet. Other people's denies never cause a 409.
+// 403. 409 invalid_state means that every key they could deny with is
+// still in its waiting time, that their own deny of this PR still stands
+// for its latest commit, that at least 64 of their denies for this commit
+// from other PRs still stand, or that the gate hasn't stored the PR's base
+// branch yet. A deny stands while no counted release overrules it on the
+// decision for the PR's latest commit, base and policy. The problem's
+// `detail` says which of these it was. Other people's denies never cause a 409.
 //
 // Takes any type of body and a specified content type.
 //
@@ -5505,11 +5591,13 @@ func (c *Client) BeginDenyWithBody(ctx context.Context, owner string, repo strin
 // doesn't know about merges, and a deny undoes none. The step runs out
 // after 5 minutes, and each call replaces the one that was open in this
 // session. Someone not on the list, or without a key the rules accept, is
-// 403. 409 invalid_state means that the person's key is still in its
-// waiting time, that they already denied this PR and no release has
-// overruled that on its latest commit, that they signed 64 denies for this
-// commit that no release has overruled, or that the gate hasn't stored the
-// PR's base branch yet. Other people's denies never cause a 409.
+// 403. 409 invalid_state means that every key they could deny with is
+// still in its waiting time, that their own deny of this PR still stands
+// for its latest commit, that at least 64 of their denies for this commit
+// from other PRs still stand, or that the gate hasn't stored the PR's base
+// branch yet. A deny stands while no counted release overrules it on the
+// decision for the PR's latest commit, base and policy. The problem's
+// `detail` says which of these it was. Other people's denies never cause a 409.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -5537,7 +5625,8 @@ func (c *Client) BeginDeny(ctx context.Context, owner string, repo string, numbe
 // has had or gets, so a push since beginDeny doesn't matter. No open deny
 // (ran out, used, another session or PR, or a server restart) is 409
 // invalid_state: call beginDeny again. So is a deny that would now be a
-// repeat. A policy change since beginDeny is 409 conflict. A key that
+// repeat or pass the limit of 64. A policy change since beginDeny is 409
+// conflict. The problem's `detail` says which of these it was. A key that
 // isn't the person's own or that the rules don't accept, a bad signature
 // and a counter regression (which is recorded) are 403. If the answer is
 // lost, read getPR to see whether `deny_id` was recorded.
@@ -5568,7 +5657,8 @@ func (c *Client) FinishDenyWithBody(ctx context.Context, owner string, repo stri
 // has had or gets, so a push since beginDeny doesn't matter. No open deny
 // (ran out, used, another session or PR, or a server restart) is 409
 // invalid_state: call beginDeny again. So is a deny that would now be a
-// repeat. A policy change since beginDeny is 409 conflict. A key that
+// repeat or pass the limit of 64. A policy change since beginDeny is 409
+// conflict. The problem's `detail` says which of these it was. A key that
 // isn't the person's own or that the rules don't accept, a bad signature
 // and a counter regression (which is recorded) are 403. If the answer is
 // lost, read getPR to see whether `deny_id` was recorded.
@@ -8435,11 +8525,13 @@ type ClientWithResponsesInterface interface {
 	// doesn't know about merges, and a deny undoes none. The step runs out
 	// after 5 minutes, and each call replaces the one that was open in this
 	// session. Someone not on the list, or without a key the rules accept, is
-	// 403. 409 invalid_state means that the person's key is still in its
-	// waiting time, that they already denied this PR and no release has
-	// overruled that on its latest commit, that they signed 64 denies for this
-	// commit that no release has overruled, or that the gate hasn't stored the
-	// PR's base branch yet. Other people's denies never cause a 409.
+	// 403. 409 invalid_state means that every key they could deny with is
+	// still in its waiting time, that their own deny of this PR still stands
+	// for its latest commit, that at least 64 of their denies for this commit
+	// from other PRs still stand, or that the gate hasn't stored the PR's base
+	// branch yet. A deny stands while no counted release overrules it on the
+	// decision for the PR's latest commit, base and policy. The problem's
+	// `detail` says which of these it was. Other people's denies never cause a 409.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -8456,11 +8548,13 @@ type ClientWithResponsesInterface interface {
 	// doesn't know about merges, and a deny undoes none. The step runs out
 	// after 5 minutes, and each call replaces the one that was open in this
 	// session. Someone not on the list, or without a key the rules accept, is
-	// 403. 409 invalid_state means that the person's key is still in its
-	// waiting time, that they already denied this PR and no release has
-	// overruled that on its latest commit, that they signed 64 denies for this
-	// commit that no release has overruled, or that the gate hasn't stored the
-	// PR's base branch yet. Other people's denies never cause a 409.
+	// 403. 409 invalid_state means that every key they could deny with is
+	// still in its waiting time, that their own deny of this PR still stands
+	// for its latest commit, that at least 64 of their denies for this commit
+	// from other PRs still stand, or that the gate hasn't stored the PR's base
+	// branch yet. A deny stands while no counted release overrules it on the
+	// decision for the PR's latest commit, base and policy. The problem's
+	// `detail` says which of these it was. Other people's denies never cause a 409.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -8478,7 +8572,8 @@ type ClientWithResponsesInterface interface {
 	// has had or gets, so a push since beginDeny doesn't matter. No open deny
 	// (ran out, used, another session or PR, or a server restart) is 409
 	// invalid_state: call beginDeny again. So is a deny that would now be a
-	// repeat. A policy change since beginDeny is 409 conflict. A key that
+	// repeat or pass the limit of 64. A policy change since beginDeny is 409
+	// conflict. The problem's `detail` says which of these it was. A key that
 	// isn't the person's own or that the rules don't accept, a bad signature
 	// and a counter regression (which is recorded) are 403. If the answer is
 	// lost, read getPR to see whether `deny_id` was recorded.
@@ -8499,7 +8594,8 @@ type ClientWithResponsesInterface interface {
 	// has had or gets, so a push since beginDeny doesn't matter. No open deny
 	// (ran out, used, another session or PR, or a server restart) is 409
 	// invalid_state: call beginDeny again. So is a deny that would now be a
-	// repeat. A policy change since beginDeny is 409 conflict. A key that
+	// repeat or pass the limit of 64. A policy change since beginDeny is 409
+	// conflict. The problem's `detail` says which of these it was. A key that
 	// isn't the person's own or that the rules don't accept, a bad signature
 	// and a counter regression (which is recorded) are 403. If the answer is
 	// lost, read getPR to see whether `deny_id` was recorded.
@@ -11339,11 +11435,13 @@ func (c *ClientWithResponses) GetPRContentWithResponse(ctx context.Context, owne
 // doesn't know about merges, and a deny undoes none. The step runs out
 // after 5 minutes, and each call replaces the one that was open in this
 // session. Someone not on the list, or without a key the rules accept, is
-// 403. 409 invalid_state means that the person's key is still in its
-// waiting time, that they already denied this PR and no release has
-// overruled that on its latest commit, that they signed 64 denies for this
-// commit that no release has overruled, or that the gate hasn't stored the
-// PR's base branch yet. Other people's denies never cause a 409.
+// 403. 409 invalid_state means that every key they could deny with is
+// still in its waiting time, that their own deny of this PR still stands
+// for its latest commit, that at least 64 of their denies for this commit
+// from other PRs still stand, or that the gate hasn't stored the PR's base
+// branch yet. A deny stands while no counted release overrules it on the
+// decision for the PR's latest commit, base and policy. The problem's
+// `detail` says which of these it was. Other people's denies never cause a 409.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -11366,11 +11464,13 @@ func (c *ClientWithResponses) BeginDenyWithBodyWithResponse(ctx context.Context,
 // doesn't know about merges, and a deny undoes none. The step runs out
 // after 5 minutes, and each call replaces the one that was open in this
 // session. Someone not on the list, or without a key the rules accept, is
-// 403. 409 invalid_state means that the person's key is still in its
-// waiting time, that they already denied this PR and no release has
-// overruled that on its latest commit, that they signed 64 denies for this
-// commit that no release has overruled, or that the gate hasn't stored the
-// PR's base branch yet. Other people's denies never cause a 409.
+// 403. 409 invalid_state means that every key they could deny with is
+// still in its waiting time, that their own deny of this PR still stands
+// for its latest commit, that at least 64 of their denies for this commit
+// from other PRs still stand, or that the gate hasn't stored the PR's base
+// branch yet. A deny stands while no counted release overrules it on the
+// decision for the PR's latest commit, base and policy. The problem's
+// `detail` says which of these it was. Other people's denies never cause a 409.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -11394,7 +11494,8 @@ func (c *ClientWithResponses) BeginDenyWithResponse(ctx context.Context, owner s
 // has had or gets, so a push since beginDeny doesn't matter. No open deny
 // (ran out, used, another session or PR, or a server restart) is 409
 // invalid_state: call beginDeny again. So is a deny that would now be a
-// repeat. A policy change since beginDeny is 409 conflict. A key that
+// repeat or pass the limit of 64. A policy change since beginDeny is 409
+// conflict. The problem's `detail` says which of these it was. A key that
 // isn't the person's own or that the rules don't accept, a bad signature
 // and a counter regression (which is recorded) are 403. If the answer is
 // lost, read getPR to see whether `deny_id` was recorded.
@@ -11421,7 +11522,8 @@ func (c *ClientWithResponses) FinishDenyWithBodyWithResponse(ctx context.Context
 // has had or gets, so a push since beginDeny doesn't matter. No open deny
 // (ran out, used, another session or PR, or a server restart) is 409
 // invalid_state: call beginDeny again. So is a deny that would now be a
-// repeat. A policy change since beginDeny is 409 conflict. A key that
+// repeat or pass the limit of 64. A policy change since beginDeny is 409
+// conflict. The problem's `detail` says which of these it was. A key that
 // isn't the person's own or that the rules don't accept, a bad signature
 // and a counter regression (which is recorded) are 403. If the answer is
 // lost, read getPR to see whether `deny_id` was recorded.

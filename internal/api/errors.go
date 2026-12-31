@@ -53,6 +53,19 @@ var (
 	// ErrDenyKeyWaiting wraps ErrInvalidState when the only keys the person could
 	// deny with are still in their waiting time.
 	ErrDenyKeyWaiting = fmt.Errorf("%w: the person's key is still waiting", ErrInvalidState)
+	// ErrDenyRepeated, ErrDenyLimit and ErrDenyNotReady wrap ErrInvalidState when
+	// the person's own deny of the pull request still stands, when they have
+	// maxStandingDenies on its commit, and when its base branch isn't stored.
+	ErrDenyRepeated = fmt.Errorf("%w: the person's deny still stands", ErrInvalidState)
+	ErrDenyLimit    = fmt.Errorf("%w: too many denies by the person stand", ErrInvalidState)
+	ErrDenyNotReady = fmt.Errorf("%w: the base branch isn't stored", ErrInvalidState)
+	// ErrDenyRulesChanged wraps ErrConflict when the policy isn't the one the begun
+	// deny names.
+	ErrDenyRulesChanged = fmt.Errorf("%w: the rules changed since the deny began", ErrConflict)
+	// ErrDenyNotListed and ErrDenyKeyRefused wrap ErrForbidden when the person isn't
+	// on the release list, and when the rules accept none of their keys.
+	ErrDenyNotListed  = fmt.Errorf("%w: not on the release list", ErrForbidden)
+	ErrDenyKeyRefused = fmt.Errorf("%w: no key the rules accept", ErrForbidden)
 	// ErrRejectRestart wraps ErrInvalidState when this session has no begun reject
 	// of the proposal that can still be signed. The next step is always begin.
 	ErrRejectRestart = fmt.Errorf("%w: start the reject again", ErrInvalidState)

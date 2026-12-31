@@ -127,6 +127,14 @@ The API is the product: the UI, the CLI and the MCP server should all be its cli
   A decision that the engine calls invalid, for example because its base branch's
   name is too long for a check name, isn't damage: it can't pass or be released,
   so the denies alone decide its state.
+- **Who can deny:** `getPR` returns `viewer_deny`: whether the signed-in person
+  could deny the PR now, or the first reason why not. `loadDenyStanding` in
+  `internal/api/deny.go` answers both it and `beginDeny`, so the two agree on the
+  same facts. It decides nothing: `beginDeny` and `finishDeny` never read it, and
+  `finishDeny` makes its own checks under the org lock. `beginDeny` also returns
+  `needed`, how many people it takes to stop the PR's latest commit. It isn't
+  signed. Each refusal has its own sentence under the shared problem code
+  ([`docs/spec/api.md`](../spec/api.md#denying-a-pull-request)).
 - **`complete`:** `listPRs`, `getPR` (its history too), and `getDecision` say whether every
   check in the decision's policy has a verdict now. A hold is recorded as soon as
   one check gives it, so its record can be older than the last verdict. A verified

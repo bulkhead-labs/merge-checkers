@@ -310,6 +310,7 @@ func TestS386_1_NobodyUsesUpAnotherPersonsDenies(t *testing.T) {
 		ids = append(ids, e.denyByKey(e.aliceP, e.alice, limit).DenyId)
 		e.snapshot(limit+1, atCommit(e, id))
 		refused(e, "alice's 65th", e.aliceP, limit+1)
+		e.wantViewerDeny("alice's 65th", e.aliceP, limit+1, apigen.ViewerDenyDenyLimit)
 		if d := e.detail(1).Denies; d.State != apigen.DenyStateBelow || d.People != 1 || len(d.Items) != limit {
 			t.Fatalf("denies = %s by %d people, %d in all; want below by 1, %d", d.State, d.People, len(d.Items), limit)
 		}

@@ -783,6 +783,7 @@ describe("S-59-1 release screens data flows", () => {
       decision: null,
       history: [],
       history_truncated: false,
+      viewer_deny: null,
       denies: { state: "none", needed: 0, people: 0, items: [] },
     } satisfies PRDetail;
     const content = {
