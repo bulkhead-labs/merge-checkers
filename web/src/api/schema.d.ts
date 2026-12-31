@@ -740,6 +740,14 @@ export interface paths {
          *     request is refused as an unknown field. A duplicate GitHub login
          *     (linked or approved for someone waiting to link, ignoring case) is
          *     409 conflict.
+         *
+         *     An open proposal for the same action is returned, not replaced. An
+         *     approved one stays open until it applies, also after `expires_at`; one
+         *     without its approvals is replaced once it expires. A rejected, applied
+         *     or superseded proposal is closed, so the same action opens a new one.
+         *     Replaying an `Idempotency-Key` returns its proposal in whatever state
+         *     it is in, also when it was rejected: send a new key to suggest the
+         *     change again.
          */
         post: operations["createProposal"];
         delete?: never;
@@ -1539,7 +1547,7 @@ export interface components {
         AssertionApprovalRequest: {
             assertion: components["schemas"]["WebAuthnAssertion"];
         };
-        /** @description One recorded approval signature over a release request or proposal. */
+        /** @description One recorded signature that approved a release request or proposal, or rejected a proposal. */
         Approval: {
             person_id: string;
             credential_id: string;
@@ -1953,8 +1961,10 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             /** @enum {string} */
-            status: "pending" | "approved" | "applied" | "expired" | "superseded";
+            status: "pending" | "approved" | "applied" | "expired" | "superseded" | "rejected";
             approvals: components["schemas"]["Approval"][];
+            /** @description Who rejected the change, with which key and when. Present only when status is `rejected`. */
+            rejection?: components["schemas"]["Approval"];
             quorum: components["schemas"]["QuorumState"];
             /** @description UI approval route; absolute or origin-relative. */
             approve_url: string;
@@ -1975,7 +1985,9 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             /** @enum {string} */
-            status: "pending" | "approved" | "applied" | "expired" | "superseded";
+            status: "pending" | "approved" | "applied" | "expired" | "superseded" | "rejected";
+            /** @description Who rejected the change, with which key and when. Present only when status is `rejected`. */
+            rejection?: components["schemas"]["Approval"];
             quorum: components["schemas"]["QuorumState"];
             approve_url: string;
             effect: components["schemas"]["ProposalEffect"];
@@ -3002,7 +3014,7 @@ export interface operations {
                 /** @description Opaque next_cursor from the previous page. */
                 cursor?: string;
                 /** @description Filter by proposal status. */
-                status?: "pending" | "approved" | "applied" | "expired" | "superseded";
+                status?: "pending" | "approved" | "applied" | "expired" | "superseded" | "rejected";
             };
             header?: never;
             path?: never;

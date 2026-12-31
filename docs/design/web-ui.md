@@ -748,7 +748,7 @@ returns)
 
 - **Approval screen:** it adds "What changes" (default wording
   "May loosen the gate: N changes in all. Applies as soon as enough admins
-  approve."; closing wording for applied/expired/superseded proposals; group
+  approve."; closing wording for applied/expired/superseded/rejected proposals; group
   headings May loosen the gate/Sends code or keys somewhere new/Tightens the
   gate/Other changes, loosening and egress callouts), "Full text" old/new
   prompts, rule fields and shortened values from `getProposalPolicy` (derived
@@ -764,6 +764,9 @@ returns)
   `/policy` proposals table adds an Effect column and
   `formatChangeDelay(undefined)` stays "Default (0s / no delay)". All strings render as React
   text nodes.
+  A rejected change says "bob rejected this change on <time>. It was not applied
+  and the rules stay the same.", with "An admin" while bob's name isn't loaded,
+  and offers no Approve or invite. No screen can reject a change yet.
 - **Rules:** `/policy` (menu link, all policy sections with prompts
   and base URLs as plain text, thresholds with effective ranges, defaults for
   omitted governance/release fields, proposals list with cursor Load more
@@ -991,7 +994,7 @@ returns)
   each row (`audit-row`) shows the event time, `#seq`, its sentence and a
   closed Raw JSON section, in three columns above 720 px and one column at 720
   px or less. Every event type the gate records has a sentence: the 11
-  Home types share `web/src/lib/activity.ts` wording and the other 19 live
+  Home types share `web/src/lib/activity.ts` wording and the other 20 live
   in `web/src/lib/auditwords.ts`, from an explicit `switch` whose default is
   the unknown row. A sentence contains only checked repos, logins, check ids
   (`^[a-z0-9][a-z0-9-]{0,62}$`), addresses, numbers and fixed words; never a
@@ -1195,7 +1198,8 @@ hook, `lib/useEvents.ts`, over the existing event stream.
   shows the unhealthy warning. `LiveStatus` says "Live updates are off. Use
   Refresh." when it is off, and Refresh always works.
 - **Quiet:** a live refetch never shows a loading state, and a failed one keeps
-  the old data. Home, both lists, the PR page and the release page then say
+  the old data. Home, both lists, the PR page, the release page and the proposal
+  page then say
   "Couldn't refresh. This may be out of date. Use Refresh." (`StaleNote`,
   `stale-note`) until a good read; on the PR page that is about `getPR`, which has
   the denies. Without old data there is only the error, and nothing about denies
@@ -1294,6 +1298,7 @@ When a page can't load:
   revoke a key the gate can't do without (#198).
 - Grouped sections on Edit rules and the accessibility pass on the other screens (#325).
 - A count badge on the menu items (#374).
+- A button to reject a suggested change (#379).
 - Host doctor findings and jurisdiction facts on Status, and Status checks of branches other than the default one (#127).
 - Showing price, limits and capability of added or removed models in the policy diff (#254).
 - A link from the GitHub check to the gate (#266).

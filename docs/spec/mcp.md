@@ -302,11 +302,15 @@ Input (strict; only the fields for the chosen `action` are allowed):
   256 class-path cap; #206), then passed to
   `api.Service.CreateProposal` with the optional `idempotency_key` (equivalent
   to `Idempotency-Key`). It returns the existing open proposal for the same
-  action or creates a new pending one, and **never approves or applies it**.
+  action or creates a new pending one, and **never approves or applies it**. A
+  change that an admin rejected is closed, so suggesting it again creates a new
+  one; with the same `idempotency_key` the tool returns the rejected one, so send
+  a new key. No tool can reject a change.
 - Output: the full `Proposal` schema from `api/openapi.yaml`
   (`proposal_id`, `action`, `digest`, `display`, `base_policy_hash`,
   `applies_at`, `expires_at`, `created_at`, `status`, `approvals`, `quorum`,
-  `approve_url`, `effect`, and `policy_diff` only for `policy.change`).
+  `approve_url`, `effect`, `policy_diff` only for `policy.change`, and
+  `rejection` only when `status` is `rejected`).
   `effect` is `{kind: loosening|tightening|neutral, egress, waits,
   delay_seconds}` with `waits`/`delay_seconds` from signed
   `applies_at - created_at` (no waiting by default in PR 2); `policy_diff` is

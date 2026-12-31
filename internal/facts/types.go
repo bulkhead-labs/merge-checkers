@@ -33,6 +33,7 @@ const (
 	TypeProposalApproved   = "proposal.approved"
 	TypeProposalApplied    = "proposal.applied"
 	TypeProposalSuperseded = "proposal.superseded"
+	TypeProposalRejected   = "proposal.rejected"
 )
 
 // Fact writers, checked on every loaded row.

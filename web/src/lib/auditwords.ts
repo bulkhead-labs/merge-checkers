@@ -15,7 +15,7 @@ import {
 
 /**
  * Plain words for every event type the gate records, for the Audit screen.
- * The 11 Overview types share activity.ts wording; the other 19 are here.
+ * The 11 Overview types share activity.ts wording; the other 20 are here.
  * Every sentence contains only checked repos, logins, check ids, addresses,
  * numbers and fixed words. A missing or malformed field falls back to a
  * general sentence, and an unknown type is named as text, never guessed.
@@ -243,6 +243,8 @@ function sentenceForEvent(
         actionText = "used a key to approve a change";
       } else if (purpose === "deny") {
         actionText = "used a key to deny a pull request";
+      } else if (purpose === "reject") {
+        actionText = "used a key to reject a suggested change";
       } else {
         actionText = "used a key";
       }
@@ -316,6 +318,20 @@ function sentenceForEvent(
         text = "A change was dropped because the rules changed first";
       } else if (reason === "precondition") {
         text = "A change was dropped because it could no longer be applied";
+      }
+      return { text, warning: false };
+    }
+    case "proposal.rejected": {
+      const login = lookup(context.names, field(payload, "person_id"));
+      const id = textField(event.subject);
+      const what = proposalWhat(id ? actions.get(id) : undefined, context);
+      let text: string;
+      if (login) {
+        text = `${login} rejected ${what ?? "a suggested change"}`;
+      } else if (what) {
+        text = `A suggested change was rejected: ${what}`;
+      } else {
+        text = "A suggested change was rejected";
       }
       return { text, warning: false };
     }

@@ -365,6 +365,28 @@
     }
   },
   {
+    "type": "proposal.rejected",
+    "subject": "prp_8ca7322720004e3bf2e024b34b3ce12d",
+    "payload": {
+      "action": {
+        "action": "proposal.reject",
+        "expires": 1797771606,
+        "nonce": "MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTE",
+        "org": "acme",
+        "proposal_digest": "12GziSowpO5W210QjQ5QbfRwAnl4SoIGdeQB7AsG9e0",
+        "proposal_id": "prp_8ca7322720004e3bf2e024b34b3ce12d"
+      },
+      "person_id": "per_5128d922754279d385e941515bc68516",
+      "assertion": {
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAQ",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiMTJHemlTb3dwTzVXMjEwUWpRNVFiZlJ3QW5sNFNvSUdkZVFCN0FzRzllMCIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+        "credential_id": "0c_kDyosxXNIOOpFsIqY0mLIU7DciHhGbJojJP4Bi6o",
+        "signature": "MEUCIHkj73cwASaUFltwr6fReBXs7TaF5q5Ebq7PVgOg9m6hAiEA0asSq_f3tq2rWQ_4EX49huFvDP-wckljs7ifv71LbqE",
+        "user_handle": "dXNlci1wZXJfNTEyOGQ5MjI3NTQyNzlkMzg1ZTk0MTUxNWJjNjg1MTY"
+      }
+    }
+  },
+  {
     "type": "proposal.superseded",
     "subject": "prp_8ca7322720004e3bf2e024b34b3ce12d",
     "payload": {

@@ -106,3 +106,31 @@ func (w *Writer) AppendProposalSuperseded(ctx context.Context, tx pgx.Tx, org, a
 	draft.At = at.UTC().Truncate(time.Microsecond)
 	return w.appendOne(ctx, tx, org, draft)
 }
+
+// AppendProposalRejected appends proposal.rejected at at (the signing time) and
+// then verifies it exactly as every later reader will. A reject that does not
+// verify makes the whole proposal unreadable, so one must never be committed: on
+// an error the caller must roll tx back. The matching credential.asserted must
+// already be in tx.
+func (w *Writer) AppendProposalRejected(ctx context.Context, tx pgx.Tx, org, actor string, p facts.ProposalRejected, at time.Time) (events.Event, error) {
+	if at.IsZero() {
+		return events.Event{}, errors.New("proposals: proposal.rejected event time is required")
+	}
+	draft, err := DraftProposalRejected(actor, p)
+	if err != nil {
+		return events.Event{}, err
+	}
+	draft.At = at.UTC().Truncate(time.Microsecond)
+	ev, err := w.appendOne(ctx, tx, org, draft)
+	if err != nil {
+		return events.Event{}, err
+	}
+	v, err := LoadVerified(ctx, tx, org, p.Action.ProposalID)
+	if err != nil {
+		return events.Event{}, fmt.Errorf("proposals: proposal.rejected does not verify: %w", err)
+	}
+	if v.Rejected == nil || v.Rejected.Seq != ev.Seq {
+		return events.Event{}, errors.New("proposals: proposal.rejected did not close the proposal")
+	}
+	return ev, nil
+}

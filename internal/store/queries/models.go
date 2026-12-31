@@ -253,6 +253,9 @@ type Proposal struct {
 	SupersededSeq    pgtype.Int8
 	SupersededAt     pgtype.Timestamptz
 	SupersededReason pgtype.Text
+	RejectedSeq      pgtype.Int8
+	RejectedAt       pgtype.Timestamptz
+	RejectedBy       pgtype.Text
 }
 
 type ProposalApproval struct {

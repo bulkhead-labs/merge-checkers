@@ -798,7 +798,13 @@ export interface PolicyProposalsPageResult {
   nextCursor: string | null;
 }
 
-export type ProposalStatusFilter = "pending" | "approved" | "applied" | "expired" | "superseded";
+export type ProposalStatusFilter =
+  | "pending"
+  | "approved"
+  | "applied"
+  | "expired"
+  | "superseded"
+  | "rejected";
 
 /** Loads one page of proposals, newest first, optionally filtered by status. */
 export async function loadPolicyProposals(

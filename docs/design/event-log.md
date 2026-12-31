@@ -142,6 +142,10 @@ people query are projections written in the same transaction.
   Migration `00025_deny_purpose.sql` adds the indexes that find a denied PR's
   events and decisions by commit: `events(org_id, type, lower(subject))` and
   `decisions(org_id, head_sha)`.
+- **Migrations that can't be undone once used:** the down migration of
+  `00026_proposal_rejected.sql` refuses while the log has a `proposal.rejected`
+  event or a nonce used to reject, because older code would let a rejected change
+  be approved.
 
 ### Entities
 
@@ -151,7 +155,7 @@ people query are projections written in the same transaction.
 | credential | WebAuthn public key, AAGUID, backup-eligible flag, sign counter, enrolled and usable-after times |
 | api_token | hashed token, scope (`read` or `propose`), owner, expiry |
 | policy_version | checks, weights, thresholds, change classes, paths, gated repos; immutable, named by its content hash |
-| proposal | a settings change, its approvals (key signatures) and the time it applies |
+| proposal | a settings change, its approvals (key signatures), the time it applies, and who rejected it if someone did |
 | run | one check on one input: input hash, check, attempts, outcome, error, provider/model (empty for rules), raw output blob digest, cost, tokens, latency. An AI check's summary is only inside that blob, so the event and its hash chain cover it by digest and no event, stream or mirror row carries the text |
 | verdict | pass, deny, grey or error, with findings tied to diff lines |
 | decision | the combined outcome for (org, repo, head, base, base branch, policy), unique per key; recorded once when complete or held |

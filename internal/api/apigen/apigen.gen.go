@@ -740,6 +740,7 @@ const (
 	ProposalStatusApproved   ProposalStatus = "approved"
 	ProposalStatusExpired    ProposalStatus = "expired"
 	ProposalStatusPending    ProposalStatus = "pending"
+	ProposalStatusRejected   ProposalStatus = "rejected"
 	ProposalStatusSuperseded ProposalStatus = "superseded"
 )
 
@@ -754,6 +755,8 @@ func (e ProposalStatus) Valid() bool {
 		return true
 	case ProposalStatusPending:
 		return true
+	case ProposalStatusRejected:
+		return true
 	case ProposalStatusSuperseded:
 		return true
 	default:
@@ -767,6 +770,7 @@ const (
 	ProposalSummaryStatusApproved   ProposalSummaryStatus = "approved"
 	ProposalSummaryStatusExpired    ProposalSummaryStatus = "expired"
 	ProposalSummaryStatusPending    ProposalSummaryStatus = "pending"
+	ProposalSummaryStatusRejected   ProposalSummaryStatus = "rejected"
 	ProposalSummaryStatusSuperseded ProposalSummaryStatus = "superseded"
 )
 
@@ -780,6 +784,8 @@ func (e ProposalSummaryStatus) Valid() bool {
 	case ProposalSummaryStatusExpired:
 		return true
 	case ProposalSummaryStatusPending:
+		return true
+	case ProposalSummaryStatusRejected:
 		return true
 	case ProposalSummaryStatusSuperseded:
 		return true
@@ -962,6 +968,7 @@ const (
 	ListProposalsParamsStatusApproved   ListProposalsParamsStatus = "approved"
 	ListProposalsParamsStatusExpired    ListProposalsParamsStatus = "expired"
 	ListProposalsParamsStatusPending    ListProposalsParamsStatus = "pending"
+	ListProposalsParamsStatusRejected   ListProposalsParamsStatus = "rejected"
 	ListProposalsParamsStatusSuperseded ListProposalsParamsStatus = "superseded"
 )
 
@@ -975,6 +982,8 @@ func (e ListProposalsParamsStatus) Valid() bool {
 	case ListProposalsParamsStatusExpired:
 		return true
 	case ListProposalsParamsStatusPending:
+		return true
+	case ListProposalsParamsStatusRejected:
 		return true
 	case ListProposalsParamsStatusSuperseded:
 		return true
@@ -1043,7 +1052,7 @@ type AddKeyFinishRequest struct {
 	Attestation WebAuthnAttestation `json:"attestation"`
 }
 
-// Approval One recorded approval signature over a release request or proposal.
+// Approval One recorded signature that approved a release request or proposal, or rejected a proposal.
 type Approval struct {
 	CredentialId string    `json:"credential_id"`
 	PersonId     string    `json:"person_id"`
@@ -2138,7 +2147,10 @@ type Proposal struct {
 	PolicyDiff *ProposalPolicyDiff `json:"policy_diff,omitempty"`
 	ProposalId string              `json:"proposal_id"`
 	Quorum     QuorumState         `json:"quorum"`
-	Status     ProposalStatus      `json:"status"`
+
+	// Rejection Who rejected the change, with which key and when. Present only when status is `rejected`.
+	Rejection *Approval      `json:"rejection,omitempty"`
+	Status    ProposalStatus `json:"status"`
 }
 
 // ProposalStatus defines model for Proposal.Status.
@@ -2222,11 +2234,14 @@ type ProposalSummary struct {
 	// policy. waits and delay_seconds come from the signed applies_at minus
 	// created_at, not from a live classification, so they stay truthful for
 	// stored proposals. There is no waiting by default.
-	Effect     ProposalEffect        `json:"effect"`
-	ExpiresAt  time.Time             `json:"expires_at"`
-	ProposalId string                `json:"proposal_id"`
-	Quorum     QuorumState           `json:"quorum"`
-	Status     ProposalSummaryStatus `json:"status"`
+	Effect     ProposalEffect `json:"effect"`
+	ExpiresAt  time.Time      `json:"expires_at"`
+	ProposalId string         `json:"proposal_id"`
+	Quorum     QuorumState    `json:"quorum"`
+
+	// Rejection Who rejected the change, with which key and when. Present only when status is `rejected`.
+	Rejection *Approval             `json:"rejection,omitempty"`
+	Status    ProposalSummaryStatus `json:"status"`
 }
 
 // ProposalSummaryStatus defines model for ProposalSummary.Status.
@@ -3492,6 +3507,14 @@ type ClientInterface interface {
 	// (linked or approved for someone waiting to link, ignoring case) is
 	// 409 conflict.
 	//
+	// An open proposal for the same action is returned, not replaced. An
+	// approved one stays open until it applies, also after `expires_at`; one
+	// without its approvals is replaced once it expires. A rejected, applied
+	// or superseded proposal is closed, so the same action opens a new one.
+	// Replaying an `Idempotency-Key` returns its proposal in whatever state
+	// it is in, also when it was rejected: send a new key to suggest the
+	// change again.
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /proposals (the `CreateProposal` operationId).
@@ -3512,6 +3535,14 @@ type ClientInterface interface {
 	// request is refused as an unknown field. A duplicate GitHub login
 	// (linked or approved for someone waiting to link, ignoring case) is
 	// 409 conflict.
+	//
+	// An open proposal for the same action is returned, not replaced. An
+	// approved one stays open until it applies, also after `expires_at`; one
+	// without its approvals is replaced once it expires. A rejected, applied
+	// or superseded proposal is closed, so the same action opens a new one.
+	// Replaying an `Idempotency-Key` returns its proposal in whatever state
+	// it is in, also when it was rejected: send a new key to suggest the
+	// change again.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -4521,6 +4552,14 @@ func (c *Client) ListProposals(ctx context.Context, params *ListProposalsParams,
 // (linked or approved for someone waiting to link, ignoring case) is
 // 409 conflict.
 //
+// An open proposal for the same action is returned, not replaced. An
+// approved one stays open until it applies, also after `expires_at`; one
+// without its approvals is replaced once it expires. A rejected, applied
+// or superseded proposal is closed, so the same action opens a new one.
+// Replaying an `Idempotency-Key` returns its proposal in whatever state
+// it is in, also when it was rejected: send a new key to suggest the
+// change again.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /proposals (the `CreateProposal` operationId).
@@ -4551,6 +4590,14 @@ func (c *Client) CreateProposalWithBody(ctx context.Context, params *CreatePropo
 // request is refused as an unknown field. A duplicate GitHub login
 // (linked or approved for someone waiting to link, ignoring case) is
 // 409 conflict.
+//
+// An open proposal for the same action is returned, not replaced. An
+// approved one stays open until it applies, also after `expires_at`; one
+// without its approvals is replaced once it expires. A rejected, applied
+// or superseded proposal is closed, so the same action opens a new one.
+// Replaying an `Idempotency-Key` returns its proposal in whatever state
+// it is in, also when it was rejected: send a new key to suggest the
+// change again.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -7366,6 +7413,14 @@ type ClientWithResponsesInterface interface {
 	// (linked or approved for someone waiting to link, ignoring case) is
 	// 409 conflict.
 	//
+	// An open proposal for the same action is returned, not replaced. An
+	// approved one stays open until it applies, also after `expires_at`; one
+	// without its approvals is replaced once it expires. A rejected, applied
+	// or superseded proposal is closed, so the same action opens a new one.
+	// Replaying an `Idempotency-Key` returns its proposal in whatever state
+	// it is in, also when it was rejected: send a new key to suggest the
+	// change again.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /proposals (the `CreateProposal` operationId).
@@ -7386,6 +7441,14 @@ type ClientWithResponsesInterface interface {
 	// request is refused as an unknown field. A duplicate GitHub login
 	// (linked or approved for someone waiting to link, ignoring case) is
 	// 409 conflict.
+	//
+	// An open proposal for the same action is returned, not replaced. An
+	// approved one stays open until it applies, also after `expires_at`; one
+	// without its approvals is replaced once it expires. A rejected, applied
+	// or superseded proposal is closed, so the same action opens a new one.
+	// Replaying an `Idempotency-Key` returns its proposal in whatever state
+	// it is in, also when it was rejected: send a new key to suggest the
+	// change again.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -10017,6 +10080,14 @@ func (c *ClientWithResponses) ListProposalsWithResponse(ctx context.Context, par
 // (linked or approved for someone waiting to link, ignoring case) is
 // 409 conflict.
 //
+// An open proposal for the same action is returned, not replaced. An
+// approved one stays open until it applies, also after `expires_at`; one
+// without its approvals is replaced once it expires. A rejected, applied
+// or superseded proposal is closed, so the same action opens a new one.
+// Replaying an `Idempotency-Key` returns its proposal in whatever state
+// it is in, also when it was rejected: send a new key to suggest the
+// change again.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /proposals (the `CreateProposal` operationId).
@@ -10043,6 +10114,14 @@ func (c *ClientWithResponses) CreateProposalWithBodyWithResponse(ctx context.Con
 // request is refused as an unknown field. A duplicate GitHub login
 // (linked or approved for someone waiting to link, ignoring case) is
 // 409 conflict.
+//
+// An open proposal for the same action is returned, not replaced. An
+// approved one stays open until it applies, also after `expires_at`; one
+// without its approvals is replaced once it expires. A rejected, applied
+// or superseded proposal is closed, so the same action opens a new one.
+// Replaying an `Idempotency-Key` returns its proposal in whatever state
+// it is in, also when it was rejected: send a new key to suggest the
+// change again.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

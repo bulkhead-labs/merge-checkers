@@ -9,7 +9,8 @@ INSERT INTO public.proposals (
 SELECT org_id, proposal_id, action_type, action_body, action_hash, digest,
        base_policy_hash, policy_hash, applies_at, expires_at, created_seq,
        created_at, status, quorum_required, proposer_person_id, idempotency_key,
-       applied_seq, applied_at, superseded_seq, superseded_at, superseded_reason
+       applied_seq, applied_at, superseded_seq, superseded_at, superseded_reason,
+       rejected_seq, rejected_at, rejected_by
 FROM public.proposals
 WHERE org_id = $1 AND proposal_id = $2;
 
@@ -17,7 +18,8 @@ WHERE org_id = $1 AND proposal_id = $2;
 SELECT org_id, proposal_id, action_type, action_body, action_hash, digest,
        base_policy_hash, policy_hash, applies_at, expires_at, created_seq,
        created_at, status, quorum_required, proposer_person_id, idempotency_key,
-       applied_seq, applied_at, superseded_seq, superseded_at, superseded_reason
+       applied_seq, applied_at, superseded_seq, superseded_at, superseded_reason,
+       rejected_seq, rejected_at, rejected_by
 FROM public.proposals
 WHERE org_id = $1 AND idempotency_key = $2;
 
@@ -25,7 +27,8 @@ WHERE org_id = $1 AND idempotency_key = $2;
 SELECT org_id, proposal_id, action_type, action_body, action_hash, digest,
        base_policy_hash, policy_hash, applies_at, expires_at, created_seq,
        created_at, status, quorum_required, proposer_person_id, idempotency_key,
-       applied_seq, applied_at, superseded_seq, superseded_at, superseded_reason
+       applied_seq, applied_at, superseded_seq, superseded_at, superseded_reason,
+       rejected_seq, rejected_at, rejected_by
 FROM public.proposals
 WHERE org_id = $1
 ORDER BY created_seq DESC;
@@ -34,7 +37,8 @@ ORDER BY created_seq DESC;
 SELECT org_id, proposal_id, action_type, action_body, action_hash, digest,
        base_policy_hash, policy_hash, applies_at, expires_at, created_seq,
        created_at, status, quorum_required, proposer_person_id, idempotency_key,
-       applied_seq, applied_at, superseded_seq, superseded_at, superseded_reason
+       applied_seq, applied_at, superseded_seq, superseded_at, superseded_reason,
+       rejected_seq, rejected_at, rejected_by
 FROM public.proposals
 WHERE org_id = $1 AND status IN ('pending', 'approved')
 ORDER BY created_seq ASC;
@@ -57,6 +61,11 @@ WHERE org_id = $1 AND proposal_id = $2 AND status IN ('pending', 'approved');
 -- name: MarkProposalSuperseded :execrows
 UPDATE public.proposals
 SET status = 'superseded', superseded_seq = $3, superseded_at = $4, superseded_reason = $5
+WHERE org_id = $1 AND proposal_id = $2 AND status IN ('pending', 'approved');
+
+-- name: MarkProposalRejected :execrows
+UPDATE public.proposals
+SET status = 'rejected', rejected_seq = $3, rejected_at = $4, rejected_by = $5
 WHERE org_id = $1 AND proposal_id = $2 AND status IN ('pending', 'approved');
 
 -- name: InsertProposalApproval :exec

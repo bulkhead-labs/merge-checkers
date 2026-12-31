@@ -620,7 +620,8 @@ func LoadAppliedProposals(ctx context.Context, tx pgx.Tx, org, actionType string
 	// mismatch (ErrInvalid), not silently skipped.
 	prows, err := tx.Query(ctx, `
 		SELECT proposal_id, created_seq, action_type, status,
-		       applied_seq, applied_at, superseded_seq, superseded_at, superseded_reason
+		       applied_seq, applied_at, superseded_seq, superseded_at, superseded_reason,
+		       rejected_seq, rejected_at, rejected_by
 		FROM public.proposals
 		WHERE org_id = $1 AND proposal_id = ANY($2)`, org, ids)
 	if err != nil {
@@ -635,13 +636,17 @@ func LoadAppliedProposals(ctx context.Context, tx pgx.Tx, org, actionType string
 		supersededSeq    pgtype.Int8
 		supersededAt     pgtype.Timestamptz
 		supersededReason pgtype.Text
+		rejectedSeq      pgtype.Int8
+		rejectedAt       pgtype.Timestamptz
+		rejectedBy       pgtype.Text
 	}
 	props := make(map[string]proposalRow, len(ids))
 	for prows.Next() {
 		var id string
 		var r proposalRow
 		if err := prows.Scan(&id, &r.createdSeq, &r.actionType, &r.status,
-			&r.appliedSeq, &r.appliedAt, &r.supersededSeq, &r.supersededAt, &r.supersededReason); err != nil {
+			&r.appliedSeq, &r.appliedAt, &r.supersededSeq, &r.supersededAt, &r.supersededReason,
+			&r.rejectedSeq, &r.rejectedAt, &r.rejectedBy); err != nil {
 			prows.Close()
 			return nil, fmt.Errorf("facts: scan applied %s proposal row: %w", actionType, err)
 		}
@@ -745,7 +750,8 @@ func LoadAppliedProposals(ctx context.Context, tx pgx.Tx, org, actionType string
 			prop.status != "applied" ||
 			!prop.appliedSeq.Valid || prop.appliedSeq.Int64 != f.row.Seq ||
 			!prop.appliedAt.Valid || !prop.appliedAt.Time.UTC().Equal(f.row.At.UTC()) ||
-			prop.supersededSeq.Valid || prop.supersededAt.Valid || prop.supersededReason.Valid {
+			prop.supersededSeq.Valid || prop.supersededAt.Valid || prop.supersededReason.Valid ||
+			prop.rejectedSeq.Valid || prop.rejectedAt.Valid || prop.rejectedBy.Valid {
 			return nil, fmt.Errorf("%w: facts: proposals row %s does not match proposal facts", ErrInvalid, id)
 		}
 		if cf.payload.Action.Action != actionType {

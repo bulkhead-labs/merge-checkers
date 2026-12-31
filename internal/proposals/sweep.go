@@ -117,7 +117,7 @@ func (s *Sweeper) sweepProposal(ctx context.Context, tx pgx.Tx, log *events.Log,
 	if err != nil {
 		return err
 	}
-	if v.Applied != nil || v.Superseded != nil {
+	if v.Applied != nil || v.Superseded != nil || v.Rejected != nil {
 		return sub.Commit(ctx)
 	}
 	if v.BaseStale {

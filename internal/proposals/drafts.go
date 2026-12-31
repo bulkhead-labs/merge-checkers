@@ -61,3 +61,17 @@ func DraftProposalSuperseded(actor string, p facts.ProposalSuperseded) (events.D
 		Payload: p,
 	}, nil
 }
+
+// DraftProposalRejected builds a proposal.rejected draft with subject
+// proposal_id.
+func DraftProposalRejected(actor string, p facts.ProposalRejected) (events.Draft, error) {
+	if err := facts.ValidateProposalRejected(p); err != nil {
+		return events.Draft{}, err
+	}
+	return events.Draft{
+		Type:    facts.TypeProposalRejected,
+		Actor:   actor,
+		Subject: p.Action.ProposalID,
+		Payload: p,
+	}, nil
+}

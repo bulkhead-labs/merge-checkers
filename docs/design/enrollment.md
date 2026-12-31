@@ -84,8 +84,9 @@ second GitHub sign-in, in the browser they are signed in with. Only the API exis
 
 1. **Begin** (`beginAddKey`) finds the person's applied `key.enroll` approval
    that has not been used, or an approved one still waiting to apply, or opens
-   the request. It looks for the approved one before it opens a request, since
-   opening one would cancel an approval that waits longer than a request lives.
+   the request. An approved request waits as long as the change delay, however
+   often someone asks again. If an admin rejected the request, begin opens a new
+   one.
 2. **Confirm** (`confirmAddKey`) checks a fresh signature from the key the
    person signed in with, which must be past its own waiting time. It signs a
    new `key.add` action that names the org, person, request, session, a nonce

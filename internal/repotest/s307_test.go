@@ -62,6 +62,8 @@ func s307StrictType(typ string) any {
 		return &facts.ProposalApplied{}
 	case facts.TypeProposalSuperseded:
 		return &facts.ProposalSuperseded{}
+	case facts.TypeProposalRejected:
+		return &facts.ProposalRejected{}
 	case facts.TypeGateRPConfigured:
 		return &facts.GateRPConfigured{}
 	case facts.TypePersonAdded:

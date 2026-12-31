@@ -26,6 +26,7 @@ func Projectors() []events.Projector {
 		proposalApprovedProjector{},
 		proposalAppliedProjector{},
 		proposalSupersededProjector{},
+		proposalRejectedProjector{},
 	}
 }
 
@@ -301,6 +302,64 @@ func (proposalSupersededProjector) Apply(ctx context.Context, tx pgx.Tx, ev even
 	}
 	if n != 1 {
 		return errors.New("proposal.superseded proposal is missing or closed")
+	}
+	return nil
+}
+
+type proposalRejectedProjector struct{}
+
+func (proposalRejectedProjector) Types() []string { return []string{facts.TypeProposalRejected} }
+
+func (proposalRejectedProjector) Apply(ctx context.Context, tx pgx.Tx, ev events.Event) error {
+	if err := checkAppWriter(ev); err != nil {
+		return err
+	}
+	p, err := facts.DecodeProposalRejected(ev.Body)
+	if err != nil {
+		return fmt.Errorf("proposal.rejected payload: %w", err)
+	}
+	if ev.Subject != p.Action.ProposalID {
+		return errors.New("proposal.rejected subject does not match proposal_id")
+	}
+	if p.Action.Org != ev.Org {
+		return errors.New("proposal.rejected action org does not match event org")
+	}
+	at, err := eventAt(ev)
+	if err != nil {
+		return err
+	}
+	if err := facts.ValidateRejectClock(p.Action, at); err != nil {
+		return fmt.Errorf("proposal.rejected clock: %w", err)
+	}
+	q := queries.New(tx)
+	row, err := q.GetProposal(ctx, queries.GetProposalParams{OrgID: ev.Org, ProposalID: ev.Subject})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errors.New("proposal.rejected proposal does not exist")
+		}
+		return fmt.Errorf("proposal.rejected load proposal: %w", err)
+	}
+	if row.Status != "pending" && row.Status != "approved" {
+		return errors.New("proposal.rejected proposal is not open")
+	}
+	if row.Digest != p.Action.ProposalDigest {
+		return errors.New("proposal.rejected digest does not match the proposal digest")
+	}
+	if row.Status == "pending" && at.Unix() > row.ExpiresAt {
+		return errors.New("proposal.rejected is after the proposal expires")
+	}
+	n, err := q.MarkProposalRejected(ctx, queries.MarkProposalRejectedParams{
+		OrgID:       ev.Org,
+		ProposalID:  ev.Subject,
+		RejectedSeq: pgtype.Int8{Int64: ev.Seq, Valid: true},
+		RejectedAt:  pgtype.Timestamptz{Time: at, Valid: true},
+		RejectedBy:  pgtype.Text{String: p.PersonID, Valid: true},
+	})
+	if err != nil {
+		return fmt.Errorf("proposal.rejected mark rejected: %w", err)
+	}
+	if n != 1 {
+		return errors.New("proposal.rejected proposal is missing or closed")
 	}
 	return nil
 }

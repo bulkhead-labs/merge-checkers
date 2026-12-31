@@ -555,7 +555,7 @@ describe("S-257-4 hand-written components", () => {
     expect(released).toContain("tone-good");
     expect(released).toContain('data-icon="key"');
 
-    for (const status of ["deny", "error", "revoked"]) {
+    for (const status of ["deny", "error", "revoked", "rejected"]) {
       const badge = renderToStaticMarkup(<StatusBadge status={status} />);
       expect(badge, status).toContain("tone-bad");
       expect(badge, status).toContain('data-icon="alert"');

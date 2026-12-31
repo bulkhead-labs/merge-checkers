@@ -276,8 +276,10 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   and every other field stay as they were. It is posted with the propose token
   and the terminal prints `approve_url`; the change also appears under Home
   -> Needs you. If the policy already has `first-check`, nothing is posted; a
-  superseded or expired (24 h) proposal is rebuilt from the current policy and
-  posted again (posting the same change again is safe). Once the latest
+  superseded, rejected or expired (24 h) proposal is rebuilt from the current
+  policy and posted again (posting the same change again is safe). One that has its
+  approvals and only waits for its time is not replaced: `mc play` keeps waiting
+  for it. Once the latest
   verified policy contains `first-check`, bob pushes and opens PR #3
   (`bob/faster-login`), `mc play` waits for its decision (`ci-workflow-edits`
   pass, `first-check` deny, signer failure) on the merge base, waits for the
@@ -377,7 +379,7 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   once, release before the refused attempt and a 200 without release failing
   under the unchanged starter policy (and accepted under changed rules), a new
   decision for the same head and a policy rollback A -> B -> A with a release
-  on A both followed to the merge, superseded/expired AI proposal rebuilt and
+  on A both followed to the merge, superseded/rejected/expired AI proposal rebuilt and
   an already applied one not repeated, v2 state refused and kept,
   resumed-before-enrollment message, the whole event log loaded on resume
   through `Run` (with a gap between events), off-script settled decisions

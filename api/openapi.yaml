@@ -1410,6 +1410,14 @@ paths:
         request is refused as an unknown field. A duplicate GitHub login
         (linked or approved for someone waiting to link, ignoring case) is
         409 conflict.
+
+        An open proposal for the same action is returned, not replaced. An
+        approved one stays open until it applies, also after `expires_at`; one
+        without its approvals is replaced once it expires. A rejected, applied
+        or superseded proposal is closed, so the same action opens a new one.
+        Replaying an `Idempotency-Key` returns its proposal in whatever state
+        it is in, also when it was rejected: send a new key to suggest the
+        change again.
       security:
         - bearer: [propose]
         - session: []
@@ -1484,7 +1492,7 @@ paths:
           description: Filter by proposal status.
           schema:
             type: string
-            enum: [pending, approved, applied, expired, superseded]
+            enum: [pending, approved, applied, expired, superseded, rejected]
       x-mc-error-codes:
         - unauthenticated
         - insufficient_scope
@@ -3199,7 +3207,7 @@ components:
           $ref: '#/components/schemas/WebAuthnAssertion'
     Approval:
       type: object
-      description: One recorded approval signature over a release request or proposal.
+      description: One recorded signature that approved a release request or proposal, or rejected a proposal.
       required:
         - person_id
         - credential_id
@@ -4134,11 +4142,14 @@ components:
           format: date-time
         status:
           type: string
-          enum: [pending, approved, applied, expired, superseded]
+          enum: [pending, approved, applied, expired, superseded, rejected]
         approvals:
           type: array
           items:
             $ref: '#/components/schemas/Approval'
+        rejection:
+          $ref: '#/components/schemas/Approval'
+          description: Who rejected the change, with which key and when. Present only when status is `rejected`.
         quorum:
           $ref: '#/components/schemas/QuorumState'
         approve_url:
@@ -4188,7 +4199,10 @@ components:
           format: date-time
         status:
           type: string
-          enum: [pending, approved, applied, expired, superseded]
+          enum: [pending, approved, applied, expired, superseded, rejected]
+        rejection:
+          $ref: '#/components/schemas/Approval'
+          description: Who rejected the change, with which key and when. Present only when status is `rejected`.
         quorum:
           $ref: '#/components/schemas/QuorumState'
         approve_url:

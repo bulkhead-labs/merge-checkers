@@ -637,3 +637,50 @@ describe("S-261-6 Policy proposals retry after a failed read", () => {
     expect(gate.text).toContain("Changes made with Edit rules appear here.");
   });
 });
+
+describe("S-377-1 a rejected change in the Rules page table", () => {
+  let gate: FakeGate;
+
+  beforeEach(() => {
+    gate = new FakeGate();
+  });
+
+  afterEach(async () => {
+    await gate.close();
+  });
+
+  it("shows the status the gate last answered, and the new one after Refresh", async () => {
+    const view = policyView();
+    const row = (status: string) => ({
+      items: [
+        {
+          proposal_id: "prp_" + "a".repeat(32),
+          action: { action: "policy.change" },
+          effect: { kind: "neutral", egress: false, waits: false, delay_seconds: 0 },
+          status,
+          created_at: "2026-12-26T12:00:00Z",
+          applies_at: "2026-12-26T12:00:00Z",
+        },
+      ],
+      next_cursor: null,
+    });
+    const table = () => byTestId(gate.page, TEST_IDS.policyProposalsTable)?.textContent ?? "";
+    const refresh = () => gate.act(() => click(byTestId(gate.page, TEST_IDS.policyRefreshButton)));
+    await gate.open("/policy");
+    await gate.request("/policy").json(view);
+    await gate.request("/proposals").json(row("pending"));
+    expect(table()).toContain("pending");
+
+    await refresh();
+    await gate.request("/policy").json(view);
+    await gate.request("/proposals").problem(500, "internal");
+    expect(gate.text).toContain("Choose Refresh to try again.");
+    expect(table()).not.toContain("rejected");
+
+    await refresh();
+    await gate.request("/policy").json(view);
+    await gate.request("/proposals").json(row("rejected"));
+    expect(table()).toContain("rejected");
+    expect(table()).not.toContain("pending");
+  });
+});
