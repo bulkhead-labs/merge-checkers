@@ -66,7 +66,8 @@ A held PR should be released for one exact commit by the people the policy names
 
 - **Denying a PR:** a person on the release list denies a PR with their key and a
   reason, in two calls (`beginDeny`, `finishDeny`), whatever its checks say and
-  also when the gate has no decision for it yet.
+  also when the gate has no decision for it yet. The Deny button on the pull request page
+  makes the two calls once it has a decision ([web UI](web-ui.md)).
   - Who may: people in `release.approvers`, with one of their own keys that the
     release rules accept now (synced passkeys, listed key models, waiting time).
     The initiator rule doesn't apply, because a deny only stops a change: authors
@@ -120,7 +121,6 @@ A held PR should be released for one exact commit by the people the policy names
 ## Not built yet
 
 - Reading a PR after the key of a release that no recorded pass counts was revoked (a request with too few signatures, or a pass not recorded yet): `explainHold` and the release request answer `chain_invalid` although nothing was altered (#287).
-- The Deny button (#365). Today a deny takes the two API calls.
 - Following a renamed repository: a deny stays with the repository name it was signed for.
 - Releasing a commit that is denied again after the key of an earlier release was revoked: that release can't be verified any more, so the check shows `Error` until a new push. Lists and the PR and decision reads say the commit is denied; `explainHold` and the release request answer `chain_invalid`. `needs_release` and the list can miss such a PR, because its recorded decision still says it passed.
 - Showing a release the signer no longer honours as held again, and letting people release it again (#192, #286).

@@ -469,7 +469,7 @@ test("S-365-5 every state of the pull request page by keyboard, on a phone and i
         }
         const buttons = box.getByRole("button");
         await expect(buttons).toHaveText(button === null ? [] : [button]);
-        // Nothing may say that the reader can deny it: there is no Deny button yet.
+        // Nothing may say that the reader can deny it: this gate's getPR doesn't.
         await expect(page.getByTestId("pr-detail")).not.toContainText(/you can (still )?deny/i);
         for (const [width, height] of SIZES) {
           await page.setViewportSize({ width, height });

@@ -563,7 +563,7 @@ describe("S-365-5 what the AI checks could say", () => {
   });
 });
 
-it("S-365-5 nothing says that the reader can deny: there is no Deny button yet", () => {
+it("S-436-2 nothing says that the reader can deny when getPR doesn't", () => {
   const said: string[] = [];
   for (const denies of [NONE, ONE_OF_TWO, DENIED, EARLIER, OVERRULED]) {
     for (const change of [{}, PASSED, RELEASED, RUNNING]) {

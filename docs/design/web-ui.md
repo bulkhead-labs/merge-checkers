@@ -669,35 +669,46 @@ claim too.
 
 **Decision box** (`DecisionBox`, `release-panel`)
 
-- It has a title, a sentence or two, and at most one button. `data-state` is the
-  first state that matches:
+- It has a title, a sentence or two, the state's own button, and Deny beside it when the
+  reader can deny. `data-state` is the first state that matches:
 
-| State | Title | Button |
-| --- | --- | --- |
-| `log`: the event log failed its check | Don't release anything | none |
-| `unconfirmed`: a signature without an answer | We can't tell if that went through | Refresh |
-| `sent`, `recorded`, `outdated`: what became of an attempt | Waiting for the gate; Your signature is recorded, or Release recorded; This can't be signed any more | none; Refresh for `outdated` |
-| `changed`: a newer decision than the one the reader was reading | This changed while you were reading | Show the new version |
-| `none` | Not checked yet | none |
-| `blocked`: the gate takes no release for this decision now | This can't be released now | none |
-| `undone`: a deny that no answer names yet | Denied | Refresh |
-| `stale` | A newer version is waiting | none |
-| `released` | Released | none |
-| `approved` | Passed | none |
-| `behind`: another answer has a newer result than `getPR`, and a check has no verdict yet | There's a newer result | Refresh |
-| `finished`: the same, and every check has a verdict | The checks have finished | Refresh |
-| `waiting`: one check already holds it, and another has no verdict yet | Waiting for the other checks | none |
-| `deciding` | Checking now | none |
-| `invalid`: the gate couldn't work out a result | This can't be released | none |
-| `already_signed` | 1 of 2 people released this, or You've signed | Open the request |
-| `can_sign` | Your decision; Denied; or Denied before, so a person decides | Release, or Overrule and release |
-| `worked_on_pr` | You can't release your own work | Open a request for someone else |
-| `not_on_release_list` | You can't release yet | Open a request for someone else |
-| `key_waiting` | Your key is still waiting | Open a request for someone else |
-| `key_type_refused` | Your key can't release here | Open a request for someone else |
-| `authors_unknown` | Nobody can release this | none |
-| `unknown`, no answer about who can release it | Couldn't check who can release it | Release, or none right after a refusal |
+| State | Title | Button | Deny |
+| --- | --- | --- | --- |
+| `log`: the event log failed its check | Don't release anything | none | no |
+| `unconfirmed`: a signature without an answer | We can't tell if that went through | Refresh | no |
+| `sent`, `recorded`, `outdated`: what became of an attempt | Waiting for the gate; Your signature is recorded, or Release recorded; This can't be signed any more | none; Refresh for `outdated` | no |
+| `changed`: a newer decision than the one the reader was reading | This changed while you were reading | Show the new version | no |
+| `deny_recorded`: the gate recorded the reader's deny, and no answer names it yet | Your deny is recorded | Refresh | no |
+| `none` | Not checked yet | none | no |
+| `blocked`: the gate takes no release for this decision now | This can't be released now | none | no |
+| `undone`: a deny that no answer names yet | Denied | Refresh | no |
+| `stale` | A newer version is waiting | none | no |
+| `released` | Released | none | yes |
+| `approved` | Passed | none | yes |
+| `behind`: another answer has a newer result than `getPR`, and a check has no verdict yet | There's a newer result | Refresh | no |
+| `finished`: the same, and every check has a verdict | The checks have finished | Refresh | no |
+| `waiting`: one check already holds it, and another has no verdict yet | Waiting for the other checks | none | yes |
+| `deciding` | Checking now | none | no |
+| `invalid`: the gate couldn't work out a result | This can't be released | none | yes |
+| `already_signed` | 1 of 2 people released this, or You've signed | Open the request | yes |
+| `can_sign` | Your decision; Denied; or Denied before, so a person decides | Release, or Overrule and release | yes |
+| `worked_on_pr` | You can't release your own work | Open a request for someone else | yes |
+| `not_on_release_list` | You can't release yet | Open a request for someone else | no |
+| `key_waiting` | Your key is still waiting | Open a request for someone else | no |
+| `key_type_refused` | Your key can't release here | Open a request for someone else | yes |
+| `authors_unknown` | Nobody can release this | none | yes |
+| `unknown`, no answer about who can release it | Couldn't check who can release it | Release, or none right after a refusal | yes |
 
+- **Deny** (`deny-start-button`) shows in the states above with a yes, when `getPR` says
+  `viewer_deny.state` is `can_deny` and the page knows of no deny that stops it or that
+  the reader made and nothing overrules. In the other states the gate may take a deny too, but there
+  is something newer to read first, or nothing to read yet. `viewer_deny` is a hint, as old as the last good `getPR`: the
+  gate checks again. The box adds "You can still deny it." to `approved` and `released`.
+  Release is the stronger button, except when an AI check objected: then Deny is. Deny is off while a
+  release starts.
+- For `key_waiting`, "Yours can be used from" a time, rounded up to the minute, shows
+  when `getPR` says too that the reader's key is waiting. It never says that they can
+  deny from then. The page reads itself again just after that time.
 - While a deny stops it, the states before anyone can decide have the title "Denied".
 - An objection or a failed check holds a pull request at once, and the gate takes no
   release before every check has a verdict. Until then the box is `waiting`: the banner
@@ -738,6 +749,17 @@ claim too.
     stays through live updates, and goes with a Refresh or when the reader starts
     again.
   - `sent` goes only with the gate's answer, or with what ends every line at once.
+- A line about a deny has its own rules (`denyLineEnds`), because a new decision or a release says
+  nothing about whether the gate has the deny. It goes when an answer names that deny, or
+  with a Refresh in which every read worked, which doesn't end `sent`. "We can't tell if that went
+  through" stays through every other read. A line about a deny that was cancelled or
+  refused also goes once the page knows of another deny by the reader. The line of a release
+  never takes the place of a deny that was sent and has no answer yet.
+- `finishDeny` says only that the deny is recorded, not whether it stops the pull
+  request. So `deny_recorded` takes the place of everything that the deny could have made false, in
+  the banner and the badge too, until an answer names the deny. An answer without it is
+  an older one, whenever it was asked for, because a deny never goes away. Meanwhile a release request
+  that doesn't list the deny gets no key.
   - A read that fails, or that can't say who may sign the same decision (`unknown`),
     ends no line. The gate gives no hint while it records a release.
 - When the answer to a signature arrives after a deny that ended that request, the
@@ -753,7 +775,8 @@ claim too.
 - After a failed signature, or when the page's last reread failed as the
   confirmation closed, the box doesn't repeat an older "You can.". It says "Couldn't
   check who can release it" until the page is read again. It says the same while the
-  reader's signature is on a request that may be over.
+  reader's signature is on a request that may be over, or on a `superseded` one when the
+  `explainHold` was asked for before that signature was read.
 - `log` also shows after the confirmation has closed. A Refresh in which every read
   worked ends it, and connects live updates again.
 - A released PR says who released it by login, using the summary only when it
@@ -766,14 +789,16 @@ claim too.
 - `web/src/testing/wholePage.ts` lists the words that no part of the page may say, closed
   sections too, once an answer has made them false. The same walks check it after every
   step, and `s457_waiting.test.tsx` checks it for orders of answers written by hand.
-- `web/src/s419_random_steps.test.tsx` takes the banner, this box and the key
-  confirmation through random steps. It fails when a sentence contradicts what its row
+- `web/src/s419_random_steps.test.tsx` takes the banner, this box, the key
+  confirmation and the deny dialog through random steps. It fails when a sentence contradicts what its row
   in `web/src/testing/releaseLines.ts` says makes it false. The rows are written by hand,
-  so it finds only what they look for. At the end it refreshes the page, and fails when the
-  gate would take the reader's signature and the key isn't offered. It doesn't notice a
+  so it finds only what they look for. It also fails when the answer to a deny was lost and
+  the box doesn't say so. At the end it refreshes the page, and fails when the
+  gate would take the reader's signature or deny and the page doesn't offer it. It doesn't notice a
   sentence that is missing, its gate never goes back to a decision once it has made a
-  newer one, and its reader can always sign, so the other hints about who can sign don't
-  come up. `web/src/lib/decisionbox.test.ts` has each of those.
+  newer one, and its reader is always on the release list with a key that works, so the other hints about
+  who can sign or deny don't come up. `web/src/lib/decisionbox.test.ts` and
+  `web/src/s436_deny.test.tsx` have those.
 
 **Diff** (`DiffView`, `pr-diff`)
 
@@ -862,6 +887,37 @@ claim too.
 - It can always be closed. Closing during the key prompt ends the prompt and
   sends nothing. A signature already sent can't be taken back, so the box says
   that it was sent, and then the answer as described under Decision box.
+
+**Deny dialog** (`DenyDialog`, `useDenySigning`)
+
+- Two steps over the pull request. The first (`deny-dialog`) asks why, and Continue calls
+  `beginDeny`. The second is the key confirmation, for what the gate answered; its key button
+  calls `finishDeny`. Back goes to the reason, until the signature is on its way.
+- The field takes what the gate takes (`facts.ValidateDenyReason`): up to 500 code
+  points, and no character that isn't printed or renders as nothing; the dialog names the first one that it
+  can't use. Line breaks, tabs and other spaces become plain spaces as they are typed, so that what is on screen
+  is what is signed. It says that everyone who can read this gate can see the reason.
+- The reason stays in the page's memory while the page is open, also after a failure or
+  after closing the dialog, and goes once the deny is recorded. It isn't stored anywhere.
+- No key prompt opens unless the gate's answer is a deny of this pull request with
+  exactly this reason, names at least one key, and its challenge is the `deny_id`. The
+  page doesn't work out the digest again, as with a release. Otherwise it says "The gate's answer isn't for what you
+  asked, so nothing was signed." Any of the keys that the gate named can sign.
+- The sentence and the exact text come from what is signed. The heading has the
+  page's title only when it belongs to the version on screen and has no hidden characters, and else
+  "Deny app #7?". The title isn't signed.
+- It says what the deny does: with one person needed, that the gate won't pass it unless a
+  release overrules the deny, and that it can still merge until GitHub is updated when the last
+  settled check is a success; with more, how many it takes. Always that it doesn't undo a
+  merge. "GitHub only says Denied." shows only when this deny is enough and the
+  decision on screen is the valid one that it is for; otherwise "GitHub doesn't show your reason."
+  Both are in `onGitHub` in `lib/denywords.ts`; #469 changes what GitHub shows.
+- Five minutes after the gate's answer arrived the dialog goes back to the reason, by elapsed time.
+  It does so too when the page reads that the reader has denied it somewhere else.
+- It uses the page's one refresh gate, which `useReleaseSigning` owns: nothing is read
+  while the key prompt is open, and a release and a deny can't be signed at once.
+- After a refused signature the page is read before the dialog says why. When an
+  answer names the deny, it was recorded after all, and the dialog closes.
 
 **Signing pages** (Release confirmation and Approve a change)
 
@@ -1471,7 +1527,8 @@ returns)
   required and active exclusions; fresh release/proposal assertions sign the
   server digest with user verification required, binding the session
   credential id remembered in non-secret `sessionStorage` when available and
-  falling back to discoverable. Sign-in, the dedicated Create organization
+  falling back to discoverable; a deny instead allows each of the credential ids that the
+  gate named. Sign-in, the dedicated Create organization
   screen (code typed or from the stripped fragment, org confirmation, GitHub
   link, code and GitHub-done marker in `sessionStorage`, reload redeem-first
   fallback, error copies, key creation then sign-in on `/setup`; synced-key
@@ -1521,7 +1578,9 @@ hook, `lib/useEvents.ts`, over the existing event stream.
 - **Events that refetch:** lists use `decision.*`, `verdict.recorded`,
   `release.recorded`, `deny.recorded`, `policy.version`, `pr.input` and
   `pr.snapshot`. The PR page adds
-  `pr.snapshot`, `run.recorded`, `release.requested` and `signer.settled`. The
+  `pr.snapshot`, `run.recorded`, `release.requested`, `signer.settled`,
+  `credential.enrolled` and `credential.revoked`, and also refetches when the reader's
+  waiting key becomes usable, which has no event. The
   release page uses `release.recorded`, `deny.recorded`, `decision.*`, `pr.snapshot` and
   `policy.version`; the proposal page `proposal.*` and `policy.version`. People
   uses `person.*`, `credential.enrolled`, `credential.revoked`,
@@ -1603,6 +1662,8 @@ What a failed signature says:
 | Other key error | "Nothing was signed." and the reason |
 | 403 on a release | "Nothing was released. You're not allowed to release this." and the viewer reason, when the PR's latest decision is the one being signed |
 | 409, replay or changed state | What the server said, then a reload |
+| 403 or 409 on a deny | What the server said, in the past tense, or "The gate refused your signature. Start again." when it gave no reason. Never that nothing was recorded |
+| No answer, an unreadable one or 5xx after a deny's prompt | "We can't tell if that went through" on the page, until an answer names the deny or a Refresh works |
 | No answer, an unreadable one or 5xx after the prompt | "We couldn't confirm that your signature arrived.", then a reload; it never retries by itself |
 
 After the last one, neither signing page nor the key confirmation lets the reader
@@ -1620,6 +1681,12 @@ or proposal is no longer open.
 The key confirmation shows the state it read itself, so it adds nothing when the
 newest read worked, and "We couldn't load the latest state. Close this and use Refresh
 before you try again." when it didn't.
+
+When a deny can't start, nothing was signed and the reason stays: the dialog says what the
+server said for a 403 or 409, "The gate didn't accept this reason. Change it and try
+again." for a 400, "The gate's event log failed its check, so it couldn't start the deny."
+for `chain_invalid`, and "Couldn't reach the gate, so nothing was signed. Try again." for
+no answer or another 5xx.
 
 When a page can't load:
 
@@ -1644,8 +1711,7 @@ When a page can't load:
 - Host doctor findings and jurisdiction facts on Status, and Status checks of branches other than the default one (#127).
 - Showing price, limits and capability of added or removed models in the policy diff (#254).
 - A link from the GitHub check to the gate (#266).
-- A Deny button on the pull request page, and the time when a waiting key can be used
-  (#436). Until then nothing on the page says that the reader can deny.
+- Who denied a pull request and why, on the GitHub check (#469).
 - An AI summary at the top of the pull request page (#371).
 - Noticing closed pull requests on GitHub (#343); the list says a closed one
   may still be listed.
