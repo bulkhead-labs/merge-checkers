@@ -1198,7 +1198,7 @@ func (r *runner) stageMergeRefused(ctx context.Context) error {
 			return err
 		}
 		r.n.Line("Bob tries to merge PR #1. GitHub refuses (HTTP 405): %s. main is still %s.", reply.Message, short(mainSHA))
-		r.n.Line("Step 6 complete: GitHub refused the merge; main is still %s. Next: open Pull requests -> PR #1 (or Home -> Needs you), click Review and release (or Start release) and sign with %s's key.", short(mainSHA), OwnerLogin)
+		r.n.Line("Step 6 complete: GitHub refused the merge; main is still %s. Next: open Pull requests -> PR #1 (or Home -> Needs you), click Release (or Start release) and sign with %s's key.", short(mainSHA), OwnerLogin)
 		return nil
 	default:
 		return fmt.Errorf("merge of PR #1: HTTP %d: %s", status, body)
@@ -1217,7 +1217,7 @@ func (r *runner) stageReleaseAndMergePR1(ctx context.Context) error {
 	if pr.Merged {
 		return r.finishPR1Merge(ctx, bob, pr.MergeCommitSHA, "")
 	}
-	r.n.Line("Waiting for %s to release PR #1 in the browser (Pull requests -> PR #1 -> Review and release, or Home -> Needs you).", OwnerLogin)
+	r.n.Line("Waiting for %s to release PR #1 in the browser (Pull requests -> PR #1 -> Release, or Home -> Needs you).", OwnerLogin)
 	refusedID := ""
 	for {
 		d, err := r.waitDecision(ctx, 0, r.state.PR1, r.state.PR1Head, decisionPasses)
@@ -1538,7 +1538,7 @@ func (r *runner) stageReleaseAndMergePR4(ctx context.Context) error {
 		}
 		lastStatus = st.key
 		if st.ready {
-			r.n.Line("Waiting for %s to release PR #4 in the browser (Pull requests -> PR #4 -> Review and release, or Home -> Needs you).", SecondReviewerLogin)
+			r.n.Line("Waiting for %s to release PR #4 in the browser (Pull requests -> PR #4 -> Release, or Home -> Needs you).", SecondReviewerLogin)
 		} else {
 			r.n.Line("%s", st.line)
 		}
@@ -1552,7 +1552,7 @@ func (r *runner) stageReleaseAndMergePR4(ctx context.Context) error {
 	} else {
 		lastStatus = st.key
 		if st.ready {
-			r.n.Line("Waiting for %s to release PR #4 in the browser (Pull requests -> PR #4 -> Review and release, or Home -> Needs you).", SecondReviewerLogin)
+			r.n.Line("Waiting for %s to release PR #4 in the browser (Pull requests -> PR #4 -> Release, or Home -> Needs you).", SecondReviewerLogin)
 		} else {
 			r.n.Line("%s", st.line)
 		}

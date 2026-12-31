@@ -320,7 +320,7 @@ for (const [name, value] of Object.entries({
   Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
 }
 
-function descendants(node: MiniNode): MiniElement[] {
+export function descendants(node: MiniNode): MiniElement[] {
   return node.childNodes.flatMap((child) =>
     child instanceof MiniElement ? [child, ...descendants(child)] : descendants(child),
   );

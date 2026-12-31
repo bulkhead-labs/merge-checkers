@@ -204,7 +204,7 @@ func buildDenyView(denies []release.CommitDeny, j *denyJudgement) (apigen.DenyVi
 			view.Needed = d.Needed
 		}
 		view.Items = append(view.Items, apigen.DenyItem{
-			DenyId: d.ID, Pr: d.Record.Action.PR, PersonId: d.Person, Reason: d.Record.Action.Reason, At: d.Record.At,
+			DenyId: d.ID, Pr: d.Record.Action.PR, HeadSha: d.Record.Action.Head, PersonId: d.Person, Reason: d.Record.Action.Reason, At: d.Record.At,
 			Overruled: j != nil && j.overruled[d.ID],
 		})
 	}

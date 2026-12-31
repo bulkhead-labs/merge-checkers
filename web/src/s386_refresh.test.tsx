@@ -78,7 +78,7 @@ const SCREENS: Screen[] = [
     read: PR,
     before: PASSED,
     after: DENIED_PAGE,
-    old: "Passed its checks. Nothing to release.",
+    old: "The gate lets it merge.",
     fresh: "It logs the token.",
   },
   {
@@ -132,7 +132,7 @@ const CELLS = SCREENS.flatMap((screen) =>
 );
 
 describe("S-386-10 a failed refetch keeps the old state and says it may be out of date", () => {
-  it.each(CELLS)("$name, $failure", async ({ screen, fail }) => {
+  it.each(CELLS)("$name, $failure", async ({ screen, failure, fail }) => {
     await gate.open(screen.path);
     await settle(screen, good(screen.before));
     expect(text()).toContain(screen.old);
@@ -140,7 +140,10 @@ describe("S-386-10 a failed refetch keeps the old state and says it may be out o
 
     await event();
     await settle(screen, fail);
-    expect(text()).toContain(screen.old);
+    // The pull request page lets nobody trust a decision whose log failed its check.
+    const bad = screen.path === PR && failure === "chain_invalid";
+    expect(text()).toContain(bad ? "Don't release anything" : screen.old);
+    expect(text().includes(screen.old)).toBe(!bad);
     expect(note()).toBe(NOTE);
 
     // A second failure doesn't take it away; the next good read does.

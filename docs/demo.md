@@ -186,16 +186,16 @@ because the required check has not passed."
 
 **Do:** In your first tab (the one where you created your key), open **Pull
 requests**, tab **Needs release**, and open **Cache npm packages in CI**
-(storefront #1). In the **Release** panel click **Review and release**. A
+(storefront #1). In the **Decision** box click **Release**. A
 confirmation opens on the same page. Read what will happen, open **Exactly what
 your key signs** to see the signed fields, then click **Release with your key**
 and approve with your key.
 
-**You should see:** The PR page shows **Why it's held** (the rule
-`ci-workflow-edits` objected on `.github/workflows/ci.yml`) and the Release
-panel says "You can release it." The confirmation says "You're letting
-acme/storefront #1 merge into main." After signing it closes, and the panel says
-"Released for this commit." Then the terminal prints `Bob merges PR
+**You should see:** The PR page says "Held: it edits a workflow". **What held it**
+shows that the rule `ci-workflow-edits` objected on `.github/workflows/ci.yml`,
+and the **Decision** box says "One person needs to release it. You can." The
+confirmation says "You're letting acme/storefront #1 merge into main." After
+signing it closes, and the page says "Released by alice". Then the terminal prints `Bob merges PR
 #1 again. GitHub accepts (HTTP 200). main is now <sha>.` and `Step 7 complete:
 PR #1 is released and merged; main is now <sha>.` The pull request leaves
 **Needs release**.
@@ -273,15 +273,15 @@ approve.
 
 **Do (Carol, in her profile):** In the tab where she created her key, open
 **Pull requests**, tab **Needs release**, and open **Deploy every night**
-(storefront #4). Click **Review and release**, then **Release with your key**
+(storefront #4). Click **Release**, then **Release with your key**
 and approve.
 
 **You should see:** Alice's People list shows carol under **Can release** as
 "Yes" and the terminal prints `Step 10 complete: carol can release.` When PR
 #4 opens it is **Held** by `ci-workflow-edits` on
 `.github/workflows/deploy.yml`; the terminal waits with `Waiting for carol to
-release PR #4 in the browser`. In Carol's profile, the panel says "Released for
-this commit." after signing. The terminal prints
+release PR #4 in the browser`. In Carol's profile, the page says "Released by
+carol" after signing. The terminal prints
 `Step 11 complete: PR #4 was released by carol and merged; main is now
 <sha>.`, then prints `Demo steps 1 to 11 are complete: PR #1 was released
 and merged; PR #2 is approved; PR #3 is held by first-check; PR #4 was
@@ -350,18 +350,19 @@ Do this after Carol is allowed to release and before she releases PR #4:
    **Approve with your key** and approve. Because the starter rules have no
    change delay, the new rules are in force once the proposal is applied.
    Open pull requests are checked again within about a minute; until then
-   PR #4's page says "There's a newer commit, base or policy. Wait for the new
-   checks." and updates by itself when the new check finishes.
+   PR #4's page says "A newer version is waiting" and updates by itself when the
+   new check finishes. If you had it open, it then says "This changed while you
+   were reading": click **Show the new version**.
 4. In Carol's profile, in the tab where she created her key, open PR #4 and
-   click **Review and release**, then **Release with your key**. If
-   **Review and release** is not there yet, wait for the page to update from
+   click **Release**, then **Release with your key**. If
+   **Release** is not there yet, wait for the page to update from
    the stale message (up to about a minute). The confirmation says "0 of 2
-   people have signed." After signing, the panel says "You've signed. Waiting
-   for someone else."
-5. In Alice's first tab, open PR #4, click **Review and release** (this opens
+   people have signed." After signing, the page says "1 of 2 people released
+   this".
+5. In Alice's first tab, open PR #4, click **Release** (this opens
    the same request). The confirmation says "1 of 2 people have signed: carol".
-   Click **Release with your key**. The panel says "Released for this commit."
-   and `mc play` merges PR #4.
+   Click **Release with your key**. The page says "Released by carol and
+   alice" and `mc play` merges PR #4.
 
 While the two-person release is waiting for the second signature, the
 terminal's waiting line still names only Carol, even after she has signed.

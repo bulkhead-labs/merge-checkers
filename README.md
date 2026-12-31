@@ -233,7 +233,7 @@ What it seeds through the real product paths:
   mergeable). Bob tries to merge PR #1 while it is held and GitHub refuses
   (HTTP 405).
 - It waits for you to start and sign the release for PR #1 in the UI
-  (Pull requests -> PR #1 -> Review and release, or Home -> Needs you). It creates
+  (Pull requests -> PR #1 -> Release, or Home -> Needs you). It creates
   no release request; the decision passes, the signer posts success, and `mc play`
   merges PR #1 (HTTP 200).
 - Then it proposes one policy change through the API: add the AI review check

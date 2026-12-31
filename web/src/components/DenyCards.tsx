@@ -16,17 +16,12 @@ export function DenyCards({
   known: Known;
   names: Record<string, string> | null;
 }) {
-  const { state, items, people, needed } = pageDenies(known);
+  const { state, items } = pageDenies(known);
   if (items.length === 0) {
     return null;
   }
   return (
     <div data-testid={TEST_IDS.prDenies}>
-      {state === "below" && people < needed ? (
-        <p className="status-text">
-          {people} of {needed} denies so far. It isn&apos;t stopped yet.
-        </p>
-      ) : null}
       {items.map((deny) => (
         <article className="check-card held-card" key={deny.deny_id}>
           <div className="check-card-heading">

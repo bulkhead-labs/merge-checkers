@@ -4,7 +4,7 @@
  * don't depend on how the page is built.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type * as PRWords from "./lib/prwords";
+import type * as Decision from "./lib/decisionbox";
 import type * as ReleaseFacts from "./lib/releasefacts";
 import type * as ReleaseWords from "./lib/releasewords";
 import { runWalk, SEEDS } from "./testing/releaseWalk";
@@ -20,7 +20,7 @@ vi.mock("./lib/releasewords", async (original) => {
       // The panel isn't told why there was nothing to sign.
       return block && undone.round === 2 ? { ...block, panel: null } : block;
     },
-    // Nor does a newer decision that only explainHold names; see releasePanelState below.
+    // Nor does a newer decision that only explainHold names; see decisionState below.
     lineEnds: (line: ReleaseWords.ReleaseLine, known: ReleaseFacts.Known, read: "older" | "live" | "refresh") =>
       real.lineEnds(line, undone.round === 3 ? { ...known, newer: null } : known, read),
   };
@@ -36,12 +36,12 @@ vi.mock("./lib/releasefacts", async (original) => {
   };
 });
 
-vi.mock("./lib/prwords", async (original) => {
-  const real = await original<typeof PRWords>();
+vi.mock("./lib/decisionbox", async (original) => {
+  const real = await original<typeof Decision>();
   return {
     ...real,
-    releasePanelState: (...args: Parameters<typeof real.releasePanelState>) => {
-      const state = real.releasePanelState(...args);
+    decisionState: (known: ReleaseFacts.Known) => {
+      const state = real.decisionState(known);
       // A newer commit no longer ends a line about a signature.
       return undone.round === 3 && (state.state === "stale" || state.state === "blocked")
         ? { ...state, state: "unknown" as const }
@@ -74,8 +74,8 @@ async function failures(says: RegExp): Promise<Array<{ seed: number; problem: st
 
 describe("the random walks fail when they should", () => {
   it.each([
-    ["S-419-1", 2, /the release panel says "You can release it\."\nbut the page has been told that (the reader has signed|the pull request was released) \(step \d+\)\./],
-    ["S-419-2", 3, /the release panel says "(Approval recorded — waiting for 1 more people|Release recorded|You've signed\. Waiting for someone else)\."\nbut the page has been told that there is a newer commit, base or policy \(step \d+\)\./],
+    ["S-419-1", 2, /the decision box says "(?:Your decision|One person needs to release it\. You can\.|2 people need to release it\. You can be one of them\.)"\nbut the page has been told that (the reader has signed|the pull request was released) \(step \d+\)\./],
+    ["S-419-2", 3, /the decision box says "(Your signature is recorded|Release recorded)"\nbut the page has been told that there is a newer commit, base or policy \(step \d+\)\./],
   ] as const)(
     "%s finds round %i's fault of #405 and prints the seed and the steps",
     async (_, round, says) => {

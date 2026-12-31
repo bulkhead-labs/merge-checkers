@@ -6,8 +6,8 @@
  */
 import { describe, expect, it } from "vitest";
 import { TEST_IDS } from "./testids";
-import { byTestId, miniDocument, type MiniElement } from "./testing/miniDom";
-import { SENTENCES, type Context } from "./testing/releaseLines";
+import { byTestId, descendants, miniDocument, type MiniElement } from "./testing/miniDom";
+import { placesOf, SENTENCES, type Context } from "./testing/releaseLines";
 import { extraSeeds, runWalk, SEEDS, type Coverage, type ReleaseWalk, type WalkOptions } from "./testing/releaseWalk";
 
 const coverage: Coverage = { sentences: new Set(), steps: new Set() };
@@ -94,8 +94,11 @@ describe("random steps on the pull request page and the key confirmation", () =>
     const unknown = (where: string) =>
       `Unknown line in the ${where}: "${NEW}". Add it to web/src/testing/releaseLines.ts, with what makes it false.`;
 
-    it("in the panel", async () => {
-      expect(await checked((walk) => void walk.panel!.appendChild(paragraph()))).toContain(unknown("release panel"));
+    it("in the state banner", async () => {
+      expect(await checked((walk) => void walk.banner!.appendChild(paragraph()))).toContain(unknown("state banner"));
+    });
+    it("in the decision box", async () => {
+      expect(await checked((walk) => void walk.panel!.appendChild(paragraph()))).toContain(unknown("decision box"));
     });
     it("in the dialog", async () => {
       expect(await checked((walk) => void walk.confirmation!.appendChild(paragraph()))).toContain(
@@ -104,10 +107,10 @@ describe("random steps on the pull request page and the key confirmation", () =>
     });
     it("at the end of a line that it knows", async () => {
       const problem = await checked((walk) => {
-        const text = walk.panel!.childNodes.find((child) => child.textContent === "You can release it.")!;
+        const text = descendants(walk.panel!).find((child) => child.textContent === "2 people need to release it. You can be one of them.")!;
         text.appendChild(miniDocument.createTextNode(` ${NEW}`));
       });
-      expect(problem).toContain(unknown("release panel"));
+      expect(problem).toContain(unknown("decision box"));
     });
     it("but not inside the closed section with what the key signs", async () => {
       const problem = await checked(
@@ -136,7 +139,7 @@ describe("random steps on the pull request page and the key confirmation", () =>
     [
       "#406 request ended",
       "panel",
-      "You've signed. Waiting for someone else.",
+      "You've signed",
       {
         script: [
           ...SIGNED_ELSEWHERE,
@@ -325,7 +328,7 @@ describe("random steps on the pull request page and the key confirmation", () =>
     [
       "#432 fault 8",
       "panel",
-      "We couldn't confirm that your signature arrived.",
+      "We can't tell if that went through",
       {
         script: [
           ...DIALOG,
@@ -373,7 +376,7 @@ describe("random steps on the pull request page and the key confirmation", () =>
     [
       "#432 fault 2",
       "panel",
-      "You've signed. Waiting for someone else.",
+      "You've signed",
       { script: [...SIGNED_ELSEWHERE, "getReleaseRequest 1: now", "the request expires", "getPR 3: now", "explainHold 3: now", "getReleaseRequest 2: 500", "close"] },
     ],
     [
@@ -403,13 +406,13 @@ describe("random steps on the pull request page and the key confirmation", () =>
     [
       "#432 fault 4",
       "panel",
-      "Review and release",
+      "You'll need your release key.",
       { signersNeeded: 1, script: [...REFUSED, "someone else signs, no event", "explainHold, for the reason: now", "close"] },
     ],
     [
       "#432 fault 5",
       "panel",
-      "You've signed. Waiting for someone else.",
+      "You've signed",
       { script: [...LOADED, "the reader signs in another tab, no event", "start", "an event", "getPR 2: now", "explainHold 2: now", "the request expires", "start: answered", "close"] },
     ],
     [
@@ -445,7 +448,7 @@ describe("random steps on the pull request page and the key confirmation", () =>
     [
       "#432 fault 9",
       "panel",
-      "Denied by a person.",
+      "Denied by Unknown person",
       { signersNeeded: 1, script: ["someone denies it, no event", ...LOADED, "an event", "getPR 2: now", "someone else signs, no event", "explainHold 2: now"] },
     ],
     [
@@ -481,7 +484,7 @@ describe("random steps on the pull request page and the key confirmation", () =>
     [
       "#432 fault 11",
       "panel",
-      "Checks are still running.",
+      "Checking now",
       { script: ["push, no event", "checks are running, no event", "getPR 1: now", "checks held it, no event", "explainHold 1: now", "getPRContent 1: now"] },
     ],
     [
@@ -547,25 +550,25 @@ describe("random steps on the pull request page and the key confirmation", () =>
     [
       "#432 fault 10",
       "panel",
-      "Releasing it overrules the deny.",
+      "overrule the deny",
       { script: ["someone denies it, no event", ...LOADED, "an event", "getPR 2: now", "push, no event", "explainHold 2: now"] },
     ],
     [
       "#432 fault 11",
       "panel",
-      "There's a newer commit, base or policy. Wait for the new checks.",
+      "Wait for the new checks.",
       { script: ["push, no event", "getPR 1: now", "checks held it, no event", "explainHold 1: now", "getPRContent 1: now"] },
     ],
     [
       "#432 fault 6",
       "panel",
-      "Released for this commit.",
+      "Released",
       { signersNeeded: 1, script: [...RELEASED, "someone denies it, no event", "getReleaseRequest 1: now", "close"] },
     ],
     [
       "#432 fault 6",
       "panel",
-      "Released with a key.",
+      "Signed with a key.",
       { signersNeeded: 1, script: [...RELEASED, "someone denies it, no event", "getReleaseRequest 1: now", "close"] },
     ],
     [
@@ -577,7 +580,7 @@ describe("random steps on the pull request page and the key confirmation", () =>
     [
       "#432 fault 4",
       "panel",
-      "Denied by a person.",
+      "Denied by Unknown person",
       { script: ["someone denies it, no event", ...REFUSED, "someone denies it, no event", "explainHold, for the reason: now", "getReleaseRequest 1: 500", "close"] },
     ],
     [
@@ -601,19 +604,19 @@ describe("random steps on the pull request page and the key confirmation", () =>
     [
       "#432 fault 15",
       "panel",
-      "Denied by a person.",
+      "Denied by Unknown person",
       { signersNeeded: 2, script: ["someone denies it, no event", "push, no event", "getPR 1: now", "someone denies it, no event", "explainHold 1: now", "getPRContent 1: now"] },
     ],
     [
       "#432 fault 15",
       "panel",
-      "Releasing it overrules the deny.",
+      "overrule the deny",
       { script: ["someone denies it, no event", ...LOADED, "someone denies it, no event", "start", "start: answered", "close"] },
     ],
     [
       "#432 fault 15",
       "panel",
-      "Denied by a person.",
+      "Denied by Unknown person",
       { script: ["someone denies it, no event", "getPR 1: now", "push, no event", "checks held it, no event", "someone denies it, no event", "explainHold 1: now", "getPRContent 1: now"] },
     ],
     [
@@ -631,13 +634,13 @@ describe("random steps on the pull request page and the key confirmation", () =>
     [
       "#432 fault 17",
       "panel",
-      "Released for this commit.",
+      "Released",
       { signersNeeded: 1, script: [...RELEASED, "getReleaseRequest 1: now", "close", "getPR 3: now", "push, no event", "checks held it, no event", "someone denies it, no event", "explainHold 3: now"] },
     ],
     [
       "#432 fault 17",
       "panel",
-      "Passed its checks. Nothing to release.",
+      "Passed",
       { script: ["push, no event", "checks passed it, no event", "getPR 1: now", "push, no event", "checks held it, no event", "someone denies it, no event", "explainHold 1: now", "getPRContent 1: now"] },
     ],
     [
@@ -649,13 +652,13 @@ describe("random steps on the pull request page and the key confirmation", () =>
     [
       "#432 fault 18",
       "panel",
-      "Review and release",
+      "You'll need your release key.",
       { signersNeeded: 1, script: [...LOADED, "someone else signs, no event", "start", "start: answered", "getPR 2: now", "explainHold 2: 500", "getPRContent 2: now"] },
     ],
     [
       "#432 case a",
       "panel",
-      "Released for this commit.",
+      "Released",
       { signersNeeded: 1, script: UNDONE },
     ],
     [
@@ -736,22 +739,22 @@ describe("random steps on the pull request page and the key confirmation", () =>
       { script: [...REPLACED, ...BACK.slice(0, -1), "getReleaseRequest 2: 500"] },
     ],
     ["the gate refused a signature only while it was superseded", "dialog", "Release with your key", { script: REFUSED_MEANWHILE }],
-    ["a late start answer misses a deny", "panel", "You've signed. Waiting for someone else.", { script: DENIED_MEANWHILE }],
+    ["a late start answer misses a deny", "panel", "You've signed. One more person on the release list has to.", { script: DENIED_MEANWHILE }],
     [
       "a late start answer is about a request that ran out",
       "dialog",
       "We can't tell whether this request can still be signed. Close this and start again.",
       { script: EXPIRED_MEANWHILE },
     ],
-    ["the same, on the panel", "panel", "Couldn't check who can release it. Use Refresh.", { script: EXPIRED_MEANWHILE }],
-    ["the page is read again after that", "panel", "You've signed. Waiting for someone else.", { script: [...EXPIRED_MEANWHILE, "getPR 3: now", "explainHold 3: now"] }],
+    ["the same, on the panel", "panel", "Couldn't check who can release it", { script: EXPIRED_MEANWHILE }],
+    ["the page is read again after that", "panel", "You've signed. One more person on the release list has to.", { script: [...EXPIRED_MEANWHILE, "getPR 3: now", "explainHold 3: now"] }],
     [
       "only the request shows the release that overruled the deny",
-      "panel",
-      "Released for this commit, overruling a deny.",
+      "banner",
+      "This overruled the earlier deny.",
       { signersNeeded: 1, script: ["someone denies it, no event", ...DIALOG, "someone else signs", "getReleaseRequest 1: now"] },
     ],
-    ["an old request is read after the release that overruled the deny", "panel", "Released for this commit, overruling a deny.", { signersNeeded: 1, script: OVERRULED }],
+    ["an old request is read after the release that overruled the deny", "banner", "This overruled the earlier deny.", { signersNeeded: 1, script: OVERRULED }],
   ])("when %s, the %s says %s", async (_, place, said, options) => {
     let screen: Record<string, string | null> = {};
     const inspect = (walk: ReleaseWalk) => void (screen = JSON.parse(walk.screens.at(-1)!));
@@ -761,7 +764,10 @@ describe("random steps on the pull request page and the key confirmation", () =>
 
   /** What the page says instead. Few random walks get to these. */
   it.each<[Context["place"], string, WalkOptions & { script: string[] }]>([
-    ["panel", "There's a newer commit, base or policy. Use Refresh to see it.", { script: [...LOADED, "an event", "getPR 2: now", "push, no event", "checks held it, no event", "explainHold 2: now"] }],
+    ["panel", "We can't tell if that went through. Your key signed, but we lost the answer.", { script: [...DIALOG, ...LOST, "close", "getPR 3: chain_invalid"] }],
+    ["panel", "Your decision", { script: [...LOADED, "push, no event", "checks held it", "getPR 2: now", "explainHold 2: now", "getPRContent 2: now", "show the new version", "getPR 3: now", "explainHold 3: now", "getPRContent 3: now"] }],
+    ["panel", "Denied before, so a person decides", { script: ["someone denies it, no event", "push, no event", "checks passed it, no event", ...LOADED] }],
+    ["panel", "This changed while you were reading", { script: [...LOADED, "an event", "getPR 2: now", "push, no event", "checks held it, no event", "explainHold 2: now"] }],
     ["panel", "There's a newer commit, base or policy, or the gate is checking this one again. Wait for the new result.", { script: ["getPR 1: now", "push, no event", "explainHold 1: now", "getPRContent 1: now"] }],
     ["panel", "The checks have finished. Use Refresh to see the result.", { script: ["push, no event", "checks are running, no event", "getPR 1: now", "checks held it, no event", "explainHold 1: now", "getPRContent 1: now"] }],
     ["panel", "Someone denied this, so the release doesn't count. Use Refresh to read the deny.", { signersNeeded: 1, script: UNDONE }],
@@ -783,8 +789,8 @@ describe("random steps on the pull request page and the key confirmation", () =>
 
   // Last, because it is about all the walks above.
   it("reaches every sentence in the table", () => {
-    const all = SENTENCES.flatMap(({ text, in: place }) =>
-      (place === "both" ? ["panel", "dialog"] : [place]).map((one) => `${one}: ${text}`),
+    const all = SENTENCES.map((sentence) => [sentence.text, placesOf(sentence)] as const).flatMap(([text, places]) =>
+      places.map((one) => `${one}: ${text}`),
     );
     expect(all.filter((sentence) => !coverage.sentences.has(sentence))).toEqual([]);
   });

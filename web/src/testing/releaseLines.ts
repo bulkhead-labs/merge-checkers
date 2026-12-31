@@ -1,7 +1,7 @@
 /**
- * Every sentence that the release panel and the key confirmation can show in the
+ * Every sentence that the state banner, the decision box ("panel") and the key confirmation can show in the
  * random walks (releaseWalk.tsx), and what makes each one false. A sentence that
- * isn't here fails the walk, so a new line on either adds a row. `{…}` stands for
+ * isn't here fails the walk, so a new line on any of them adds a row. `{…}` stands for
  * a value that the walk checks too.
  *
  * The rows are written by hand, and a walk is only as strict as they are: an answer that a
@@ -13,6 +13,7 @@
  */
 import { PERSON_ID } from "./gate";
 import {
+  personOf,
   shortCommit,
   type Fact,
   type HintFact,
@@ -43,7 +44,7 @@ export interface Attempt {
 
 /** All that the page has been told, and what it still waits for. */
 export interface Context {
-  place: "panel" | "dialog";
+  place: "banner" | "panel" | "dialog";
   /** Every answer that the page used, oldest first. */
   facts: Fact[];
   /** Every 409 to a start or a signature, oldest first. */
@@ -55,7 +56,7 @@ export interface Context {
   last: Record<"page" | "request", "ok" | "failed" | "chain_invalid">;
   /**
    * An attempt failed then, or the confirmation closed after a failed read, so the page
-   * no longer says who can sign by an older hint (web-ui.md, Release panel).
+   * no longer says who can sign by an older hint (web-ui.md, Decision box).
    */
   doubt: number;
   /** The decision that the reader last tried to release, until the confirmation opens or a Refresh. */
@@ -70,7 +71,8 @@ type Reason = string | null;
 
 export interface Sentence {
   text: string;
-  in: "panel" | "dialog" | "both";
+  /** "both": the box and the dialog. "page": the banner and the box. */
+  in: "banner" | "panel" | "dialog" | "both" | "page";
   /** For a sentence that no answer can make false: why not. */
   stands?: string;
   falseWhen?: (c: Context, value: Record<string, string>) => Reason;
@@ -238,8 +240,8 @@ function signatureWaits(c: Context): Reason {
     const again = canSign(fact) && !newDeny(c.page.pr, fact);
     const deny = newDeny(fact, signed) && !outlived(c, fact);
     const what = ends(fact, signed) ? ENDED : deny ? DENIED : again ? AGAIN : null;
-    // The line stays when the page can't tell which answer is newer (web-ui.md, Release
-    // panel: only a read that began after the line ends it). A deny is never taken back,
+    // The line stays when the page can't tell which answer is newer (web-ui.md, Decision
+    // box: only a read that began after the line ends it). A deny is never taken back,
     // so an answer with one more is always the newer one.
     const newer =
       fact.asOf > signed.asOf && (deny || signed === shown || c.place === "dialog" || fact.asked >= line);
@@ -278,7 +280,7 @@ const releasable = (fact: Fact): boolean =>
       ? fact.status === "open"
       : fact.current && fact.decided && fact.denied;
 
-/** "You can release it.", and that a decision still waits for a release. */
+/** That a decision still waits for a release. */
 function waitsForRelease(c: Context): Reason {
   const released = releasedFact(c);
   const moved = movedFact(c);
@@ -341,7 +343,7 @@ function aboutAttempt(c: Context, signed = signedFact(c)): Reason {
 
 /**
  * "Nothing was signed" and "Nothing was released". On the panel a newer commit without a
- * decision, or the end of the request, doesn't end them (web-ui.md, Release panel).
+ * decision, or the end of the request, doesn't end them (web-ui.md, Decision box).
  */
 function nothingHappened(c: Context): Reason {
   if (c.place === "panel") {
@@ -376,8 +378,8 @@ function deniedBy(c: Context, people: number): Reason {
         unless(stopped(c), "no answer says that this stops it"));
 }
 
-/** "Releasing it overrules…": that it can still be released, too. */
-const overruling = (c: Context, people: number): Reason => deniedBy(c, people) ?? canStart(c);
+/** "You can overrule…": that the reader can still release it, too. */
+const overruling = (c: Context, people: number): Reason => deniedBy(c, people) ?? canRelease(c);
 
 /** A deny that nothing overrules: a denied pull request never reads as let through (web-ui.md, Denied pull requests). */
 function denied(c: Context): Reason {
@@ -479,41 +481,32 @@ const replaced = (c: Context): boolean => {
     ),
   );
 };
-const openedChanged = (c: Context, commit: string | undefined, loaded: boolean): Reason => {
-  const { pr, changed, content } = c.dialog!.openedOn;
-  return unless(changed && commit === shortCommit(pr.n) && (content === pr.n) === loaded, NEVER);
-};
-
 const ATTEMPT = "It is about one attempt, which newer answers don't undo.";
 const ADVICE = "It is advice, and always follows the sentence that it belongs to.";
 const SIGNS = "It comes from what is signed, which never changes while it is on screen.";
 
 export const SENTENCES: Sentence[] = [
-  // The panel: what the page itself has read.
-  { text: "Release", in: "panel", stands: "It is the heading." },
+  // The banner and the box: what the page itself has read.
+  { text: "Your decision", in: "panel", falseWhen: canRelease },
+  { text: "One person needs to release it. You can.", in: "panel", falseWhen: (c) => canRelease(c) ?? needs(c, 1) },
   {
-    text: "You can release it.",
+    text: "{count} people need to release it. You can be one of them.",
     in: "panel",
-    falseWhen: (c) => {
-      const signed = signedFact(c);
-      return (
-        canStart(c) ??
-        (signed
-          ? told(signed, SIGNED)
-          : unless(hintNow(c) && canSign(hintNow(c)!), NEVER) ??
-            // Behind the confirmation the panel is told when the attempt is over.
-            unless(c.dialog || hintNow(c)!.read > c.doubt, "an attempt has failed since that was read"))
-      );
-    },
+    falseWhen: (c, { count }) => canRelease(c) ?? needs(c, Number(count)),
+  },
+  { text: "You've signed", in: "panel", falseWhen: signatureWaits },
+  { text: "Waiting for someone else.", in: "panel", falseWhen: signatureWaits },
+  { text: "1 of 2 people released this", in: "panel", falseWhen: (c) => signatureWaits(c) ?? needs(c, 2) },
+  {
+    text: "You've signed. One more person on the release list has to.",
+    in: "panel",
+    falseWhen: (c) => signatureWaits(c) ?? needs(c, 2),
   },
   { text: "You've signed. Waiting for someone else.", in: "both", falseWhen: signatureWaits },
+  { text: "Needs a person", in: "panel", falseWhen: noHint },
+  { text: "A person with a key can release it.", in: "panel", falseWhen: noHint },
   {
-    text: "A person with a key can release it.",
-    in: "panel",
-    falseWhen: (c) => canStart(c) ?? unless(hintNow(c)?.viewer === null, NEVER),
-  },
-  {
-    text: "Couldn't check who can release it. Use Refresh.",
+    text: "Couldn't check who can release it",
     in: "panel",
     falseWhen: (c) => {
       const hint = hintNow(c);
@@ -523,39 +516,91 @@ export const SENTENCES: Sentence[] = [
       return waitsForRelease(c) ?? (hint && !old ? told(hint, "explainHold answered") : null);
     },
   },
-  { text: "Denied by a person.", in: "panel", falseWhen: (c) => deniedBy(c, 1) },
-  { text: "Denied by {count} people.", in: "panel", falseWhen: (c, { count }) => deniedBy(c, Number(count)) },
-  { text: "Releasing it overrules the deny.", in: "panel", falseWhen: (c) => overruling(c, 1) },
-  { text: "Releasing it overrules the denies.", in: "panel", falseWhen: (c) => overruling(c, 2) },
+  { text: "Use Refresh.", in: "panel", stands: ADVICE },
+  { text: "Held", in: "banner", falseWhen: (c) => waitsForRelease(c) ?? denied(c) },
+  { text: "Denied", in: "page", falseWhen: isStopped },
   {
-    text: "There's a newer commit, base or policy. Wait for the new checks.",
-    in: "panel",
-    // The second half is about the newer decision.
-    falseWhen: (c) => (c.page.pr.current ? NEVER : checksFinished(c, c.page.pr.n + 1)),
+    text: "Denied by {person}",
+    in: "banner",
+    falseWhen: (c, { person }) => deniedBy(c, 1) ?? unless(who(person!).every((id) => allDenies(c).has(id)), NEVER),
+  },
+  { text: "Denied by {count} people", in: "banner", falseWhen: (c, { count }) => deniedBy(c, Number(count)) },
+  { text: "“It logs the token.”", in: "banner", falseWhen: isStopped },
+  {
+    text: "The gate won't let it merge. After a new push it is checked again, and still needs a person to release it.",
+    in: "banner",
+    falseWhen: isStopped,
   },
   {
-    text: "There's a newer commit, base or policy. Use Refresh to see it.",
-    in: "panel",
-    falseWhen: (c) => unless(c.facts.some((fact) => fact.n > c.page.pr.n), "nothing newer than the page is known"),
+    text: "GitHub hasn't been updated yet, so it may still show as passed.",
+    in: "banner",
+    falseWhen: (c) => isStopped(c) ?? unless(c.page.pr.settled, NEVER),
   },
+  { text: "You can overrule the deny and release it.", in: "panel", falseWhen: (c) => overruling(c, 1) ?? needs(c, 1) },
+  { text: "You can overrule the denies and release it.", in: "panel", falseWhen: (c) => overruling(c, 2) ?? needs(c, 1) },
+  {
+    text: "It takes {count} people to overrule the deny and release it. You can be one of them.",
+    in: "panel",
+    falseWhen: (c, { count }) => overruling(c, 1) ?? needs(c, Number(count)),
+  },
+  {
+    text: "It takes {count} people to overrule the denies and release it. You can be one of them.",
+    in: "panel",
+    falseWhen: (c, { count }) => overruling(c, 2) ?? needs(c, Number(count)),
+  },
+  {
+    text: "Denied before, so a person decides",
+    in: "panel",
+    falseWhen: (c) =>
+      canRelease(c) ??
+      isStopped(c) ??
+      unless([...allDenies(c)].every((id) => madeEarlier(c, id)), "it was denied on this commit, or nothing says on which"),
+  },
+  {
+    text: "{person} denied an earlier version: “It logs the token.”",
+    in: "panel",
+    falseWhen: (c, { person }) =>
+      isStopped(c) ?? unless([...allDenies(c)].some((id) => who(person!).includes(id) && madeEarlier(c, id)), NEVER),
+  },
+  { text: "Every check passes on this one.", in: "panel", falseWhen: (c) => unless(c.page.pr.approved, NEVER) },
+  { text: "It takes {count} people to release it.", in: "panel", falseWhen: (c, { count }) => needs(c, Number(count)) },
+  {
+    text: "{count} of {needed} denies",
+    in: "banner",
+    falseWhen: (c, { count, needed }) =>
+      tooFew(c) ??
+      unless(Number(count) === openDenies(c).length, `${openDenies(c).length} people have denied it and weren't overruled`) ??
+      unless(Number(needed) === 2, NEVER),
+  },
+  {
+    text: "{person} denied this: “It logs the token.”",
+    in: "banner",
+    falseWhen: (c, { person }) => tooFew(c) ?? unless(openDenies(c).some((id) => who(person!).includes(id)), NEVER),
+  },
+  {
+    text: "One more person has to deny it.",
+    in: "banner",
+    falseWhen: (c) => tooFew(c) ?? unless(openDenies(c).length === 1, MORE),
+  },
+  { text: "Until then it stays held.", in: "banner", falseWhen: (c) => waitsForRelease(c) ?? denied(c) },
+  {
+    text: "Until then the gate still lets it merge.",
+    in: "banner",
+    falseWhen: (c) => (releasedFact(c) ? letsMerge(c) : passed(c)),
+  },
+  { text: "A newer version is waiting", in: "page", falseWhen: newerWaits },
+  { text: "There's a newer commit, base or set of rules. Wait for the new checks.", in: "panel", falseWhen: newerWaits },
+  { text: "This changed while you were reading", in: "page", falseWhen: changedSince },
+  { text: "There's a new commit, base or set of rules. Read it before you decide.", in: "panel", falseWhen: changedSince },
+  { text: "Show the new version", in: "panel", falseWhen: changedSince },
+  { text: "This can't be released now", in: "page", falseWhen: takesNoRelease },
   {
     text: "There's a newer commit, base or policy, or the gate is checking this one again. Wait for the new result.",
     in: "panel",
-    // Once it needs a release and can't have one, only a new decision changes that.
-    falseWhen: (c) => checksFinished(c, c.page.pr.n + 1) ?? unless(maybeStale(c), NEVER),
+    falseWhen: takesNoRelease,
   },
-  {
-    text: "The checks have finished. Use Refresh to see the result.",
-    in: "panel",
-    falseWhen: (c) => {
-      const released = releasedFact(c);
-      return c.page.pr.decided
-        ? told(c.page.pr, "what the result is")
-        : released
-          ? told(released, RELEASED)
-          : (unless(checksFinished(c, c.page.pr.n), NEVER) ?? movedAway(c));
-    },
-  },
+  { text: "The checks have finished", in: "page", falseWhen: resultMissing },
+  { text: "The checks have finished. Use Refresh to see the result.", in: "panel", falseWhen: resultMissing },
   {
     text: "Someone denied this, so the release doesn't count. Use Refresh to read the deny.",
     in: "panel",
@@ -574,26 +619,26 @@ export const SENTENCES: Sentence[] = [
             : movedAway(c);
     },
   },
-  { text: "Checks are still running.", in: "panel", falseWhen: checksRun },
+  { text: "Refresh", in: "panel", stands: "It is a button that always works." },
+  { text: "Checking now", in: "page", falseWhen: checksRun },
+  { text: "Usually takes a minute. There's nothing to decide yet.", in: "panel", falseWhen: checksRun },
   {
     text: "It can't be released until its checks finish.",
     in: "panel",
-    falseWhen: (c) => checksRun(c) ?? unless(stopped(c), NEVER),
+    // Of the newer version, when one waits.
+    falseWhen: (c) => (c.page.pr.current ? checksRun(c) : newerWaits(c)) ?? isStopped(c),
   },
+  { text: "Passed", in: "page", falseWhen: passed },
+  { text: "The gate lets it merge.", in: "panel", falseWhen: passed },
+  { text: "Released", in: "page", falseWhen: letsMerge },
+  { text: "Released by {person}", in: "banner", falseWhen: (c, { person }) => letsMerge(c) ?? releasedByReader(c, person) },
+  { text: "This overruled the earlier deny.", in: "banner", falseWhen: (c) => letsMerge(c) ?? released(c, true) },
+  { text: "The gate lets it merge into main. A new push is checked again.", in: "banner", falseWhen: letsMerge },
+  { text: "Signed with a key.", in: "panel", falseWhen: letsMerge },
   {
-    text: "Passed its checks. Nothing to release.",
+    text: "Signed by {person} at {when}.",
     in: "panel",
-    falseWhen: (c) => unless(c.page.pr.approved, NEVER) ?? denied(c) ?? movedAway(c),
-  },
-  {
-    text: "Released for this commit.",
-    in: "panel",
-    falseWhen: (c) => released(c, false),
-  },
-  {
-    text: "Released for this commit, overruling a deny.",
-    in: "panel",
-    falseWhen: (c) => released(c, true),
+    falseWhen: (c, { person }) => letsMerge(c) ?? releasedByReader(c, person),
   },
   {
     text: "GitHub hasn't been updated yet.",
@@ -601,19 +646,10 @@ export const SENTENCES: Sentence[] = [
     // Only getPR says what GitHub has.
     falseWhen: ({ page }) => unless(!page.pr.settled, told(page.pr, "GitHub has been updated")),
   },
-  { text: "Released with a key.", in: "panel", falseWhen: (c) => released(c, null) },
-  {
-    text: "Released: a person released this decision with a key (by alice at {time}).",
-    in: "panel",
-    falseWhen: (c) => released(c, false) ?? unless(releasedByReader(c, false), NEVER),
-  },
-  {
-    text: "Released: a person released this decision with a key and overruled a deny (by alice at {time}).",
-    in: "panel",
-    falseWhen: (c) => released(c, true) ?? unless(releasedByReader(c, true), NEVER),
-  },
-  // It stays when the reader has signed: a hint never locks signing (web-ui.md, Release panel).
-  { text: "Review and release", in: "panel", falseWhen: canStart },
+  // It stays when the reader has signed: a hint never locks signing (web-ui.md, Decision box).
+  { text: "Release", in: "panel", falseWhen: (c) => canStart(c) ?? denied(c) },
+  { text: "Overrule and release", in: "panel", falseWhen: (c) => canStart(c) ?? isStopped(c) },
+  { text: "You'll need your release key.", in: "panel", falseWhen: canStart },
   { text: "Open the request", in: "panel", falseWhen: signatureWaits },
   {
     text: "Starting release…",
@@ -621,17 +657,12 @@ export const SENTENCES: Sentence[] = [
     falseWhen: ({ waiting }) => unless(waiting.start, "the gate has answered"),
   },
 
-  // The panel: what became of an attempt.
-  {
-    text: "Release recorded.",
-    in: "panel",
-    falseWhen: (c) => {
-      const recorded = known(c).filter((fact) => fact.kind === "request" && fact.complete);
-      const over = deniedSince(c, recorded);
-      const moved = movedFact(c);
-      return recorded.length === 0 ? NEVER : over ? told(over, DENIED) : moved ? told(moved, MOVED) : null;
-    },
-  },
+  // The box: what became of an attempt.
+  // The title, and the same as a note when the event log failed its check.
+  { text: "Release recorded", in: "panel", falseWhen: releaseRecorded },
+  { text: "Release recorded.", in: "panel", falseWhen: releaseRecorded },
+  { text: "Your signature is recorded", in: "panel", falseWhen: signatureWaits },
+  { text: "This can't be signed any more", in: "panel", falseWhen: (c) => unless(maybeMoved(c) || !requestReplaced(c), NEVER) },
   {
     text: "Approval recorded — waiting for {count} more people.",
     in: "panel",
@@ -643,12 +674,15 @@ export const SENTENCES: Sentence[] = [
       );
     },
   },
-  {
-    text: "Your signature was sent. Waiting for the gate's answer.",
-    in: "panel",
-    falseWhen: (c) =>
-      aboutAttempt(c) ?? unless(c.waiting.approve === c.page.pr.n, "the gate has answered, or the answer was lost"),
-  },
+  { text: "Waiting for the gate", in: "panel", falseWhen: stillSent },
+  { text: "Your signature was sent. Waiting for the gate's answer.", in: "panel", falseWhen: stillSent },
+  // The title, and a note when the event log failed its check.
+  { text: "We can't tell if that went through", in: "panel", falseWhen: (c) => aboutAttempt(c) },
+  { text: "We can't tell if that went through.", in: "panel", falseWhen: (c) => aboutAttempt(c) },
+  { text: "Your key signed, but we lost the answer.", in: "panel", falseWhen: (c) => aboutAttempt(c) },
+  { text: "Check the state shown here before you try again.", in: "panel", stands: ADVICE },
+  { text: "The key prompt was closed or timed out.", in: "panel", falseWhen: nothingHappened },
+  { text: "Try again when you're ready.", in: "panel", falseWhen: canStart },
   { text: "This pull request changed while the release was starting. Read what changed, then try again.", in: "panel",
     falseWhen: ({ started, facts }) =>
       unless(
@@ -680,7 +714,7 @@ export const SENTENCES: Sentence[] = [
 
   // What became of an attempt, on either.
   { text: "Nothing was signed.", in: "both", falseWhen: nothingHappened },
-  { text: "The key prompt was cancelled or timed out. Try again when you're ready.", in: "both", falseWhen: nothingHappened },
+  { text: "The key prompt was cancelled or timed out. Try again when you're ready.", in: "dialog", falseWhen: nothingHappened },
   { text: "Nothing was released. You're not allowed to release this.", in: "both", falseWhen: nothingHappened },
   {
     text: "We couldn't confirm that your signature arrived.",
@@ -812,19 +846,7 @@ export const SENTENCES: Sentence[] = [
   {
     text: "This pull request changed or was denied, so this can't be signed any more.",
     in: "both",
-    falseWhen: (c) => {
-      const replaced = newest(known(c).filter((fact) => fact.kind === "request" && fact.status === "superseded"));
-      const hint = hintNow(c);
-      const over = replaced && c.place === "panel" && hint && (hint.asked >= replaced.read || newDeny(hint, replaced)) ? hint : null;
-      // The gate can take that back, and then says that the same request is open.
-      const back =
-        replaced && known(c).find((fact) => fact.kind === "request" && fact.id === requestOf(replaced) && fact.status === "open" && fact.asked >= replaced.read);
-      return over?.viewer
-        ? told(over, "the reader can sign or has signed")
-        : back
-          ? told(back, "that request is open again")
-          : unless(replaced, NEVER);
-    },
+    falseWhen: requestReplaced,
   },
   {
     text: "We can't tell whether this request can still be signed.",
@@ -845,12 +867,9 @@ export const SENTENCES: Sentence[] = [
   { text: "Close this and read the new deny.", in: "dialog", stands: ADVICE },
 
   // Failed reads.
-  {
-    text: "The gate's event log failed its check. Don't release anything until an admin has looked at it.",
-    in: "both",
-    falseWhen: ({ last }) =>
-      unless(last.page === "chain_invalid" || last.request === "chain_invalid", "the reads that said so work again"),
-  },
+  { text: "The gate's event log failed its check. Don't release anything until an admin has looked at it.", in: "dialog", falseWhen: logWorks },
+  { text: "Don't release anything", in: "page", falseWhen: logWorks },
+  { text: "The activity log failed its check: it has been damaged or changed. Tell whoever runs this server.", in: "panel", falseWhen: logWorks },
   {
     text: "Couldn't check for changes.",
     in: "dialog",
@@ -904,22 +923,14 @@ export const SENTENCES: Sentence[] = [
   { text: "It is recorded as alice.", in: "dialog", stands: "It is who is signed in." },
   { text: "Exactly what your key signs", in: "dialog", stands: "It is the heading of a closed section." },
   {
-    text: "This pull request changed while you were reading. You're now looking at commit {commit}.",
-    in: "dialog",
-    falseWhen: (c, { commit }) => openedChanged(c, commit, true),
-  },
-  {
-    text: "This pull request changed while you were reading. The decision shown is for commit {commit}.",
-    in: "dialog",
-    falseWhen: (c, { commit }) => openedChanged(c, commit, false),
-  },
-  {
     text: "The latest title, description and diff aren't loaded on this page.",
     in: "dialog",
     falseWhen: ({ dialog, page }) =>
       unless(dialog!.openedOn.content !== dialog!.openedOn.pr.n || page.content !== page.pr.n, "the page had read them"),
   },
-  { text: "Release with your key", in: "dialog", falseWhen: offersKey },
+  { text: "Both decisions stay in the activity log.", in: "dialog", falseWhen: (c) => unless(lists(c) > 0, NEVER) },
+  { text: "Release with your key", in: "dialog", falseWhen: (c) => offersKey(c) ?? unless(lists(c) === 0, "it overrules a deny") },
+  { text: "Overrule with your key", in: "dialog", falseWhen: (c) => offersKey(c) ?? unless(lists(c) > 0, NEVER) },
   { text: "Waiting for your key…", in: "dialog", falseWhen: ({ waiting }) => unless(waiting.key, "no key prompt is open") },
   {
     text: "Sending your signature…",
@@ -945,9 +956,129 @@ function checksRun(c: Context): Reason {
   return c.page.pr.decided ? NEVER : (checksFinished(c, c.page.pr.n) ?? movedAway(c));
 }
 
-function releasedByReader(c: Context, deny: boolean): boolean {
-  const summary = hintNow(c)?.summary ?? "";
-  return summary.includes(`(by ${PERSON_ID} at `) && summary.includes("overruled") === deny;
+/** Its signers' names: only the reader's is known here. */
+function releasedByReader(c: Context, person: string | undefined): Reason {
+  return unless(person === "alice" && (hintNow(c)?.summary ?? "").includes(`(by ${PERSON_ID} at `), NEVER);
+}
+
+/** That the reader can release it: the page has been told so, and nothing since says otherwise. */
+function canRelease(c: Context): Reason {
+  const signed = signedFact(c);
+  return (
+    canStart(c) ??
+    (signed
+      ? told(signed, SIGNED)
+      : unless(hintNow(c) && canSign(hintNow(c)!), NEVER) ??
+        // Behind the confirmation the box is told when the attempt is over.
+        unless(c.dialog || hintNow(c)!.read > c.doubt, "an attempt has failed since that was read"))
+  );
+}
+
+/** How many people have to sign: only explainHold says so. */
+const needs = (c: Context, count: number): Reason => unless(hintNow(c)?.needed === count, NEVER);
+
+function noHint(c: Context): Reason {
+  return canStart(c) ?? unless(hintNow(c)?.viewer === null, NEVER);
+}
+
+/** That a deny stops it, whoever made it. */
+function isStopped(c: Context): Reason {
+  const over = movedFact(c) ? null : releasedFact(c);
+  return over ? told(over, RELEASED) : unless(stopped(c), "no answer says that a deny stops it");
+}
+
+/** The denies that this person made. */
+const who = (person: string): string[] =>
+  [0xd000, 0xd001].map((n) => (n + 1).toString(16).padStart(64, "0")).filter((id) => person.includes(personOf(id).slice(0, 8)));
+
+/** Whether an answer says that a deny was made on another commit than the one on screen. */
+const madeEarlier = (c: Context, id: string): boolean => {
+  const heads = c.facts.flatMap((fact) => (fact.kind === "request" ? [] : (fact.madeOn[id] ?? [])));
+  return heads.length > 0 && heads.every((n) => n !== about(c));
+};
+
+/**
+ * The denies that no release which still counts has overruled. A deny is on every commit of
+ * the pull request and a release on only one, so all of them stand on a newer version.
+ */
+const openDenies = (c: Context): string[] => {
+  const over = !movedFact(c) && releasedFact(c)
+    ? known(c).flatMap((fact) => (fact.kind !== "request" ? fact.overrules : fact.complete ? fact.denies : []))
+    : [];
+  return [...allDenies(c)].filter((id) => !over.includes(id));
+};
+
+/** That there are denies, and not enough of them to stop it. */
+function tooFew(c: Context): Reason {
+  const deny = denied(c);
+  return deny ?? unless(openDenies(c).length > 0, NEVER);
+}
+
+/** That a newer version waits for its checks. */
+function newerWaits(c: Context): Reason {
+  return c.page.pr.current ? NEVER : checksFinished(c, c.page.pr.n + 1);
+}
+
+function changedSince(c: Context): Reason {
+  return unless(c.page.changed || c.facts.some((fact) => fact.n > c.page.pr.n), "nothing newer than the page is known");
+}
+
+/** Once it needs a release and can't have one, only a new decision changes that. */
+function takesNoRelease(c: Context): Reason {
+  return checksFinished(c, c.page.pr.n + 1) ?? unless(maybeStale(c), NEVER);
+}
+
+/** That the checks have finished and the page doesn't have their result. */
+function resultMissing(c: Context): Reason {
+  const released = releasedFact(c);
+  return c.page.pr.decided
+    ? told(c.page.pr, "what the result is")
+    : released
+      ? told(released, RELEASED)
+      : (unless(checksFinished(c, c.page.pr.n), NEVER) ?? movedAway(c));
+}
+
+/** That the gate lets it merge now: an answer that there is a newer version ends that too. */
+function stillCurrent(c: Context): Reason {
+  const moved = movedFact(c);
+  return moved ? told(moved, MOVED) : null;
+}
+
+function passed(c: Context): Reason {
+  return unless(c.page.pr.approved, NEVER) ?? denied(c) ?? movedAway(c) ?? stillCurrent(c);
+}
+
+function letsMerge(c: Context): Reason {
+  return released(c, null) ?? stillCurrent(c);
+}
+
+function releaseRecorded(c: Context): Reason {
+  const recorded = known(c).filter((fact) => fact.kind === "request" && fact.complete);
+  const over = deniedSince(c, recorded);
+  const moved = movedFact(c);
+  return recorded.length === 0 ? NEVER : over ? told(over, DENIED) : moved ? told(moved, MOVED) : null;
+}
+
+function stillSent(c: Context): Reason {
+  return aboutAttempt(c) ?? unless(c.waiting.approve === c.page.pr.n, "the gate has answered, or the answer was lost");
+}
+
+function requestReplaced(c: Context): Reason {
+  const replaced = newest(known(c).filter((fact) => fact.kind === "request" && fact.status === "superseded"));
+  const hint = hintNow(c);
+  const over = replaced && c.place === "panel" && hint && (hint.asked >= replaced.read || newDeny(hint, replaced)) ? hint : null;
+  // The gate can take that back, and then says that the same request is open.
+  const back =
+    replaced && known(c).find((fact) => fact.kind === "request" && fact.id === requestOf(replaced) && fact.status === "open" && fact.asked >= replaced.read);
+  return over?.viewer
+    ? told(over, "the reader can sign or has signed")
+    : back
+      ? told(back, "that request is open again")
+      : unless(replaced, NEVER);
+}
+
+function logWorks({ last }: Context): Reason {
+  return unless(last.page === "chain_invalid" || last.request === "chain_invalid", "the reads that said so work again");
 }
 
 function signedCount(c: Context, count: number, people: string[]): Reason {
@@ -976,7 +1107,6 @@ const VALUES: Record<string, string> = {
   needed: "\\d+",
   people: `${PERSON}(?:, ${PERSON})*`,
   person: PERSON,
-  time: "[0-9TZ:-]+",
   when: "[0-9-]+ [0-9:]+ UTC",
 };
 
@@ -989,6 +1119,11 @@ const PATTERNS = SENTENCES.map((sentence) => ({
     "y",
   ),
 }));
+
+/** The places that a sentence belongs to. */
+export const placesOf = ({ in: place }: Sentence): Array<Context["place"]> =>
+  place === "both" ? ["panel", "dialog"] : place === "page" ? ["banner", "panel"] : [place];
+const isIn = (sentence: Sentence, place: Context["place"]): boolean => placesOf(sentence).includes(place);
 
 export interface Found {
   sentence: Sentence;
@@ -1010,7 +1145,7 @@ export function readLine(line: string, place: Context["place"]): { found: Found[
     let best: Found | null = null;
     for (const { sentence, pattern } of PATTERNS) {
       pattern.lastIndex = at;
-      const match = sentence.in === place || sentence.in === "both" ? pattern.exec(line) : null;
+      const match = isIn(sentence, place) ? pattern.exec(line) : null;
       if (match && match[0].length > (best?.said.length ?? 0)) {
         best = { sentence, said: match[0], value: { ...match.groups } };
       }

@@ -183,7 +183,7 @@ async function openPR(page: Page, options: Options = {}): Promise<() => void> {
     },
   );
   await page.goto(appOrigin() + PATH, { waitUntil: "domcontentloaded" });
-  await expect(page.getByTestId("release-start-button")).toHaveText("Review and release", {
+  await expect(page.getByTestId("release-start-button")).toHaveText("Release", {
     timeout: 15_000,
   });
   return () => {
@@ -363,7 +363,8 @@ test("S-364-6 the key confirmation by keyboard, its focus and its fit", async ({
       );
       await expect(close).toBeFocused();
       await page.keyboard.press("Enter");
-      await expect(panel).toContainText("We couldn't confirm that your signature arrived.");
+      await expect(panel).toContainText("We can't tell if that went through");
+      await expect(start).toHaveCount(0);
       await expect(panel).not.toContainText("Nothing was signed.");
     });
 

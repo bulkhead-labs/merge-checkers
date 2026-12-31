@@ -697,10 +697,70 @@ fieldset.check-card.nested {
   color: var(--color-muted);
 }
 
-.pr-summary {
-  margin: 4px 0 0;
+.pr-detail-title:focus-visible {
+  outline-offset: 4px;
+}
+
+.pr-states {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0 16px;
+}
+
+.pr-state {
+  --state-color: var(--color-muted);
+  display: flex;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--state-color) 38%, var(--color-divider));
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--state-color) 9%, var(--color-surface));
+}
+
+.pr-state-held {
+  --state-color: var(--color-warning);
+}
+
+.pr-state-denied,
+.pr-state-bad {
+  --state-color: var(--color-bad);
+}
+
+.pr-state-good,
+.pr-state-released {
+  --state-color: var(--color-good);
+}
+
+.pr-state svg {
+  flex: none;
+  color: var(--state-color);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.pr-state-words {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pr-state-words h3 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.pr-state-words h3,
+.pr-state-words p {
   max-width: 48rem;
   overflow-wrap: anywhere;
+}
+
+.pr-state-words p {
+  margin: 0;
 }
 
 .pr-detail-layout {
@@ -713,39 +773,57 @@ fieldset.check-card.nested {
   min-width: 0;
 }
 
-.release-panel {
+/* Starts level with the decision box. */
+.pr-detail-main > .detail-section:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.decision-box {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
   min-width: 0;
-  padding: 12px 14px;
+  padding: 16px 18px;
   border: 1px solid var(--color-divider);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--color-surface);
 }
 
-.release-panel-title {
-  margin: 0;
-  font-size: 0.9375rem;
+.decision-box-words {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
 }
 
-.release-panel-text,
-.release-panel-released {
+.decision-box-title {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.decision-box-words :where(h3, p) {
   margin: 0;
   overflow-wrap: anywhere;
 }
 
-.release-panel-released {
-  color: var(--color-muted);
+.decision-box-note {
+  padding-top: 8px;
+  border-top: 1px solid var(--color-divider);
 }
 
-.release-panel .button {
+.decision-box .button {
   width: 100%;
   white-space: normal;
 }
 
+.decision-box-key {
+  margin: 0;
+}
+
 .check-kind-tag {
   display: inline-flex;
+  margin-right: auto;
   align-items: center;
   padding: 2px 6px;
   border: 1px solid var(--color-divider);
@@ -903,7 +981,7 @@ fieldset.check-card.nested {
     padding-bottom: 44vh;
   }
 
-  .release-panel {
+  .decision-box {
     position: fixed;
     left: 0;
     right: 0;
@@ -920,15 +998,23 @@ fieldset.check-card.nested {
     border-top: 1px solid var(--color-divider);
   }
 
-  .release-panel-title {
-    display: none;
+  .decision-box-title {
+    font-size: 1.0625rem;
+  }
+
+  .decision-box-words {
+    gap: 2px;
   }
 
   /* A long reason scrolls behind the button, not the button out of the bar. */
-  .release-panel .button {
+  .decision-box .button {
     position: sticky;
     bottom: 0;
     flex: none;
+  }
+
+  .decision-box-key {
+    display: none;
   }
 
   .pr-detail-main :where(a, button, summary, input, [tabindex]) {
@@ -937,7 +1023,7 @@ fieldset.check-card.nested {
 }
 
 @media (min-width: 960px) and (max-width: 1099px) {
-  .release-panel {
+  .decision-box {
     left: var(--rail-width);
   }
 }
@@ -948,7 +1034,7 @@ fieldset.check-card.nested {
     align-items: start;
   }
 
-  .pr-detail-layout .release-panel {
+  .pr-detail-layout .decision-box {
     grid-column: 2;
     grid-row: 1;
     position: sticky;

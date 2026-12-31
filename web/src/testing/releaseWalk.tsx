@@ -1,9 +1,9 @@
 /**
  * One random walk over the pull request page and its key confirmation: the real
  * App, a gate that changes meanwhile (releaseModel.ts), and answers that come in
- * any order, late, old or not at all. After each step no sentence in the release panel or
- * the key confirmation may contradict what its row in releaseLines.ts says makes it false.
- * The rest of the page isn't checked.
+ * any order, late, old or not at all. After each step no sentence in the state banner, the
+ * decision box or the key confirmation may contradict what its row in releaseLines.ts says
+ * makes it false. The rest of the page isn't checked.
  *
  * To add a dialog, such as the one for Deny (#365):
  * - TEST_IDS.keyConfirmation finds the open dialog, and `dialog`, `attempt` and
@@ -168,6 +168,9 @@ export class ReleaseWalk {
   private byId(id: string): MiniElement | null {
     return byTestId(this.gate.page, id);
   }
+  get banner(): MiniElement | null {
+    return this.byId(TEST_IDS.prSummary);
+  }
   get panel(): MiniElement | null {
     return this.byId(TEST_IDS.releasePanel);
   }
@@ -176,6 +179,9 @@ export class ReleaseWalk {
   }
   private keyButton(): string {
     return this.byId(TEST_IDS.keyConfirmationConfirm)?.textContent ?? "";
+  }
+  private offersKey(): boolean {
+    return ["Release with your key", "Overrule with your key"].includes(this.keyButton());
   }
 
   // ---- What the page has been told ----
@@ -499,7 +505,7 @@ export class ReleaseWalk {
     const press = (element: MiniElement | null) => this.gate.act(() => click(element));
     const prompt = this.gate.prompts.at(-1);
     if (this.confirmation) {
-      if (this.keyButton() === "Release with your key") {
+      if (this.offersKey()) {
         const sign = async () => {
           this.attempt = { n: this.truth.request(this.dialog!.id).n, failed: null, unconfirmed: false };
           await press(this.byId(TEST_IDS.keyConfirmationConfirm));
@@ -523,13 +529,17 @@ export class ReleaseWalk {
       options.push(["close", 1.5, close]);
     } else {
       const start = this.byId(TEST_IDS.releaseStartButton);
-      if (start?.textContent === "Review and release") {
+      if (["Release", "Overrule and release"].includes(start?.textContent ?? "")) {
         const begin = async () => {
           this.started = this.page!.pr.n;
           await press(start);
           this.starting = this.gate.waiting("/release-requests", "POST").at(-1) ?? null;
         };
         options.push(["start", 5, begin]);
+      }
+      const reload = this.byId(TEST_IDS.releaseReloadButton);
+      if (reload?.textContent === "Show the new version") {
+        options.push(["show the new version", 3, () => press(reload)]);
       }
       options.push(["Refresh", this.panel ? 0.7 : 0.2, () => press(buttonNamed(this.gate.page, "Refresh"))]);
     }
@@ -726,10 +736,14 @@ export class ReleaseWalk {
         }
       }
     }
-    const panel = this.panel ? visibleText(this.panel) : "";
-    const truth = this.truth.panelAfterRefresh();
-    if (panel !== truth) {
-      return this.failure(`after a Refresh in which every read worked, the release panel says:\n${panel}\nbut the truth is:\n${truth}`);
+    for (const [where, part, truth] of [
+      ["state banner", this.banner, this.truth.bannerAfterRefresh()],
+      ["decision box", this.panel, this.truth.boxAfterRefresh()],
+    ] as const) {
+      const said = part ? visibleText(part) : "";
+      if (said !== truth) {
+        return this.failure(`after a Refresh in which every read worked, the ${where} says:\n${said}\nbut the truth is:\n${truth}`);
+      }
     }
     return this.truth.viewer() === "can_sign" ? this.offered() : null;
   }
@@ -737,7 +751,7 @@ export class ReleaseWalk {
   /** The gate would take the reader's signature now, so the page has to offer the key. */
   private async offered(): Promise<string | null> {
     const problem = (await this.step("start")) ?? (await this.step("start: answered"));
-    return problem || this.keyButton() === "Release with your key"
+    return problem || this.offersKey()
       ? problem
       : this.failure(
           `the gate would take the reader's signature, but the key confirmation says:\n${visibleText(this.confirmation!)}`,
@@ -755,10 +769,11 @@ export class ReleaseWalk {
 
   /** What is wrong on screen now, or null. */
   check(): string | null {
-    const { panel, confirmation, page } = this;
-    const texts = { panel: panel ? visibleText(panel) : null, dialog: confirmation ? visibleText(confirmation) : null };
+    const { banner, panel, confirmation, page } = this;
+    const [bannerText, panelText, dialogText] = [banner, panel, confirmation].map((part) => part && visibleText(part));
+    const texts = { banner: bannerText, panel: panelText, dialog: dialogText };
     this.screens.push(JSON.stringify(texts));
-    if ((panel === null) !== (page === null) || (confirmation === null) !== (this.dialog === null)) {
+    if ((banner === null) !== (page === null) || (panel === null) !== (page === null) || (confirmation === null) !== (this.dialog === null)) {
       return this.failure("the walk has lost track of what the page has read, which is a fault in the walk");
     }
     if (!page) {
@@ -781,8 +796,11 @@ export class ReleaseWalk {
         lookup: [...this.asked.values()].some((read) => read.lookup && read.dialog === this.dialog?.serial),
       },
     };
-    for (const place of ["panel", "dialog"] as const) {
-      const where = place === "panel" ? "release panel" : "key confirmation";
+    for (const [place, where] of [
+      ["banner", "state banner"],
+      ["panel", "decision box"],
+      ["dialog", "key confirmation"],
+    ] as const) {
       for (const line of texts[place]?.split("\n") ?? []) {
         const { found, unknown } = readLine(line, place);
         if (unknown) {

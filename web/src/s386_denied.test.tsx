@@ -26,6 +26,7 @@ import {
   DENY,
   DETAIL,
   EXPLAIN,
+  HEAD,
   HELD_PR,
   OVERRULING,
   RELEASE,
@@ -52,13 +53,13 @@ const VIEWS: Record<State, DenyView> = {
   none: NONE,
   below: { ...DENIED, state: "below", needed: 2 },
   stops: DENIED,
-  overruled: { ...DENIED, state: "overruled", items: [{ ...DENY, overruled: true }] },
+  overruled: { ...DENIED, state: "overruled", items: [{ ...DENIED.items[0]!, overruled: true }] },
 };
 const SECOND = { ...DENY, deny_id: "f".repeat(64), person_id: PERSON_ID, reason: "It is untested." };
 const TWO_DENIES: DenyView = {
   ...DENIED,
   people: 2,
-  items: [...DENIED.items, { ...SECOND, overruled: false }],
+  items: [...DENIED.items, { ...SECOND, head_sha: HEAD, overruled: false }],
 };
 
 /** An older decision of the same pull request. */
@@ -111,7 +112,9 @@ const byId = (id: string) => byTestId(gate.page, id);
 const textOf = (id: string) => (byId(id) ? visibleText(byId(id)!, { buttons: false }) : null);
 const badge = () => findAll(gate.page, (el) => el.getAttribute("class")?.includes("status-badge-label") ?? false)[0]!.textContent;
 const panel = () => byId(TEST_IDS.releasePanel)!;
-const panelText = () => visibleText(panel(), { buttons: false }).split("\n").slice(1).join(" ");
+/** What the decision box says, without the line that always follows its Release button. */
+const panelText = () =>
+  visibleText(panel(), { buttons: false }).replace("\nYou'll need your release key.", "");
 const button = () => byId(TEST_IDS.releaseStartButton);
 const dialog = () => byId(TEST_IDS.keyConfirmation);
 const said = () => (dialog() ? visibleText(dialog()!, { buttons: false }).split("\n") : []);
@@ -221,109 +224,88 @@ describe("S-386-9 the lists look at the deny first", () => {
 describe("S-386-9 the pull request page looks at the deny first", () => {
   interface Wanted {
     badge: string;
-    sentence: string;
-    panel: string;
-    button: boolean;
+    banner: string;
+    box: string;
+    button: "Release" | "Overrule and release" | null;
   }
-  const NEEDS = "Denied by a person. Needs 1 person to release it, which overrules the deny.";
-  const CAN = "Denied by a person. Releasing it overrules the deny. You can release it.";
+  const GATE = "The gate won't let it merge. After a new push it is checked again, and still needs a person to release it.";
+  const BY_BEN = `Denied by ben\n“${DENY.reason}”\n${GATE}`;
+  const OVERRULE = "Denied\nYou can overrule the deny and release it.";
+  const WAITS = "It can't be released until its checks finish.";
+  const NEWER = "There's a newer commit, base or set of rules. Wait for the new checks.";
+  /** Beside the state, when one of the two denies that it takes is there. */
+  const few = (until: string) =>
+    `\n1 of 2 denies\nben denied this: “${DENY.reason}”\nOne more person has to deny it.${until}`;
   const HELD: Wanted = {
     badge: "held",
-    sentence: "Needs 1 person to release it.",
-    panel: "You can release it.",
-    button: true,
+    banner: "Held",
+    box: "Your decision\nOne person needs to release it. You can.",
+    button: "Release",
   };
-  const PASSED: Wanted = {
-    badge: "approved",
-    sentence: "Passed its checks.",
-    panel: "Passed its checks. Nothing to release.",
-    button: false,
-  };
+  const PASSED: Wanted = { badge: "approved", banner: "Passed", box: "Passed\nThe gate lets it merge.", button: null };
   const RUNNING: Wanted = {
     badge: "deciding",
-    sentence: "Checks are still running.",
-    panel: "Checks are still running.",
-    button: false,
+    banner: "Checking now",
+    box: "Checking now\nUsually takes a minute. There's nothing to decide yet.",
+    button: null,
   };
-  const DENIED_ONE: Wanted = { badge: "denied", sentence: NEEDS, panel: CAN, button: true };
+  const DENIED_ONE: Wanted = { badge: "denied", banner: BY_BEN, box: OVERRULE, button: "Overrule and release" };
+  const denied = (box: string, banner = BY_BEN): Wanted => ({ badge: "denied", banner, box, button: null });
   const OVERRULED: Wanted = {
     badge: "released",
-    sentence: "Released for this commit, overruling a deny.",
-    panel:
-      "Released for this commit, overruling a deny. GitHub hasn't been updated yet. Released with a key.",
-    button: false,
+    banner: "Released\nThis overruled the earlier deny. The gate lets it merge into main. A new push is checked again.",
+    box: "Released\nSigned with a key.\nGitHub hasn't been updated yet.",
+    button: null,
   };
   const PAGES: Array<[string, PRDetail, Wanted]> = [
     ["held, none", detailOf(NONE, statusOf("held")), HELD],
-    ["held, below", detailOf(VIEWS.below, statusOf("held")), HELD],
+    ["held, below", detailOf(VIEWS.below, statusOf("held")), { ...HELD, banner: `Held${few(" Until then it stays held.")}` }],
     ["held, stops", detailOf(DENIED, statusOf("held")), DENIED_ONE],
     ["passed, none", detailOf(NONE, statusOf("approved")), PASSED],
-    ["passed, below", detailOf(VIEWS.below, statusOf("approved")), PASSED],
+    [
+      "passed, below",
+      detailOf(VIEWS.below, statusOf("approved")),
+      { ...PASSED, banner: `Passed${few(" Until then the gate still lets it merge.")}` },
+    ],
     ["passed, stops", detailOf(DENIED, statusOf("approved")), DENIED_ONE],
     ["released, then stops", detailOf(DENIED, RELEASED), DENIED_ONE],
     ["overruled", detailOf(VIEWS.overruled, RELEASED), OVERRULED],
     ["overruled, not recorded yet", detailOf(VIEWS.overruled, statusOf("held")), OVERRULED],
     ["checking, none", detailOf(NONE, statusOf("deciding")), RUNNING],
-    ["checking, below", detailOf(VIEWS.below, statusOf("deciding")), RUNNING],
+    ["checking, below", detailOf(VIEWS.below, statusOf("deciding")), { ...RUNNING, banner: `Checking now${few("")}` }],
     [
       "checking, stops",
       detailOf(DENIED, statusOf("deciding")),
-      {
-        badge: "denied",
-        sentence: "Denied by a person. Checks are still running.",
-        panel: "Denied by a person. It can't be released until its checks finish.",
-        button: false,
-      },
+      denied(`Denied\nUsually takes a minute. There's nothing to decide yet.\n${WAITS}`),
     ],
     [
       "no decision, stops",
       { ...DETAIL, denies: DENIED, decision: null },
-      {
-        badge: "denied",
-        sentence: "Denied by a person. The gate hasn't checked this pull request yet.",
-        panel:
-          "Denied by a person. The gate hasn't checked this pull request yet, so it can't be released.",
-        button: false,
-      },
+      denied(`Denied\nThe gate hasn't checked this pull request yet.\n${WAITS}`),
     ],
     [
       "not current, stops",
       { ...detailOf(DENIED, statusOf("approved")), current: false },
-      {
-        badge: "denied",
-        sentence: "Denied by a person. There's a newer commit, base or policy. Wait for the new checks.",
-        panel: "Denied by a person. There's a newer commit, base or policy. Wait for the new checks.",
-        button: false,
-      },
+      denied(`Denied\n${NEWER}\n${WAITS}`),
     ],
     [
       "a new commit of a denied pull request, whose decision was released",
       { ...detailOf(VIEWS.overruled, RELEASED), denies: DENIED, current: false },
-      {
-        badge: "denied",
-        sentence: "Denied by a person. There's a newer commit, base or policy. Wait for the new checks.",
-        panel: "Denied by a person. There's a newer commit, base or policy. Wait for the new checks.",
-        button: false,
-      },
+      denied(`Denied\n${NEWER}\n${WAITS}`),
     ],
     [
       "incomplete, stops",
       detailOf(DENIED, { complete: false }),
-      {
-        badge: "denied",
-        sentence: "Denied by a person. This decision is incomplete.",
-        panel: "Denied by a person. This decision is incomplete, so it can't be released.",
-        button: false,
-      },
+      denied("This can't be released\nThe decision is incomplete."),
     ],
     [
       "two people, stops",
       detailOf(TWO_DENIES, statusOf("held")),
       {
         badge: "denied",
-        sentence: "Denied by 2 people. Needs 1 person to release it, which overrules the denies.",
-        panel: "Denied by 2 people. Releasing it overrules the denies. You can release it.",
-        button: true,
+        banner: `Denied by 2 people\n“${DENY.reason}”\n“${SECOND.reason}”\n${GATE}`,
+        box: "Denied\nYou can overrule the denies and release it.",
+        button: "Overrule and release",
       },
     ],
   ];
@@ -333,33 +315,36 @@ describe("S-386-9 the pull request page looks at the deny first", () => {
     const explain = detail.decision ? hint(detail.decision.denies, { outcome }) : null;
     await openPage(detail, explain);
     expect(badge()).toBe(wanted.badge);
-    expect(textOf(TEST_IDS.prSummary)).toBe(wanted.sentence);
-    expect(panelText()).toBe(wanted.panel);
-    expect(button() !== null).toBe(wanted.button);
+    expect(textOf(TEST_IDS.prSummary)).toBe(wanted.banner);
+    expect(panelText()).toBe(wanted.box);
+    expect(button()?.textContent ?? null).toBe(wanted.button);
     expect(panel().getAttribute("data-deny")).toBe(
       [detail.denies.state, detail.decision?.denies.state].includes("stops") ? "stops" : detail.denies.state,
     );
     if (wanted.badge === "denied") {
-      expect(gate.text).not.toMatch(/Passed its checks|Released for this commit|Nothing to release/);
+      expect(gate.text).not.toMatch(/The gate lets it merge|Signed (by|with)/);
     }
   });
 
   it.each([
-    ["already_signed", "You've signed. Waiting for someone else."],
-    ["key_waiting", "Your key is too new to release yet. See My keys for when it's ready."],
-    ["key_type_refused", "The policy doesn't accept your type of key."],
-    ["not_on_release_list", "You're not on the list of people who can release."],
-    ["worked_on_pr", "You worked on this pull request, so someone else has to release it."],
-  ] as const)("S-386-9 row 10 says the deny before why %s can't sign", async (viewer, text) => {
+    ["already_signed", "You've signed\nWaiting for someone else."],
+    ["key_waiting", "Your key is still waiting\nNew keys wait before they can be used here. See My keys."],
+    ["key_type_refused", "Your key can't release here\nThe rules don't accept your type of key."],
+    ["not_on_release_list", "You can't release yet\nAsk an admin to add you on People."],
+    [
+      "worked_on_pr",
+      "You can't release your own work\nYou worked on this pull request. Someone else on the release list has to release it.",
+    ],
+  ] as const)("S-386-9 row 10 says the deny above why %s can't sign", async (viewer, text) => {
     await openPage(detailOf(DENIED), hint(DENIED, { viewer }));
-    expect(panelText()).toBe(`Denied by a person. Releasing it overrules the deny. ${text}`);
+    expect(textOf(TEST_IDS.prSummary)).toBe(BY_BEN);
+    expect(panelText()).toBe(text);
   });
 
   it("S-386-9 row 10 offers no release when the authors are unknown", async () => {
     await openPage(detailOf(DENIED), hint(DENIED, { viewer: "authors_unknown" }));
-    expect(panelText()).toBe(
-      "Denied by a person. The gate can't tell who worked on this, so nobody can release it. Push a new commit.",
-    );
+    expect(textOf(TEST_IDS.prSummary)).toBe(BY_BEN);
+    expect(panelText()).toBe("Nobody can release this\nThe gate can't tell who worked on it. Push a new commit.");
     expect(button()).toBeNull();
   });
 
@@ -367,11 +352,12 @@ describe("S-386-9 the pull request page looks at the deny first", () => {
     await openPage(
       detailOf(VIEWS.overruled, RELEASED),
       hint(VIEWS.overruled, {
-        summary: `Released: a person released this decision with a key and overruled a deny (by ${PERSON_ID}).`,
+        summary: `Released: a person released this decision with a key and overruled a deny (by ${PERSON_ID} at 2026-12-27T10:00:00Z).`,
       }),
     );
-    expect(panelText()).toContain(
-      "Released: a person released this decision with a key and overruled a deny (by alice).",
+    expect(panelText()).toContain("Signed by alice at 2026-12-27 10:00 UTC.");
+    expect(textOf(TEST_IDS.prSummary)).toBe(
+      "Released by alice\nThis overruled the earlier deny. The gate lets it merge into main. A new push is checked again.",
     );
   });
 
@@ -386,13 +372,14 @@ describe("S-386-9 the pull request page looks at the deny first", () => {
     }
     expect(cards).toContain(`ben denied this at ${WHEN}`);
     expect(cards).toContain(DENY.reason);
-    expect(cards!.includes("1 of 2 denies so far. It isn't stopped yet.")).toBe(state === "below");
+    // The banner says how many are missing.
+    expect(textOf(TEST_IDS.prSummary)!.includes("1 of 2 denies")).toBe(state === "below");
     expect(cards!.includes("Overruled by a release.")).toBe(state === "overruled");
     expect(cards!.split("\n").includes("denied")).toBe(state === "stops");
   });
 
   it("S-386-9 row 7 names the other pull request that a deny came from", async () => {
-    const denies = { ...DENIED, items: [{ ...DENY, pr: 8, overruled: false }] };
+    const denies = { ...DENIED, items: [{ ...DENIED.items[0]!, pr: 8 }] };
     await openPage({ ...DETAIL, denies, decision: null }, null);
     expect(textOf(TEST_IDS.prDenies)).toContain(`ben denied this commit on app #8 at ${WHEN}`);
     expect(textOf(TEST_IDS.prDenies)).not.toContain("denied this at");
@@ -400,7 +387,7 @@ describe("S-386-9 the pull request page looks at the deny first", () => {
 
   it("S-386-9 row 7 shows a reason as isolated text, never markup, and flags hidden characters", async () => {
     const reason = "<a href=//evil.example>ok</a> \u202e**now**";
-    await openPage(detailOf({ ...DENIED, items: [{ ...DENY, reason, overruled: false }] }));
+    await openPage(detailOf({ ...DENIED, items: [{ ...DENIED.items[0]!, reason }] }));
     const cards = byId(TEST_IDS.prDenies)!;
     const isolated = findAll(cards, (el) => el.tagName === "BDI").map((el) => el.textContent);
     expect(isolated).toEqual(["ben", reason]);
@@ -430,8 +417,10 @@ describe("S-386-9 the pull request page looks at the deny first", () => {
     await openPage(
       detailOf(DENIED, { ...RELEASED, settlement: { conclusion: "success", check_run_id: 1, seq: 9 } }),
     );
-    expect(textOf(TEST_IDS.prSummary)).toBe(NEEDS);
-    expect(panelText()).toBe(CAN);
+    expect(textOf(TEST_IDS.prSummary)).toBe(
+      `${BY_BEN} GitHub hasn't been updated yet, so it may still show as passed.`,
+    );
+    expect(panelText()).toBe(OVERRULE);
     await gate.act(() => click(button()));
     await gate.request("/release-requests", "POST").json(OVERRULING, 201);
     expect(said().join(" ")).not.toContain("already released");
@@ -459,7 +448,8 @@ it("S-386-9 a denied page keeps why the release couldn't start", async () => {
 });
 
 describe("S-386-9 a missing or old hint never hides the deny", () => {
-  const LOST = "Couldn't check who can release it. Use Refresh.";
+  const LOST = "Couldn't check who can release it\nUse Refresh.";
+  const CAN = "Denied\nYou can overrule the deny and release it.";
 
   it.each([
     ["failed", null],
@@ -468,20 +458,22 @@ describe("S-386-9 a missing or old hint never hides the deny", () => {
   ])("S-386-9 a missing or old hint never hides the deny: %s", async (_name, explain) => {
     await openPage(detailOf(DENIED), explain);
     expect(badge()).toBe("denied");
-    expect(textOf(TEST_IDS.prSummary)).toBe(`Denied by a person. ${LOST}`);
-    expect(panelText()).toBe(`Denied by a person. Releasing it overrules the deny. ${LOST}`);
+    expect(textOf(TEST_IDS.prSummary)).toContain(`Denied by ben\n“${DENY.reason}”`);
+    expect(panelText()).toBe(LOST);
+    expect(button()?.textContent).toBe("Overrule and release");
     expect(textOf(TEST_IDS.prDenies)).toContain(DENY.reason);
     // The next good reread brings the hint back.
     await event();
     await answerPage(detailOf(DENIED));
-    expect(panelText()).toContain("You can release it.");
+    expect(panelText()).toBe(CAN);
   });
 
   it("S-386-9 a hint that fails on a reread goes, and the deny stays", async () => {
     await openPage(detailOf(DENIED));
     await event();
     await answerPage(detailOf(DENIED), null);
-    expect(panelText()).toBe(`Denied by a person. Releasing it overrules the deny. ${LOST}`);
+    expect(textOf(TEST_IDS.prSummary)).toContain("Denied by ben");
+    expect(panelText()).toBe(LOST);
     expect(textOf(TEST_IDS.prDenies)).toContain(DENY.reason);
   });
 
@@ -489,7 +481,7 @@ describe("S-386-9 a missing or old hint never hides the deny", () => {
     await openPage(detailOf(NONE, statusOf("approved")), hint(DENIED));
     expect(badge()).toBe("denied");
     expect(textOf(TEST_IDS.prDenies)).toContain(DENY.reason);
-    expect(gate.text).not.toContain("Passed its checks");
+    expect(gate.text).not.toContain("The gate lets it merge");
     expect(findAll(gate.page, (el) => el.tagName === "TABLE")[0]!.textContent).toContain("denied");
   });
 
@@ -503,7 +495,7 @@ describe("S-386-9 a missing or old hint never hides the deny", () => {
     await openPage(detailOf(NONE, statusOf("approved")), hint(DENIED, { decision_id: "9".repeat(64) }));
     expect(badge()).toBe("denied");
     expect(textOf(TEST_IDS.prDenies)).toContain(DENY.reason);
-    expect(panelText()).toBe("Denied by a person. There's a newer commit, base or policy. Use Refresh to see it.");
+    expect(panelText()).toBe("Denied\nThere's a new commit, base or set of rules. Read it before you decide.");
     expect(button()).toBeNull();
   });
 });
@@ -559,7 +551,9 @@ describe("S-386-5 both confirmations say that the release overrules a deny", () 
       `Release “Add workflow” and overrule ${title}?`,
       `You're letting acme/app #7 merge into main. This overrules ${count}.`,
       ...points,
-      ...PLAIN.slice(2),
+      ...PLAIN.slice(2, -1),
+      "Both decisions stay in the activity log.",
+      PLAIN.at(-1),
     ]);
     const ids = request.action.overrules.split(",");
     expect(signedRows().filter(([name]) => name === "overrules")).toEqual(ids.map((id) => ["overrules", id]));
@@ -677,7 +671,7 @@ describe("S-386-5 a new deny blocks the open dialog, whichever read sees it firs
     await requestRead({ ...RELEASE_REQUEST, status: "superseded" });
     await answerPage(detailOf(DENIED));
     await gate.act(() => click(byId(TEST_IDS.keyConfirmationClose)));
-    expect(panelText()).toBe("Denied by a person. Releasing it overrules the deny. You can release it.");
+    expect(panelText()).toBe("Denied\nYou can overrule the deny and release it.");
     await gate.act(() => click(button()));
     expect(gate.request("/release-requests", "POST").body).toEqual({ decision_id: DECISION });
     await gate.request("/release-requests", "POST").json({ ...OVERRULING, release_request_id: `rrq_${"9".repeat(32)}` }, 201);
@@ -708,7 +702,8 @@ describe("S-386-5 a new deny blocks the open dialog, whichever read sees it firs
       "Release complete: 1 of 1 people approved this exact action. Someone has denied the pull request since. Close this and read the new deny.",
     );
     await gate.act(() => click(byId(TEST_IDS.keyConfirmationClose)));
-    expect(panelText()).toContain("Denied by a person.");
+    expect(textOf(TEST_IDS.prSummary)).toContain("Denied by ben");
+    expect(panelText()).toContain("You can overrule the deny and release it.");
     expect(button()).not.toBeNull();
   });
 });

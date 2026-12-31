@@ -98,6 +98,7 @@ export const TEST_IDS = {
   prVerdicts: "pr-verdicts",
   releaseStartButton: "release-start-button",
   releasePanel: "release-panel",
+  releaseReloadButton: "release-reload-button",
   liveStatus: "live-status",
   releaseRequest: "release-request",
   releaseRequestLoading: "release-request-loading",

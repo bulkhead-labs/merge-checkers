@@ -485,6 +485,8 @@ export interface UseEventsOptions {
   eventTypes: string[];
   onRefresh: () => void | Promise<void>;
   enabled?: boolean;
+  /** Raise it to connect again after the feed ended for good ("unhealthy"). */
+  attempt?: number;
 }
 
 /** Small hook over the existing event stream; returns the live status. */
@@ -493,6 +495,7 @@ export function useEvents({
   eventTypes,
   onRefresh,
   enabled = true,
+  attempt = 0,
 }: UseEventsOptions): LiveFeedStatus {
   const [status, setStatus] = useState<LiveFeedStatus>("connecting");
   const refreshRef = useRef(onRefresh);
@@ -521,7 +524,7 @@ export function useEvents({
       cancelled = true;
       feed.stop();
     };
-  }, [client, enabled, typesKey]);
+  }, [client, enabled, typesKey, attempt]);
 
   return status;
 }

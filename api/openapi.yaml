@@ -2005,6 +2005,7 @@ components:
       required:
         - deny_id
         - pr
+        - head_sha
         - person_id
         - reason
         - at
@@ -2018,6 +2019,12 @@ components:
           format: int64
           minimum: 1
           description: The PR it was made on, which may be another one on the same commit.
+        head_sha:
+          type: string
+          pattern: '^[0-9a-f]{40}$'
+          description: |
+            The PR's latest commit when the deny was made, from the signed
+            action. The deny covers the PR's later commits too.
         person_id:
           type: string
         reason:

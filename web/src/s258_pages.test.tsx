@@ -577,7 +577,7 @@ describe("S-258-2 the pull request page shows only the pull request in the URL",
 
     await visit(api(2));
     await answer(2, "Second one");
-    expect(textOf(TEST_IDS.releaseStartButton)).toBe("Review and release");
+    expect(textOf(TEST_IDS.releaseStartButton)).toBe("Release");
     await late.json(prDetail(1));
     await lateExplain.problem(500, "internal");
     await lateRelease.json(release("a"), 201);
@@ -606,12 +606,12 @@ describe("S-258-2 the pull request page shows only the pull request in the URL",
       requires_person: false,
       release: { ...EXPLAIN.release, allowed: false },
       viewer: undefined,
-      summary: `Released by ${PERSON_ID}.`,
+      summary: `Released: a person released this decision with a key (by ${PERSON_ID} at 2026-12-27T09:30:00Z).`,
     });
-    expect(textOf(TEST_IDS.releasePanel)).toContain("Released with a key.");
+    expect(textOf(TEST_IDS.releasePanel)).toContain("Signed with a key.");
     expect(gate.waiting("/people")).toHaveLength(1);
     await gate.request("/people").json(PEOPLE);
-    expect(textOf(TEST_IDS.releasePanel)).toContain("Released by alice.");
+    expect(textOf(TEST_IDS.releasePanel)).toContain("Signed by alice at 2026-12-27 09:30 UTC.");
   });
 
   it("S-364-1 opens the confirmation here when the reader stays", async () => {
@@ -766,7 +766,7 @@ function withRun(content: PRContent, runId: string, message: string): PRContent 
 describe("S-258-3 evidence is only shown for the decision it belongs to", () => {
   const api = "/prs/acme/app/1";
   const NONE_RECORDED = "No findings were recorded for this check.";
-  const FOUND = "first-check found 1 problem.";
+  const FOUND = "first-check found 1 problem";
   const oldDetail = () => withVerdict(prDetail(1), "run-old");
   const newDetail = () => withVerdict(prDetail(1, "9"), "run-new");
   const oldContent = () => withRun(prContent(1, "Old title"), "run-old", "old finding");
@@ -785,8 +785,9 @@ describe("S-258-3 evidence is only shown for the decision it belongs to", () => 
     await detailAndExplain(detail);
   };
   const contentReads = () => gate.waiting(`${api}/content`);
-  const showsOnlyNew = () => {
-    expect(textOf(TEST_IDS.prSummary)).toContain(FOUND);
+  /** `changed`: it changed on screen, so the banner says that until the reader asks for the new one. */
+  const showsOnlyNew = (changed = false) => {
+    expect(textOf(TEST_IDS.prSummary)).toBe(changed ? "This changed while you were reading" : `Held: ${FOUND}`);
     expect(textOf(TEST_IDS.prHeldReasons)).toContain("new finding");
     expect(gate.text).toContain("added by New title");
     expect(gate.text).not.toContain("old finding");
@@ -799,7 +800,7 @@ describe("S-258-3 evidence is only shown for the decision it belongs to", () => 
     async (failure) => {
       await open(oldDetail(), oldContent());
       expect(textOf(TEST_IDS.prHeldReasons)).toContain("old finding");
-      expect(textOf(TEST_IDS.prSummary)).toContain(FOUND);
+      expect(textOf(TEST_IDS.prSummary)).toBe(`Held: ${FOUND}`);
 
       await refetch(newDetail());
       const read = gate.request(`${api}/content`);
@@ -822,7 +823,7 @@ describe("S-258-3 evidence is only shown for the decision it belongs to", () => 
 
       await refetch(newDetail());
       await gate.request(`${api}/content`).json(newContent());
-      showsOnlyNew();
+      showsOnlyNew(true);
       expect(gate.text).toContain("You're now looking at commit 9999999.");
     },
   );
@@ -959,7 +960,7 @@ describe("S-258-3 evidence is only shown for the decision it belongs to", () => 
       viewer: undefined,
       summary: "Held: the change does not pass the gate.",
     });
-    expect(textOf(TEST_IDS.releasePanel)).toContain("Released with a key.");
+    expect(textOf(TEST_IDS.releasePanel)).toContain("Signed with a key.");
     expect(textOf(TEST_IDS.releasePanel)).not.toContain("Held:");
   });
 
@@ -975,7 +976,7 @@ describe("S-258-3 evidence is only shown for the decision it belongs to", () => 
     await gate.act(() => void vi.advanceTimersByTime(300));
     await detailAndExplain(newDetail());
     await gate.request(`${api}/content`).json(newContent());
-    showsOnlyNew();
+    showsOnlyNew(true);
   });
 });
 

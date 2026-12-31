@@ -30,6 +30,7 @@ interface Deny {
   person_id: string;
   reason: string;
   at: string;
+  head_sha: string;
 }
 const FIRST: Deny = {
   deny_id: "e".repeat(64),
@@ -37,6 +38,7 @@ const FIRST: Deny = {
   person_id: ALICE,
   reason: "It sends the deploy token to the build log. Please mask it first.",
   at: "2026-12-27T09:30:00Z",
+  head_sha: HEAD,
 };
 /** As long as a reason may be, and with nowhere to break the line. */
 const LONG: Deny = {
@@ -45,6 +47,7 @@ const LONG: Deny = {
   person_id: BOB,
   reason: "W".repeat(500),
   at: "2026-12-27T10:05:00Z",
+  head_sha: HEAD,
 };
 
 /** The gate that this test plays. */
@@ -259,8 +262,9 @@ test("S-386-9 denied pull requests by keyboard, on a phone and in both themes", 
     await test.step("a deny can be read and overruled without a mouse", async () => {
       await openPage(page, PATH, [FIRST]);
       await expect(page.getByTestId("pr-summary")).toHaveText(
-        "Denied by a person. Needs 1 person to release it, which overrules the deny.",
+        `Denied by alice“${FIRST.reason}”The gate won't let it merge. After a new push it is checked again, and still needs a person to release it.`,
       );
+      await expect(start).toHaveText("Overrule and release");
       await expect(cards).toContainText("alice denied this at 2026-12-27 09:30 UTC");
       await expect(cards).toContainText(FIRST.reason);
       await start.focus();
@@ -285,7 +289,8 @@ test("S-386-9 denied pull requests by keyboard, on a phone and in both themes", 
       await page.keyboard.press("Enter");
       await expect(dialog).toHaveCount(0);
       await expect(start).toBeFocused();
-      await expect(panel).toContainText("Denied by 2 people. Releasing it overrules the denies.");
+      await expect(panel).toContainText("You can overrule the denies and release it.");
+      await expect(page.getByTestId("pr-summary")).toContainText("Denied by 2 people");
     });
 
     for (const [width, height] of SIZES) {

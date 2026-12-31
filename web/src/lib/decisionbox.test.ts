@@ -1,0 +1,478 @@
+/**
+ * S-365-5: the words of the decision box and the state banner, one case per row of
+ * section 2 of the #365 plan. What makes each state true is in releasefacts.test.ts and
+ * in the random walks; here it is only what the reader is told, and offered.
+ */
+import { describe, expect, it } from "vitest";
+import type { DenyView, ExplainHold, PRDetail } from "../api/client";
+import { PERSON_ID } from "../testing/gate";
+import { BOB, CONTENT, DECISION, DENIED, DETAIL, EXPLAIN, RELEASE } from "../testing/readFactRows";
+import { decisionBox, plain, stateBanners, type BoxView } from "./decisionbox";
+import { matchContent } from "./prcontent";
+import { knownFrom, learn, nothingKnown, type Known } from "./releasefacts";
+import type { ReleaseLine } from "./releasewords";
+
+const CAROL = "per_" + "c".repeat(32);
+const NAMES = { [PERSON_ID]: "alice", [BOB]: "ben", [CAROL]: "carol" };
+const OLD_HEAD = "7".repeat(40);
+const DENY = DENIED.items[0]!;
+const SECOND = { ...DENY, deny_id: "f".repeat(64), person_id: CAROL, reason: "It is untested." };
+const EARLIER: DenyView = { ...DENIED, items: [{ ...DENY, head_sha: OLD_HEAD }] };
+const OVERRULED: DenyView = { ...DENIED, state: "overruled", items: [{ ...DENY, overruled: true }] };
+const ONE_OF_TWO: DenyView = { ...DENIED, state: "below", needed: 2 };
+const TWO: DenyView = { ...DENIED, people: 2, items: [DENY, SECOND] };
+const NONE = DETAIL.denies;
+
+type Decision = NonNullable<PRDetail["decision"]>;
+type Verdict = Decision["verdicts"][number];
+
+const verdict = (check: string, kind: string, provider: string | null): Verdict =>
+  ({
+    check,
+    kind,
+    seq: 3,
+    run:
+      provider === null
+        ? null
+        : { run_id: check, provider, model: provider && "model-1", error: kind === "error" ? "timed out" : "" },
+  }) as unknown as Verdict;
+
+function page(denies: DenyView = NONE, decision: Partial<Decision> = {}, detail: Partial<PRDetail> = {}): PRDetail {
+  return { ...DETAIL, denies, decision: { ...DETAIL.decision!, denies, ...decision }, ...detail };
+}
+const hint = (viewer: string | undefined, required = 1, denies: DenyView = NONE): ExplainHold => ({
+  ...EXPLAIN,
+  denies,
+  viewer: viewer as ExplainHold["viewer"],
+  release: { ...EXPLAIN.release, required_approvals: required },
+});
+const PASSED = { status: "approved", passes: true } as const;
+const RELEASED = { status: "held", passes: true } as const;
+const RUNNING = { status: "deciding", passes: null, recorded_seq: null, complete: false } as const;
+const released = (ids: string[], denies: DenyView = NONE): ExplainHold => ({
+  ...hint(undefined, 1, denies),
+  passes: true,
+  requires_person: false,
+  release: { ...EXPLAIN.release, allowed: false },
+  summary: `Released: a person released this decision with a key (by ${ids.join(", ")} at 2026-12-27T09:30:00Z).`,
+});
+const line = (state: ReleaseLine["state"], text = "", complete = false): ReleaseLine => ({
+  decision: DECISION,
+  request: RELEASE,
+  state,
+  text,
+  complete,
+});
+
+/** [title, sentences, notes, button] */
+function box(detail: PRDetail, explain: ExplainHold | null = null, view: BoxView = {}) {
+  return boxOf(knownFrom(detail, explain, PERSON_ID), view);
+}
+function boxOf(known: Known, view: BoxView = {}) {
+  const { state, title, text, notes, button } = decisionBox(known, { names: NAMES, ...view });
+  return {
+    state,
+    says: [title, ...text.map(plain)],
+    notes: notes.map((note) => [note.strong, note.text].filter(Boolean).join(" ")),
+    button: button && `${button.label} (${button.does})`,
+  };
+}
+const banners = (detail: PRDetail, explain: ExplainHold | null = null, view: BoxView = {}) =>
+  stateBanners(knownFrom(detail, explain, PERSON_ID), matchContent(detail, null), { names: NAMES, ...view }).map(
+    ({ tone, title, text }) => [tone, plain(title), ...text.map(plain)],
+  );
+
+const NEWER = "There's a newer commit, base or set of rules. Wait for the new checks.";
+const WAITS = "It can't be released until its checks finish.";
+const BAD_LOG = [
+  "Don't release anything",
+  "The activity log failed its check: it has been damaged or changed. Tell whoever runs this server.",
+];
+const LOST = [
+  "We can't tell if that went through",
+  "Your key signed, but we lost the answer. Check the state shown here before you try again.",
+];
+
+describe("S-365-5 box-log: a failed event log comes before everything", () => {
+  it.each([
+    ["held", page(), hint("can_sign")],
+    ["denied", page(DENIED), hint("can_sign", 1, DENIED)],
+    ["released", page(NONE, RELEASED), released([PERSON_ID])],
+    ["passed", page(NONE, PASSED), null],
+  ])("%s: no button at all", (_name, detail, explain) => {
+    expect(box(detail, explain, { badLog: true, changed: true })).toEqual({
+      state: "log",
+      says: BAD_LOG,
+      notes: [],
+      button: null,
+    });
+  });
+
+  it("still says what became of a signature, and that a person denied it", () => {
+    expect(box(page(), null, { badLog: true, line: line("unconfirmed") }).notes).toEqual([
+      "We can't tell if that went through. Your key signed, but we lost the answer.",
+    ]);
+    expect(banners(page(), null, { badLog: true })).toEqual([["bad", "Don't release anything"]]);
+    expect(banners(page(DENIED), null, { badLog: true })[0]!.slice(0, 2)).toEqual(["denied", "Denied by ben"]);
+  });
+});
+
+describe("S-365-5 box-lost: the lines about an attempt", () => {
+  it("a lost answer offers Refresh and never a second signature", () => {
+    const lost = box(page(), hint("can_sign"), { line: line("unconfirmed") });
+    expect(lost).toEqual({ state: "unconfirmed", says: LOST, notes: [], button: "Refresh (reload)" });
+    expect(lost.says.join(" ")).not.toContain("othing was signed");
+  });
+
+  it.each([
+    ["sent", line("sent", "Your signature was sent. Waiting for the gate's answer."), ["Waiting for the gate", "Your signature was sent. Waiting for the gate's answer."], null],
+    ["recorded", line("recorded", "Release recorded.", true), ["Release recorded"], null],
+    ["more to sign", line("recorded", "Approval recorded — waiting for 1 more people."), ["Your signature is recorded", "Approval recorded — waiting for 1 more people."], null],
+    ["replaced", line("stale", "This pull request changed."), ["This can't be signed any more", "This pull request changed."], "Refresh (reload)"],
+  ])("%s takes the place of the state", (_name, said, says, button) => {
+    expect(box(page(), hint("can_sign"), { line: said })).toMatchObject({ says, button });
+  });
+
+  it("a closed prompt is a note, and only offers another try beside the button", () => {
+    const cancelled = { line: line("cancelled") };
+    expect(box(page(), hint("can_sign"), cancelled)).toMatchObject({
+      says: ["Your decision", "One person needs to release it. You can."],
+      notes: ["Nothing was signed. The key prompt was closed or timed out. Try again when you're ready."],
+      button: "Release (dialog)",
+    });
+    expect(box(page(NONE, RUNNING), null, cancelled).notes).toEqual([
+      "Nothing was signed. The key prompt was closed or timed out.",
+    ]);
+  });
+
+  it("a request that ran out is a note; a failure is the page's own error", () => {
+    expect(box(page(), hint("can_sign"), { line: line("notice", "This request expired.") }).notes).toEqual([
+      "This request expired.",
+    ]);
+    expect(box(page(), hint("can_sign"), { line: line("failed", "Nothing was released.") }).notes).toEqual([]);
+  });
+});
+
+describe("S-365-5 box-changed: something newer than what the reader read", () => {
+  const CHANGED = ["This changed while you were reading", "There's a new commit, base or set of rules. Read it before you decide."];
+
+  it("takes the button away until the reader asks for the new version", () => {
+    expect(box(page(), hint("can_sign"), { changed: true })).toEqual({
+      state: "changed",
+      says: CHANGED,
+      notes: [],
+      button: "Show the new version (reload)",
+    });
+    expect(banners(page(), null, { changed: true })).toEqual([["neutral", CHANGED[0]]]);
+  });
+
+  it("also when only explainHold names the new decision, and says that a denied one is denied", () => {
+    const other = { ...hint("can_sign"), decision_id: "e".repeat(64) };
+    expect(box(page(), other)).toMatchObject({ says: CHANGED, button: "Show the new version (reload)" });
+    expect(box(page(DENIED), hint("can_sign", 1, DENIED), { changed: true })).toMatchObject({
+      says: ["Denied", CHANGED[1]],
+      button: "Show the new version (reload)",
+    });
+  });
+});
+
+describe("S-365-5 before anyone can decide", () => {
+  it.each([
+    ["none", { ...DETAIL, decision: null }, ["Not checked yet", "The gate hasn't checked this pull request yet."]],
+    ["deciding", page(NONE, RUNNING), ["Checking now", "Usually takes a minute. There's nothing to decide yet."]],
+    ["stale", page(NONE, {}, { current: false }), ["A newer version is waiting", NEWER]],
+  ] as Array<[string, PRDetail, string[]]>)("%s", (state, detail, says) => {
+    expect(box(detail)).toEqual({ state, says, notes: [], button: null });
+    // The banner says no more than the box's title.
+    expect(banners(detail)).toEqual([["neutral", says[0]]]);
+    const denied = { ...detail, denies: DENIED, decision: detail.decision && { ...detail.decision, denies: DENIED } };
+    expect(box(denied)).toEqual({ state, says: ["Denied", says[1], WAITS], notes: [], button: null });
+    expect(banners(denied)).toHaveLength(1);
+    expect(banners(denied)[0]!.slice(0, 2)).toEqual(["denied", "Denied by ben"]);
+  });
+
+  it("the checks have finished, and only the hint knows", () => {
+    expect(box(page(NONE, RUNNING), hint("can_sign"))).toMatchObject({
+      says: ["The checks have finished", "The checks have finished. Use Refresh to see the result."],
+      button: "Refresh (reload)",
+    });
+  });
+
+  it("an incomplete or invalid decision", () => {
+    for (const change of [{ complete: false }, { valid: false }]) {
+      expect(box(page(NONE, change), hint("can_sign"))).toEqual({
+        state: "invalid",
+        says: ["This can't be released", "The decision is incomplete."],
+        notes: [],
+        button: null,
+      });
+    }
+  });
+});
+
+describe("S-365-5 box-decided", () => {
+  it("passed", () => {
+    expect(box(page(NONE, PASSED))).toMatchObject({ says: ["Passed", "The gate lets it merge."], button: null });
+    expect(banners(page(NONE, PASSED))).toEqual([["good", "Passed"]]);
+  });
+
+  it("released: names who signed only when every name is known, and says when GitHub waits", () => {
+    const settled = { ...RELEASED, settlement: { check_run_id: 1, conclusion: "success" as const, seq: 20 } };
+    const PENDING = "GitHub hasn't been updated yet.";
+    const both = released([PERSON_ID, BOB]);
+    expect(box(page(NONE, settled), released([PERSON_ID])).says).toEqual(["Released", "Signed by alice at 2026-12-27 09:30 UTC."]);
+    expect(box(page(NONE, settled), both).says[1]).toBe("Signed by alice and ben, the last at 2026-12-27 09:30 UTC.");
+    expect(box(page(NONE, settled), both, { names: { [BOB]: "ben" } }).says).toEqual(["Released", "Signed with a key."]);
+    expect(box(page(NONE, RELEASED)).says).toEqual(["Released", "Signed with a key.", PENDING]);
+    const failure = { check_run_id: 1, conclusion: "failure" as const, seq: 20 };
+    expect(box(page(NONE, { ...RELEASED, settlement: failure })).says).toContain(PENDING);
+    expect(box(page(NONE, RELEASED)).button).toBeNull();
+  });
+
+  it("the released banner says whether it overruled a deny", () => {
+    const MERGES = "The gate lets it merge into main. A new push is checked again.";
+    expect(banners(page(NONE, RELEASED), released([PERSON_ID]))).toEqual([["released", "Released by alice", MERGES]]);
+    expect(banners(page(OVERRULED, RELEASED), released([PERSON_ID, CAROL], OVERRULED))).toEqual([
+      ["released", "Released by alice and carol", `This overruled the earlier deny. ${MERGES}`],
+    ]);
+    expect(banners(page(NONE, { ...RELEASED, base_ref: "" }))[0]).toContain(
+      "The gate lets it merge. A new push is checked again.",
+    );
+  });
+
+  it.each([
+    [1, ["You've signed", "Waiting for someone else."]],
+    [2, ["1 of 2 people released this", "You've signed. One more person on the release list has to."]],
+    [3, ["You've signed", "It needs 3 people on the release list."]],
+  ])("already signed, %i needed", (needed, says) => {
+    expect(box(page(), hint("already_signed", needed))).toMatchObject({ says, button: "Open the request (page)" });
+  });
+
+  it("signed, by a request, when explainHold failed", () => {
+    const known = learn(
+      knownFrom(page(), null, PERSON_ID),
+      {
+        kind: "request",
+        request: {
+          release_request_id: RELEASE,
+          status: "open",
+          created_at: "2026-12-27T09:00:00Z",
+          action: { decision: DECISION, overrules: "" },
+          overrules: [],
+          approvals: [{ person_id: PERSON_ID }],
+          quorum: { required_people: 2, approved_people: 1, satisfied: false },
+        } as never,
+      },
+      1,
+    );
+    expect(boxOf(known)).toMatchObject({ says: ["You've signed", "Waiting for someone else."], button: "Open the request (page)" });
+  });
+});
+
+describe("S-365-5 it needs a release", () => {
+  it.each([
+    ["can_sign", ["Your decision", "One person needs to release it. You can."], "Release (dialog)"],
+    ["worked_on_pr", ["You can't release your own work", "You worked on this pull request. Someone else on the release list has to release it."], "Open a request for someone else (page)"],
+    ["not_on_release_list", ["You can't release yet", "Ask an admin to add you on People."], "Open a request for someone else (page)"],
+    ["key_waiting", ["Your key is still waiting", "New keys wait before they can be used here. See My keys."], "Open a request for someone else (page)"],
+    ["key_type_refused", ["Your key can't release here", "The rules don't accept your type of key."], "Open a request for someone else (page)"],
+    ["authors_unknown", ["Nobody can release this", "The gate can't tell who worked on it. Push a new commit."], null],
+    [undefined, ["Needs a person", "A person with a key can release it."], "Release (dialog)"],
+  ])("%s", (viewer, says, button) => {
+    expect(box(page(), hint(viewer))).toMatchObject({ says, button });
+    // The banner is about the pull request, never about the reader.
+    expect(banners(page(), hint(viewer))).toEqual([["held", "Held"]]);
+  });
+
+  it("says how many people it takes", () => {
+    expect(box(page(), hint("can_sign", 2)).says[1]).toBe("2 people need to release it. You can be one of them.");
+    expect(box(page(), hint("can_sign", 0)).says[1]).toBe("You can release it.");
+  });
+
+  it("the banner names the cause, and why a workflow needs a person", () => {
+    const detail = page(NONE, { verdicts: [verdict("ci-workflow-edits", "deny", "")] });
+    const content = matchContent(detail, {
+      ...CONTENT,
+      runs: [
+        {
+          run_id: "ci-workflow-edits",
+          check: "ci-workflow-edits",
+          output: "",
+          truncated: false,
+          findings_truncated: false,
+          findings: [{ check: "ci-workflow-edits", kind: "protected-path", path: ".github/workflows/ci.yml", protected: ".github/workflows", line: 0 }],
+        },
+      ],
+    } as never);
+    const [banner] = stateBanners(knownFrom(detail, null), content);
+    expect(plain(banner!.title)).toBe("Held: it edits a workflow");
+    expect(banner!.text.map(plain)).toEqual([
+      "Workflow files can run code with your secrets, so your rules ask a person.",
+    ]);
+  });
+});
+
+describe("S-365-5 box-hint: an answer that can't be trusted never says who can release it", () => {
+  const LISTED = page(NONE, {}, { history: [{ decision_id: "0".repeat(64) }] as never });
+  it.each([
+    ["failed", page(), null],
+    ["about another decision", LISTED, { ...hint("can_sign"), decision_id: "0".repeat(64) }],
+    ["from before a deny", page(DENIED), hint("can_sign")],
+  ])("%s", (_name, detail, explain) => {
+    expect(box(detail, explain)).toMatchObject({
+      state: "unknown",
+      says: ["Couldn't check who can release it", "Use Refresh."],
+    });
+  });
+
+  it("can still be tried until the gate refuses a start", () => {
+    const known = knownFrom(page(), null, PERSON_ID);
+    expect(boxOf(known).button).toBe("Release (dialog)");
+    expect(boxOf(learn(known, { kind: "start refused", decision: DECISION }, 1)).button).toBeNull();
+  });
+});
+
+describe("S-365-5 box-denied", () => {
+  it.each([
+    ["one deny, one person", DENIED, 1, "You can overrule the deny and release it."],
+    ["two denies, one person", TWO, 1, "You can overrule the denies and release it."],
+    ["one deny, two people", DENIED, 2, "It takes 2 people to overrule the deny and release it. You can be one of them."],
+    ["two denies, two people", TWO, 2, "It takes 2 people to overrule the denies and release it. You can be one of them."],
+  ])("on this commit: %s", (_name, denies, needed, text) => {
+    expect(box(page(denies), hint("can_sign", needed, denies))).toMatchObject({
+      says: ["Denied", text],
+      button: "Overrule and release (dialog)",
+    });
+  });
+
+  it("only on an earlier commit: who, why, and that the checks pass now", () => {
+    const TITLE = "Denied before, so a person decides";
+    const BEN = "ben denied an earlier version: “It logs the token.”";
+    expect(box(page(EARLIER, PASSED), hint("can_sign", 1, EARLIER))).toMatchObject({
+      says: [TITLE, BEN, "Every check passes on this one."],
+      button: "Overrule and release (dialog)",
+    });
+    expect(box(page(EARLIER), hint("can_sign", 2, EARLIER)).says).toEqual([TITLE, BEN, "It takes 2 people to release it."]);
+    // One on this commit, or on another pull request, isn't "an earlier version".
+    const mixed: DenyView = { ...TWO, items: [EARLIER.items[0]!, SECOND] };
+    expect(box(page(mixed), hint("can_sign", 1, mixed)).says[0]).toBe("Denied");
+    const elsewhere: DenyView = { ...EARLIER, items: [{ ...EARLIER.items[0]!, pr: 8 }] };
+    expect(box(page(elsewhere), hint("can_sign", 1, elsewhere)).says[0]).toBe("Denied");
+  });
+
+  it("the banner quotes at most three, and warns about a reason that isn't what it looks like", () => {
+    const items = [0, 1, 2, 3].map((n) => ({
+      ...DENY,
+      deny_id: String(n).repeat(64),
+      person_id: "per_" + String(n).repeat(32),
+      reason: n === 2 ? "ok\u202e" : `Reason ${n}`,
+    }));
+    const [banner] = banners(page({ ...DENIED, people: 4, items }));
+    expect(banner).toEqual([
+      "denied",
+      "Denied by 4 people",
+      "“Reason 0”",
+      "“Reason 1”",
+      "“ok\u202e”",
+      "The reason for a deny has hidden or direction-changing characters.",
+      "The gate won't let it merge. After a new push it is checked again, and still needs a person to release it.",
+    ]);
+  });
+
+  it("says when GitHub may still show it as passed", () => {
+    const settled = { ...PASSED, settlement: { check_run_id: 1, conclusion: "success" as const, seq: 20 } };
+    expect(banners(page(DENIED, settled))[0]!.at(-1)).toContain("GitHub hasn't been updated yet, so it may still show as passed.");
+    expect(banners(page(DENIED, PASSED))[0]!.at(-1)).not.toContain("GitHub");
+  });
+
+  it.each([
+    ["held", {}, " Until then it stays held."],
+    ["passed", PASSED, " Until then the gate still lets it merge."],
+    ["released", RELEASED, " Until then the gate still lets it merge."],
+    ["checking", RUNNING, ""],
+  ])("S-365-3 one of two, %s: beside the state, which isn't Denied", (_name, change, until) => {
+    const [state, few, ...more] = banners(page(ONE_OF_TWO, change), null);
+    expect(state![1]).not.toMatch(/denied/i);
+    expect(few).toEqual([
+      "denied",
+      "1 of 2 denies",
+      "ben denied this: “It logs the token.”",
+      `One more person has to deny it.${until}`,
+    ]);
+    expect(more).toEqual([]);
+  });
+
+  it("a deny undid the release and no answer names it yet", () => {
+    let known = nothingKnown(PERSON_ID);
+    known = learn(known, { kind: "page", detail: page(), explain: null }, 0);
+    known = learn(
+      known,
+      {
+        kind: "request",
+        request: {
+          release_request_id: RELEASE,
+          status: "superseded",
+          created_at: "2026-12-27T09:00:00Z",
+          action: { decision: DECISION, overrules: "" },
+          overrules: [],
+          approvals: [],
+          quorum: { required_people: 1, approved_people: 1, satisfied: false },
+        } as never,
+      },
+      1,
+    );
+    expect(boxOf(known)).toMatchObject({
+      state: "undone",
+      says: ["Denied", "Someone denied this, so the release doesn't count. Use Refresh to read the deny."],
+      button: "Refresh (reload)",
+    });
+  });
+});
+
+describe("S-365-5 what the AI checks could say", () => {
+  const STUCK = "The AI review couldn't finish.";
+  const READ = "Read the change yourself before you decide.";
+  const NO_AI = "No AI opinion. No AI check looked at this change. An admin can add one in Rules.";
+  const rule = verdict("ci-workflow-edits", "deny", "");
+  const passes = verdict("ci-workflow-edits", "pass", "");
+  const stuck = verdict("first-check", "error", "anthropic");
+  const notes = (verdicts: Verdict[], change: Partial<Decision> = {}, denies = NONE) =>
+    box(page(denies, { verdicts, ...change }), hint("can_sign", 1, denies)).notes;
+
+  it("an AI check that couldn't finish", () => {
+    expect(notes([passes, stuck])).toEqual([`${STUCK} So this is held. ${READ}`]);
+    // Something else holds it too, or nothing does.
+    expect(notes([rule, stuck])).toEqual([`${STUCK} ${READ}`]);
+    expect(notes([passes, stuck], PASSED)).toEqual([`${STUCK} ${READ}`]);
+    expect(notes([passes, stuck], {}, DENIED)).toEqual([`${STUCK} ${READ}`]);
+  });
+
+  it("no AI check looked", () => {
+    expect(notes([rule])).toEqual([NO_AI]);
+    expect(notes([passes], PASSED)).toEqual([NO_AI]);
+    expect(notes([rule, verdict("first-check", "pass", "anthropic")])).toEqual([]);
+  });
+
+  it("says neither when the page can't know", () => {
+    expect(notes([])).toEqual([]);
+    expect(notes([rule, verdict("other", "pass", null)])).toEqual([]);
+    // A run that failed before it named its model may have been an AI check's.
+    expect(notes([rule, verdict("other", "error", "")])).toEqual([]);
+    expect(notes([rule], { complete: false })).toEqual([]);
+    expect(notes([rule], RUNNING)).toEqual([]);
+  });
+});
+
+it("S-365-5 nothing says that the reader can deny: there is no Deny button yet", () => {
+  const said: string[] = [];
+  for (const denies of [NONE, ONE_OF_TWO, DENIED, EARLIER, OVERRULED]) {
+    for (const change of [{}, PASSED, RELEASED, RUNNING]) {
+      for (const viewer of ["can_sign", "worked_on_pr", "already_signed", undefined]) {
+        const detail = page(denies, change);
+        const explain = hint(viewer, 2, denies);
+        said.push(...box(detail, explain).says, ...banners(detail, explain).flat(), box(detail, explain).button ?? "");
+      }
+    }
+  }
+  expect(said.join("\n")).not.toMatch(/you can (still )?deny|to decide\. You|\bDeny\b/);
+});

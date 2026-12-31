@@ -175,6 +175,22 @@ const NOTHING_SIGNED =
 const UNCONFIRMED = "We couldn't confirm that your signature arrived.";
 const SENT = "Your signature was sent. Waiting for the gate's answer.";
 
+// What the decision box says, its title on the first line.
+const CAN_SIGN = "Your decision\nOne person needs to release it. You can.";
+const NOT_CHECKED = "Couldn't check who can release it\nUse Refresh.";
+const CHANGED_BOX =
+  "This changed while you were reading\nThere's a new commit, base or set of rules. Read it before you decide.";
+const LOST_BOX =
+  "We can't tell if that went through\nYour key signed, but we lost the answer. Check the state shown here before you try again.";
+const NOTHING_SIGNED_NOTE =
+  "Nothing was signed. The key prompt was closed or timed out. Try again when you're ready.";
+const BAD_LOG =
+  "Don't release anything\nThe activity log failed its check: it has been damaged or changed. Tell whoever runs this server.";
+const WAITING_BOX = `Waiting for the gate\n${SENT}`;
+const signedBox = (text: string) => `Your signature is recorded\n${text}`;
+const releasedBox = (text: string) => `Release recorded\n${text}`;
+const endedBox = (text: string) => `This can't be signed any more\n${text}`;
+
 let gate: FakeGate;
 
 beforeEach(() => {
@@ -197,9 +213,12 @@ const dialog = () => byId(TEST_IDS.keyConfirmation);
 const said = () => (dialog() ? visibleText(dialog()!, { buttons: false }).split("\n") : []);
 const keyButton = () => byId(TEST_IDS.keyConfirmationConfirm);
 const closeButton = () => byId(TEST_IDS.keyConfirmationClose);
-const panel = () => visibleText(byId(TEST_IDS.releasePanel)!, { buttons: false });
+/** The decision box, without the line that always follows its Release button. */
+const panel = () =>
+  visibleText(byId(TEST_IDS.releasePanel)!, { buttons: false }).replace("\nYou'll need your release key.", "");
 const panelState = () => byId(TEST_IDS.releasePanel)?.getAttribute("data-state");
 const releaseButton = () => byId(TEST_IDS.releaseStartButton);
+const reloadButton = () => byId(TEST_IDS.releaseReloadButton);
 const path = () => (miniWindow.location as unknown as { pathname: string }).pathname;
 const visit = (to: string) =>
   gate.act(() => {
@@ -588,25 +607,24 @@ describe("S-364-4 closing the key prompt, and a lost answer", () => {
     await close();
     // Closing reads the page again.
     await failPage();
-    expect(panel()).toContain(UNCONFIRMED);
+    expect(panel()).toBe(LOST_BOX);
+    // Only a read can settle it, so the box has no button to sign again.
+    expect(releaseButton()).toBeNull();
+    expect(reloadButton()?.textContent).toBe("Refresh");
 
-    // Neither a failed new start nor a failed Refresh makes it known.
-    await start();
-    expect(panel()).toContain(UNCONFIRMED);
-    await gate.request("/release-requests", "POST").problem(500, "internal");
-    expect(panel()).toContain(`${UNCONFIRMED} problem internal`);
-    await refresh();
+    // A failed Refresh doesn't make it known.
+    await clickId(TEST_IDS.releaseReloadButton);
     await gate.request(PR).problem(500, "internal");
     await gate.request(`${PR}/content`).problem(500, "internal");
     await gate.request(`${PR}/explain`).problem(500, "internal");
     // Nor a page that can't say who may sign.
     await refresh();
     await answerPage({ viewer: null });
-    expect(panel()).toContain(UNCONFIRMED);
+    expect(panel()).toBe(LOST_BOX);
     expect(gate.text).not.toContain("Nothing was signed");
     await refresh();
     await answerPage();
-    expect(panel()).toBe("Release\nYou can release it.");
+    expect(panel()).toBe(CAN_SIGN);
   });
 
   it.each([
@@ -615,10 +633,13 @@ describe("S-364-4 closing the key prompt, and a lost answer", () => {
   ])("starting again after a lost answer shows $name", async ({ request, text }) => {
     await loseEverything();
     await close();
+    await failPage();
+    await clickId(TEST_IDS.releaseReloadButton);
+    await answerPage();
     await start();
     await gate.request("/release-requests", "POST").json(request, 201);
     await expectBlocked(text);
-    expect(gate.text).not.toContain(UNCONFIRMED);
+    expect(gate.text).not.toMatch(/couldn't confirm|can't tell/);
   });
 
   it.each([
@@ -631,7 +652,7 @@ describe("S-364-4 closing the key prompt, and a lost answer", () => {
     await event("release.recorded");
     await answerPage(answers);
     expect(panelState()).toBe(state);
-    expect(gate.text).not.toContain(UNCONFIRMED);
+    expect(gate.text).not.toMatch(/couldn't confirm|can't tell/);
   });
 
   it("drops the advice to try again, and the line itself on closing, once the page shows the release", async () => {
@@ -643,7 +664,7 @@ describe("S-364-4 closing the key prompt, and a lost answer", () => {
     expect(said()).toContain(UNCONFIRMED);
     await close();
     expect(panelState()).toBe("released");
-    expect(gate.text).not.toContain(UNCONFIRMED);
+    expect(gate.text).not.toMatch(/couldn't confirm|can't tell/);
   });
 
   it("the panel takes a failed start back once the page shows the release", async () => {
@@ -664,11 +685,11 @@ describe("S-364-4 closing the key prompt, and a lost answer", () => {
     await refresh();
     await gate.request(APPROVE, "POST").drop();
     await answerPage();
-    expect(panel()).toContain(UNCONFIRMED);
+    expect(panel()).toBe(LOST_BOX);
   });
 
   it.each([
-    { name: "lost", fail: () => gate.request(APPROVE, "POST").drop(), text: UNCONFIRMED },
+    { name: "lost", fail: () => gate.request(APPROVE, "POST").drop(), text: LOST_BOX },
     { name: "refused", fail: () => gate.request(APPROVE, "POST").problem(403, "forbidden"), text: REFUSED },
     { name: "too late", fail: () => gate.request(APPROVE, "POST").problem(409, "conflict"), text: "This release request changed. problem conflict" },
   ])("closing while the page looks up why says the answer at once: $name", async ({ fail, text }) => {
@@ -743,7 +764,7 @@ describe("S-364-4 closing the key prompt, and a lost answer", () => {
     await advance(10 * LIVE_REQUEST_TIMEOUT_MS);
     expect(keyButton()?.textContent).toBe("Sending your signature…");
     await gate.request(APPROVE, "POST").json(RELEASED);
-    expect(panel()).toContain("Release recorded.");
+    expect(panel()).toBe("Release recorded");
   });
 });
 
@@ -835,11 +856,7 @@ describe("S-364-5 warnings about what can't be read show without opening anythin
   });
 
   it("repeats every warning the page draws when everything is wrong at once", async () => {
-    await openPage();
-    await event();
-    await answerPage({ detail: PUSHED, viewer: null });
-    await event();
-    await answerPage({
+    await openPage({
       detail: { ...PUSHED, decision: { ...PUSHED.decision!, verdicts: runs(true).detail.decision!.verdicts } },
       viewer: null,
       content: {
@@ -860,6 +877,8 @@ describe("S-364-5 warnings about what can't be read show without opening anythin
           /(^| )(warning-banner|hint)( |$)/.test(el.getAttribute("class") ?? ""),
         )
           .filter((el) => !technical.includes(el))
+          // It says what the button takes, and warns about nothing.
+          .filter((el) => !el.getAttribute("class")!.includes("decision-box-key"))
           .map((el) => el.textContent)
           .filter((line) => !line.startsWith("Commit ")),
       ),
@@ -869,7 +888,7 @@ describe("S-364-5 warnings about what can't be read show without opening anythin
     const words = (line: string) =>
       line.replace(/^In the diff, /, "").replace("The description was truncated", "Body was truncated");
     const dialogLines = said().map(words);
-    expect(drawn.length).toBeGreaterThanOrEqual(9);
+    expect(drawn.length).toBeGreaterThanOrEqual(8);
     for (const line of drawn) {
       expect(dialogLines).toContain(line);
     }
@@ -1002,7 +1021,7 @@ describe("S-364-T2, T6 and T10 a live reread that fails", () => {
   ];
 
   it.each(chainInvalidAt)(
-    "keeps the event-log warning from $at until that read works again, also when reopened",
+    "keeps the event-log warning from $at until that read works again, also when closed",
     async ({ at, before, after }) => {
       await openDialog();
       await event();
@@ -1023,16 +1042,17 @@ describe("S-364-T2, T6 and T10 a live reread that fails", () => {
       expect(said()).toContain(LIVE_UNHEALTHY_MESSAGE);
       expect(said()).not.toContain(HINT);
 
+      // Closed, the page offers no release at all until a good Refresh.
       await clickId(TEST_IDS.keyConfirmationClose);
+      expect(panel()).toBe(BAD_LOG);
+      expect(releaseButton()).toBeNull();
+      await failAll();
+      expect(panel()).toBe(BAD_LOG);
+      await refresh();
+      await answerPage();
+      expect(panel()).toBe(CAN_SIGN);
       await clickId(TEST_IDS.releaseStartButton);
       await gate.request("/release-requests", "POST").json(OPEN, 201);
-      expect(said()).toContain(LIVE_UNHEALTHY_MESSAGE);
-      // The answer it opened with isn't a reread, so a bad request is read again at once.
-      expect(gate.waiting(REQUEST)).toHaveLength(at === REQUEST ? 1 : 0);
-      await failAll();
-      expect(said()).toContain(LIVE_UNHEALTHY_MESSAGE);
-      await event();
-      await answerReread(OPEN);
       expect(said()).not.toContain(LIVE_UNHEALTHY_MESSAGE);
     },
   );
@@ -1051,10 +1071,13 @@ describe("S-364-T2, T6 and T10 a live reread that fails", () => {
     await answerPage({ viewer: null });
     await refresh();
     await answerPage({ viewer: null });
+    expect(panel()).toBe(BAD_LOG);
+    expect(releaseButton()).toBeNull();
+    // The content is read again until it answers, too.
+    await refresh();
+    await answerPage();
     await clickId(TEST_IDS.releaseStartButton);
     await gate.request("/release-requests", "POST").json(OPEN, 201);
-    expect(said()).toContain(LIVE_UNHEALTHY_MESSAGE);
-    // The content is read again until it answers, too.
     await event();
     const newer = { ...DETAIL, input: { ...DETAIL.input!, input_hash: "0".repeat(64) } };
     await gate.request(REQUEST).json(OPEN);
@@ -1088,7 +1111,7 @@ describe("S-364-T2, T6 and T10 a live reread that fails", () => {
 
 it("S-364-T4 opens when the page couldn't check who can release", async () => {
   await openDialog(OPEN, { viewer: null });
-  expect(panel()).toContain("Couldn't check who can release it. Use Refresh.");
+  expect(panel()).toBe(NOT_CHECKED);
   await signAndSend();
 });
 
@@ -1121,7 +1144,7 @@ describe("S-364-T5 creating the request", () => {
     await (await start()).json({ ...OPEN, action: { ...OPEN.action, ...change } }, 201);
     expect(dialog()).toBeNull();
     expect(panel()).toContain("This pull request changed while the release was starting.");
-    expect(releaseButton()?.textContent).toBe("Review and release");
+    expect(releaseButton()?.textContent).toBe("Release");
   });
 
   it("doesn't open when the page moved on before the answer", async () => {
@@ -1238,7 +1261,7 @@ describe("S-364-T13 the panel after signing", () => {
     await signAndSend();
     await gate.request(APPROVE, "POST").json(RELEASED);
     expect(dialog()).toBeNull();
-    expect(panel()).toBe("Release\nRelease recorded.");
+    expect(panel()).toBe("Release recorded");
     expect(panelState()).toBe("recorded");
     expect(releaseButton()).toBeNull();
     // A failed reread takes nothing back.
@@ -1248,12 +1271,12 @@ describe("S-364-T13 the panel after signing", () => {
     await event("release.recorded");
     await answerPage({ detail: RELEASED_PR, viewer: null });
     expect(panelState()).toBe("released");
-    expect(gate.text).not.toContain("Release recorded.");
+    expect(gate.text).not.toContain("Release recorded");
   });
 
   it.each([
     { name: "you've signed", answers: { viewer: "already_signed" }, state: "already_signed" },
-    { name: "a new decision", answers: { detail: PUSHED, viewer: null }, state: "unknown" },
+    { name: "a new decision", answers: { detail: PUSHED, viewer: null }, state: "changed" },
   ])("counts who is missing, until a reread shows $name", async ({ answers, state }) => {
     await openDialog(TWO);
     await signAndSend();
@@ -1276,8 +1299,6 @@ describe("S-364-T13 the panel after signing", () => {
 
 describe("S-364-4 closing never makes the panel say something older", () => {
   const SIGNED = "You've signed. Waiting for someone else.";
-  const NOT_CHECKED = "Couldn't check who can release it. Use Refresh.";
-  const CAN_SIGN = "You can release it.";
   const LOST: ReleaseRequest = oneOfTwo(PERSON_ID);
   /** The request is read and the page's own read of the same moment fails. */
   const learn = async (request: ReleaseRequest) => {
@@ -1299,26 +1320,26 @@ describe("S-364-4 closing never makes the panel say something older", () => {
 
   /** Lines that take the place of the page's own state: there is nothing to sign. */
   const NOTHING_TO_SIGN = [
-    { name: "a lost answer that did count", learned: () => failWith(lost, LOST), line: SIGNED },
-    { name: "a lost answer that released it", learned: () => failWith(lost, RELEASED), line: COMPLETE },
-    { name: "a 409 whose reload has the signature", learned: () => failWith(conflict, LOST), line: SIGNED },
-    { name: "the reader's signature", learned: () => learn(LOST), line: SIGNED },
-    { name: "someone else's release", learned: () => learn(RELEASED), line: COMPLETE },
+    { name: "a lost answer that did count", learned: () => failWith(lost, LOST), line: signedBox(SIGNED) },
+    { name: "a lost answer that released it", learned: () => failWith(lost, RELEASED), line: releasedBox(COMPLETE) },
+    { name: "a 409 whose reload has the signature", learned: () => failWith(conflict, LOST), line: signedBox(SIGNED) },
+    { name: "the reader's signature", learned: () => learn(LOST), line: signedBox(SIGNED) },
+    { name: "someone else's release", learned: () => learn(RELEASED), line: releasedBox(COMPLETE) },
     {
       name: "superseded",
       learned: () => learn({ ...OPEN, status: "superseded" }),
-      line: "This pull request changed or was denied, so this can't be signed any more. Use Refresh to see what changed.",
-      state: "stale",
+      line: endedBox("This pull request changed or was denied, so this can't be signed any more. Use Refresh to see what changed."),
+      state: "outdated",
     },
     {
       name: "released, then superseded",
       learned: () => learn({ ...RELEASED, status: "superseded" }),
-      line: `${COMPLETE} The pull request has changed since.`,
+      line: releasedBox(`${COMPLETE} The pull request has changed since.`),
     },
   ];
   it.each(NOTHING_TO_SIGN)("$name: says so until a later read of the page", async ({ learned, line, state = "recorded" }) => {
     const expectLine = () => {
-      expect(panel()).toBe(`Release\n${line}`);
+      expect(panel()).toBe(line);
       expect(panelState()).toBe(state);
       expect(releaseButton()).toBeNull();
     };
@@ -1338,7 +1359,7 @@ describe("S-364-4 closing never makes the panel say something older", () => {
       // Nobody is left without a way to sign once the gate says they can.
       await (settle === "Refresh" ? refresh() : event());
       await answerPage();
-      expect(panel()).toBe(`Release\n${CAN_SIGN}`);
+      expect(panel()).toBe(CAN_SIGN);
       expect(releaseButton()).not.toBeNull();
       await gate.close();
       gate = new FakeGate();
@@ -1349,7 +1370,6 @@ describe("S-364-4 closing never makes the panel say something older", () => {
   const START_AGAIN = [
     { name: "expired", learned: () => learn({ ...OPEN, status: "expired" }), line: EXPIRED.replace(" Close this and start again.", "") },
     { name: "would sign something else", learned: () => learn(OTHER), line: CHANGED.replace(" Close this and start again.", "") },
-    { name: "a lost answer", learned: () => failWith(lost, null), line: UNCONFIRMED },
     { name: "a 409", learned: () => failWith(conflict, null), line: "This release request changed. problem conflict" },
     {
       name: "refused",
@@ -1370,7 +1390,7 @@ describe("S-364-4 closing never makes the panel say something older", () => {
         await gate.request(REQUEST).json(OPEN);
         await failPage();
       },
-      line: NOTHING_SIGNED,
+      line: NOTHING_SIGNED_NOTE,
     },
   ];
   it.each(START_AGAIN)("$name: says so, and never that the reader can release it", async ({ learned, line }) => {
@@ -1378,8 +1398,8 @@ describe("S-364-4 closing never makes the panel say something older", () => {
     await learned();
     await close();
     const expectLine = (state: string) => {
-      expect(panel()).toBe(`Release\n${state}\n${line}`);
-      expect(releaseButton()?.textContent).toBe("Review and release");
+      expect(panel()).toBe(`${state}\n${line}`);
+      expect(releaseButton()?.textContent).toBe("Release");
     };
     expectLine(NOT_CHECKED);
     await failPage();
@@ -1390,11 +1410,32 @@ describe("S-364-4 closing never makes the panel say something older", () => {
     expectLine(CAN_SIGN);
     await refresh();
     await answerPage();
-    expect(panel()).toBe(`Release\n${CAN_SIGN}`);
+    expect(panel()).toBe(CAN_SIGN);
+  });
+
+  it("a lost answer takes the button away until a read settles it", async () => {
+    await openDialog();
+    await failWith(lost, null);
+    await close();
+    const expectLost = () => {
+      expect(panel()).toBe(LOST_BOX);
+      expect(panelState()).toBe("unconfirmed");
+      expect(releaseButton()).toBeNull();
+    };
+    expectLost();
+    await failPage();
+    expectLost();
+    // A live reread can be from before the signature arrived, so only Refresh ends it.
+    await event();
+    await answerPage();
+    expectLost();
+    await clickId(TEST_IDS.releaseReloadButton);
+    await answerPage();
+    expect(panel()).toBe(CAN_SIGN);
   });
 
   it.each(["before", "after"])(
-    "a refusal beats an older 'You can release it.' at once, closed %s the answer",
+    "a refusal beats an older 'You can.' at once, closed %s the answer",
     async (closed) => {
       await openDialog();
       await signAndSend();
@@ -1408,7 +1449,7 @@ describe("S-364-4 closing never makes the panel say something older", () => {
       }
       // The page's reread hasn't answered yet.
       expect(gate.waiting(PR)).not.toHaveLength(0);
-      expect(panel()).toBe(`Release\n${NOT_CHECKED}\n${REFUSED}`);
+      expect(panel()).toBe(`${NOT_CHECKED}\n${REFUSED}`);
     },
   );
 
@@ -1416,32 +1457,39 @@ describe("S-364-4 closing never makes the panel say something older", () => {
     await openDialog();
     await learn(OPEN);
     await close();
-    expect(panel()).toBe(`Release\n${NOT_CHECKED}`);
+    expect(panel()).toBe(NOT_CHECKED);
     // Closing reads the page again.
     await answerPage();
-    expect(panel()).toBe(`Release\n${CAN_SIGN}`);
+    expect(panel()).toBe(CAN_SIGN);
   });
 
   /** What the page can read later, and what its panel says then without a line. */
   const COLUMNS = {
-    "no hint": { answers: { viewer: "" }, text: "A person with a key can release it." },
+    "no hint": { answers: { viewer: "" }, text: "Needs a person\nA person with a key can release it." },
     "can sign": { answers: { viewer: "can_sign" }, text: CAN_SIGN },
-    "can't sign": { answers: { viewer: "not_on_release_list" }, text: "You're not on the list of people who can release." },
+    "can't sign": {
+      answers: { viewer: "not_on_release_list" },
+      text: "You can't release yet\nAsk an admin to add you on People.",
+    },
     // On a request that replaced the one of the line, which can have run out.
-    "has signed": { answers: { viewer: "already_signed", open: `/release-requests/rrq_${"9".repeat(32)}` }, text: SIGNED },
+    "has signed": {
+      answers: { viewer: "already_signed", open: `/release-requests/rrq_${"9".repeat(32)}` },
+      text: "You've signed\nWaiting for someone else.",
+    },
     stale: {
       answers: { detail: { ...DETAIL, current: false }, viewer: "" },
-      text: "There's a newer commit, base or policy. Wait for the new checks.",
+      text: "A newer version is waiting\nThere's a newer commit, base or set of rules. Wait for the new checks.",
     },
     incomplete: {
       answers: { detail: decided({ complete: false }), viewer: "" },
-      text: "This decision is incomplete, so it can't be released.",
+      text: "This can't be released\nThe decision is incomplete.",
     },
     released: {
       answers: { detail: RELEASED_PR, viewer: "" },
-      text: "Released for this commit. GitHub hasn't been updated yet.\nReleased with a key.",
+      text: "Released\nSigned with a key.\nGitHub hasn't been updated yet.",
     },
-    "new decision": { answers: { detail: PUSHED, viewer: null }, text: NOT_CHECKED },
+    // A Refresh shows the new one at once; a live reread asks the reader first.
+    "new decision": { answers: { detail: PUSHED, viewer: null }, text: NOT_CHECKED, live: CHANGED_BOX },
   };
   /**
    * Which read ends which line. "any": also one that began before the line.
@@ -1464,23 +1512,23 @@ describe("S-364-4 closing never makes the panel say something older", () => {
    */
   const LINES: Record<string, { text: string; answer?: () => Promise<void>; instead?: boolean }> = {
     "recorded, more to sign": {
-      text: "Approval recorded — waiting for 1 more people.",
+      text: signedBox("Approval recorded — waiting for 1 more people."),
       answer: () => gate.request(APPROVE, "POST").json(LOST),
       instead: true,
     },
-    "signed, seen on closing": { text: SIGNED, instead: true },
+    "signed, seen on closing": { text: signedBox(SIGNED), instead: true },
     "recorded, complete": {
-      text: "Release recorded.",
+      text: "Release recorded",
       answer: () => gate.request(APPROVE, "POST").json(RELEASED),
       instead: true,
     },
     stale: {
-      text: "Approval recorded — the request is no longer open. Use Refresh to see what changed.",
+      text: endedBox("Approval recorded — the request is no longer open. Use Refresh to see what changed."),
       answer: () => gate.request(APPROVE, "POST").json({ ...LOST, status: "superseded" }),
       instead: true,
     },
-    sent: { text: SENT, instead: true },
-    unconfirmed: { text: UNCONFIRMED, answer: lost },
+    sent: { text: WAITING_BOX, instead: true },
+    unconfirmed: { text: LOST_BOX, answer: lost, instead: true },
     failed: { text: "This release request changed. problem conflict", answer: conflict },
     "recorded, ran out": {
       text: "Approval recorded — the request is no longer open.",
@@ -1499,7 +1547,8 @@ describe("S-364-4 closing never makes the panel say something older", () => {
   );
   it.each(CELLS)("$line, then the page reads $read ($how): ends is $ends", async ({ line, read, how, ends }) => {
     const { text, answer, instead } = LINES[line]!;
-    const { answers, text: own } = COLUMNS[read];
+    const { answers, ...column } = COLUMNS[read];
+    const own = how !== "Refresh" && "live" in column ? column.live : column.text;
     await openDialog(TWO);
     if (line === "signed, seen on closing") {
       await learn(LOST);
@@ -1523,14 +1572,14 @@ describe("S-364-4 closing never makes the panel say something older", () => {
       await answerPage(answers);
     }
     if (ends) {
-      expect(panel()).toBe(`Release\n${own}`);
+      expect(panel()).toBe(own);
     } else if (instead) {
-      expect(panel()).toBe(`Release\n${text}`);
+      expect(panel()).toBe(text);
       expect(releaseButton()).toBeNull();
     } else {
-      // A lost or failed answer also takes back an older "You can release it.".
+      // A failed answer also takes back an older "You can.".
       const takenBack = how === "older" && read === "can sign" && line !== "recorded, ran out";
-      expect(panel()).toBe(`Release\n${takenBack ? NOT_CHECKED : own}\n${text}`);
+      expect(panel()).toBe(`${takenBack ? NOT_CHECKED : own}\n${text}`);
     }
   });
 
@@ -1541,7 +1590,7 @@ describe("S-364-4 closing never makes the panel say something older", () => {
     await close();
     expect(gate.waiting(PR)).toHaveLength(2);
     await answerPage();
-    expect(panel()).toBe(`Release\n${SIGNED}`);
+    expect(panel()).toBe(signedBox(SIGNED));
     await answerPage({ viewer: "already_signed" });
     expect(panelState()).toBe("already_signed");
   });
@@ -1552,7 +1601,7 @@ describe("S-364-4 closing never makes the panel say something older", () => {
     await answerReread(LOST, { viewer: "already_signed" });
     await learn({ ...RELEASED, quorum: { required_people: 2, approved_people: 2, satisfied: true } });
     await close();
-    expect(panel()).toBe("Release\nRelease complete: 2 of 2 people approved this exact action.");
+    expect(panel()).toBe(releasedBox("Release complete: 2 of 2 people approved this exact action."));
     // The page's own line does when it knows as much, with its link to the request.
     await event();
     await answerPage({ viewer: "already_signed" });
@@ -1573,7 +1622,7 @@ describe("S-364-4 closing never makes the panel say something older", () => {
     await event();
     await answerReread({ ...OPEN, status: "superseded" }, { detail: { ...DETAIL, current: false }, viewer: null });
     await close();
-    expect(panel()).toBe("Release\nThere's a newer commit, base or policy. Wait for the new checks.");
+    expect(panel()).toBe(COLUMNS.stale.text);
   });
 
   it("a Refresh that began before the answer doesn't settle it", async () => {
@@ -1584,10 +1633,10 @@ describe("S-364-4 closing never makes the panel say something older", () => {
     await refresh();
     await gate.request(APPROVE, "POST").json(RELEASED);
     await answerPage();
-    expect(panel()).toBe("Release\nRelease recorded.");
+    expect(panel()).toBe("Release recorded");
     // The answer came during the load, so the page is read once more.
     await answerPage();
-    expect(panel()).toBe(`Release\n${CAN_SIGN}`);
+    expect(panel()).toBe(CAN_SIGN);
   });
 
   it("offers nothing to sign when the pull request changed as the signature was recorded", async () => {
@@ -1595,9 +1644,9 @@ describe("S-364-4 closing never makes the panel say something older", () => {
     await signAndSend();
     await gate.request(APPROVE, "POST").json({ ...LOST, status: "superseded" });
     expect(panel()).toBe(
-      "Release\nApproval recorded — the request is no longer open. Use Refresh to see what changed.",
+      endedBox("Approval recorded — the request is no longer open. Use Refresh to see what changed."),
     );
-    expect(panelState()).toBe("stale");
+    expect(panelState()).toBe("outdated");
     expect(releaseButton()).toBeNull();
   });
 
@@ -1612,14 +1661,14 @@ describe("S-364-4 closing never makes the panel say something older", () => {
       await gate.request(`${PR}/explain`).json(explain("can_sign"));
     }
     await close();
-    expect(panel()).toContain(LIVE_UNHEALTHY_MESSAGE);
+    expect(panel()).toBe(BAD_LOG);
     await failPage();
     await refresh();
     await answerPage({ viewer: null });
-    expect(panel()).toContain(LIVE_UNHEALTHY_MESSAGE);
+    expect(panel()).toBe(BAD_LOG);
     await refresh();
     await answerPage();
-    expect(panel()).toBe(`Release\n${CAN_SIGN}`);
+    expect(panel()).toBe(CAN_SIGN);
   });
 
   describe("a late answer after a new decision", () => {
@@ -1633,6 +1682,9 @@ describe("S-364-4 closing never makes the panel say something older", () => {
       await openDialog();
       await signAndSend();
       await close();
+      await answerPage({ detail: PUSHED, viewer: null });
+      expect(panel()).toBe(CHANGED_BOX);
+      await clickId(TEST_IDS.releaseReloadButton);
       await answerPage({ detail: PUSHED, viewer: null });
       await clickId(TEST_IDS.releaseStartButton);
       await gate.request("/release-requests", "POST").json(NEXT, 201);
@@ -1660,9 +1712,9 @@ describe("S-364-4 closing never makes the panel say something older", () => {
         quorum: RELEASED.quorum,
       });
       await close();
-      expect(panel()).toBe(`Release\n${COMPLETE}`);
+      expect(panel()).toBe(releasedBox(COMPLETE));
       await gate.request(APPROVE, "POST").json(RELEASED);
-      expect(panel()).toBe(`Release\n${COMPLETE}`);
+      expect(panel()).toBe(releasedBox(COMPLETE));
     });
   });
 
@@ -1689,7 +1741,7 @@ describe("S-364-T14 closing and leaving", () => {
     expect(closeButton()?.textContent).toBe("Cancel");
     await close();
     expect(dialog()).toBeNull();
-    expect(panel()).toBe("Release\nYou can release it.");
+    expect(panel()).toBe(CAN_SIGN);
   });
 
   it.each(["the button", "Escape or the browser"])(
@@ -1721,25 +1773,25 @@ describe("S-364-T14 closing and leaving", () => {
       expect(closeButton()?.textContent).toBe("Close");
       await close();
       expect(dialog()).toBeNull();
-      expect(panel()).toBe(`Release\n${SENT}`);
+      expect(panel()).toBe(WAITING_BOX);
       expect(releaseButton()).toBeNull();
       // The page updates again at once.
       await answerPage();
-      expect(panel()).toBe(`Release\n${SENT}`);
+      expect(panel()).toBe(WAITING_BOX);
     };
 
     it.each([
       {
         name: "recorded",
         answer: () => gate.request(APPROVE, "POST").json(RELEASED),
-        text: "Release recorded.",
+        text: "Release recorded",
         button: false,
       },
       {
         name: "lost",
         answer: () => gate.request(APPROVE, "POST").drop(),
-        text: UNCONFIRMED,
-        button: true,
+        text: LOST_BOX,
+        button: false,
       },
       {
         name: "refused",
@@ -1772,20 +1824,20 @@ describe("S-364-T14 closing and leaving", () => {
       expect(panelState()).toBe("released");
       await gate.request(APPROVE, "POST").drop();
       expect(panelState()).toBe("released");
-      expect(gate.text).not.toContain(UNCONFIRMED);
+      expect(gate.text).not.toMatch(/couldn't confirm|can't tell/);
     });
 
     it("keeps waiting through a Refresh, and says nothing about a newer decision", async () => {
       await closeSent();
       await gate.act(() => click(buttonNamed(gate.page, "Refresh")));
       await answerPage();
-      expect(panel()).toBe(`Release\n${SENT}`);
+      expect(panel()).toBe(WAITING_BOX);
       await event();
       await answerPage({ detail: PUSHED, viewer: null });
-      expect(panelState()).toBe("unknown");
+      expect(panel()).toBe(CHANGED_BOX);
       await gate.request(APPROVE, "POST").json(oneOfTwo(PERSON_ID));
       expect(gate.text).not.toContain("recorded —");
-      expect(releaseButton()).not.toBeNull();
+      expect(panel()).toBe(CHANGED_BOX);
     });
 
     it("changes nothing on the next page", async () => {
@@ -1793,7 +1845,7 @@ describe("S-364-T14 closing and leaving", () => {
       await visit("/prs/acme/app/8");
       const before = gate.pending.length;
       await gate.request(APPROVE, "POST").json(RELEASED);
-      expect(gate.text).not.toContain("Release recorded.");
+      expect(gate.text).not.toContain("Release recorded");
       expect(gate.pending).toHaveLength(before - 1);
       expect(gate.waiting(PR)).toHaveLength(0);
     });
@@ -1818,7 +1870,7 @@ describe("S-364-T14 closing and leaving", () => {
     expect(gate.prompts[0]!.aborted).toBe(true);
     expect(gate.waiting(PR)).toHaveLength(1);
     await answerPage();
-    expect(panel()).toBe("Release\nYou can release it.");
+    expect(panel()).toBe(CAN_SIGN);
     expect(gate.pending).toHaveLength(0);
   });
 
