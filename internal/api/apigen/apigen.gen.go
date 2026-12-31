@@ -1096,9 +1096,20 @@ type CredentialSummary struct {
 	EnrolledAt     time.Time                  `json:"enrolled_at"`
 
 	// Person Minimal person reference used on invite and list views.
-	Person      PersonSummary           `json:"person"`
-	RevokedAt   *string                 `json:"revoked_at"`
-	SignCount   int64                   `json:"sign_count"`
+	Person    PersonSummary `json:"person"`
+	RevokedAt *string       `json:"revoked_at"`
+	SignCount int64         `json:"sign_count"`
+
+	// Status - `active`: no revocation has been recorded for this key. It does
+	//   not say the key can sign now: `usable_after` may still be in the
+	//   future and the current policy can still refuse it (for example a
+	//   synced passkey or key model rule). It can change to `revoked`
+	//   and never back to `active`.
+	// - `revoked`: a revocation was recorded for this key and
+	//   `revoked_at` is when. It does not say why or by which change it
+	//   was revoked. It does not undo what the key already signed: a
+	//   deny or a reject it made still stands, and a release it already
+	//   got counted keeps counting. It never changes back to `active`.
 	Status      CredentialSummaryStatus `json:"status"`
 	UsableAfter time.Time               `json:"usable_after"`
 }
@@ -1106,7 +1117,17 @@ type CredentialSummary struct {
 // CredentialSummaryAlgorithm defines model for CredentialSummary.Algorithm.
 type CredentialSummaryAlgorithm string
 
-// CredentialSummaryStatus defines model for CredentialSummary.Status.
+// CredentialSummaryStatus - `active`: no revocation has been recorded for this key. It does
+//
+//		not say the key can sign now: `usable_after` may still be in the
+//		future and the current policy can still refuse it (for example a
+//		synced passkey or key model rule). It can change to `revoked`
+//		and never back to `active`.
+//	  - `revoked`: a revocation was recorded for this key and
+//	    `revoked_at` is when. It does not say why or by which change it
+//	    was revoked. It does not undo what the key already signed: a
+//	    deny or a reject it made still stands, and a release it already
+//	    got counted keeps counting. It never changes back to `active`.
 type CredentialSummaryStatus string
 
 // Decision defines model for Decision.
@@ -1128,22 +1149,94 @@ type Decision struct {
 
 	// Passes What decision.recorded says. Read `denies.state` first: the
 	// record follows a deny a moment later.
-	Passes      *bool             `json:"passes"`
-	PolicyHash  string            `json:"policy_hash"`
-	Reasons     *[]Reason         `json:"reasons"`
-	RecordedSeq *int64            `json:"recorded_seq"`
-	Repo        string            `json:"repo"`
-	Settlement  *Settlement       `json:"settlement"`
-	SnapshotSeq int64             `json:"snapshot_seq"`
-	Status      DecisionStatus    `json:"status"`
-	Valid       bool              `json:"valid"`
-	Verdicts    []DecisionVerdict `json:"verdicts"`
+	Passes      *bool       `json:"passes"`
+	PolicyHash  string      `json:"policy_hash"`
+	Reasons     *[]Reason   `json:"reasons"`
+	RecordedSeq *int64      `json:"recorded_seq"`
+	Repo        string      `json:"repo"`
+	Settlement  *Settlement `json:"settlement"`
+	SnapshotSeq int64       `json:"snapshot_seq"`
+
+	// Status What the gate has recorded for this decision.
+	//
+	// - `deciding`: no result has been recorded yet. Some checks may
+	//   already have reported and a person's deny may already stand; it
+	//   does not mean neither has happened. It becomes `held`, `pending`
+	//   or `approved` when the first result is recorded, and never reads
+	//   `deciding` again.
+	// - `held`: the recorded result is held: a check reported an error
+	//   (advisory checks included), the required checks that object
+	//   weigh enough to hold, or the decision's input was invalid. It
+	//   does not say a person denied the pull request: that is shown
+	//   separately (`deny_state`, and `denies` on a full decision), and a
+	//   release changes `passes` and the deny state, not this status.
+	//   Once recorded it stays `held`; a new commit, base branch or
+	//   policy is a new decision.
+	// - `pending`: the recorded result is pending: with no error and
+	//   below the hold threshold, either some check has no verdict yet,
+	//   or all checks have a verdict and the required checks that passed
+	//   do not carry enough weight (a person may release it with a
+	//   passkey). It does not say the pull request is blocked or
+	//   unreleased: `passes` says whether a release was counted. A
+	//   pending result stays `pending` once every check has reported;
+	//   on a commit that a person's deny has stopped, a pending result
+	//   recorded before the checks finished can be recorded again as
+	//   `approved` or `held` when the remaining checks report.
+	// - `approved`: the recorded result is approved: every check has a
+	//   verdict, none reported an error, the required checks that object
+	//   do not weigh enough to hold, and the required checks that passed
+	//   carry enough weight. It does not say every check passed: a check
+	//   in advisory mode carries no weight, so an advisory check may
+	//   have objected (denied) and the result is still approved. It also
+	//   does not say that nobody denied the pull request (`deny_state`,
+	//   and `denies` on a full decision, show that) or that a release
+	//   was given (`passes` shows that). Once recorded it stays
+	//   `approved`; a new commit, base branch or policy is a new
+	//   decision.
+	Status   DecisionStatus    `json:"status"`
+	Valid    bool              `json:"valid"`
+	Verdicts []DecisionVerdict `json:"verdicts"`
 }
 
 // DecisionClass defines model for Decision.Class.
 type DecisionClass string
 
-// DecisionStatus defines model for Decision.Status.
+// DecisionStatus What the gate has recorded for this decision.
+//
+//   - `deciding`: no result has been recorded yet. Some checks may
+//     already have reported and a person's deny may already stand; it
+//     does not mean neither has happened. It becomes `held`, `pending`
+//     or `approved` when the first result is recorded, and never reads
+//     `deciding` again.
+//   - `held`: the recorded result is held: a check reported an error
+//     (advisory checks included), the required checks that object
+//     weigh enough to hold, or the decision's input was invalid. It
+//     does not say a person denied the pull request: that is shown
+//     separately (`deny_state`, and `denies` on a full decision), and a
+//     release changes `passes` and the deny state, not this status.
+//     Once recorded it stays `held`; a new commit, base branch or
+//     policy is a new decision.
+//   - `pending`: the recorded result is pending: with no error and
+//     below the hold threshold, either some check has no verdict yet,
+//     or all checks have a verdict and the required checks that passed
+//     do not carry enough weight (a person may release it with a
+//     passkey). It does not say the pull request is blocked or
+//     unreleased: `passes` says whether a release was counted. A
+//     pending result stays `pending` once every check has reported;
+//     on a commit that a person's deny has stopped, a pending result
+//     recorded before the checks finished can be recorded again as
+//     `approved` or `held` when the remaining checks report.
+//   - `approved`: the recorded result is approved: every check has a
+//     verdict, none reported an error, the required checks that object
+//     do not weigh enough to hold, and the required checks that passed
+//     carry enough weight. It does not say every check passed: a check
+//     in advisory mode carries no weight, so an advisory check may
+//     have objected (denied) and the result is still approved. It also
+//     does not say that nobody denied the pull request (`deny_state`,
+//     and `denies` on a full decision, show that) or that a release
+//     was given (`passes` shows that). Once recorded it stays
+//     `approved`; a new commit, base branch or policy is a new
+//     decision.
 type DecisionStatus string
 
 // DecisionRun defines model for DecisionRun.
@@ -1177,20 +1270,92 @@ type DecisionSummary struct {
 	// stopped. `stops`: denied; only a release that overrules every deny
 	// passes it. `overruled`: a counted release overrules the denies. A
 	// decision keeps its `status`, so it can be `approved` and `stops`.
-	DenyState   DenyState             `json:"deny_state"`
-	HeadSha     string                `json:"head_sha"`
-	OpenedSeq   int64                 `json:"opened_seq"`
-	PolicyHash  string                `json:"policy_hash"`
-	RecordedSeq *int64                `json:"recorded_seq"`
-	Status      DecisionSummaryStatus `json:"status"`
-	Valid       bool                  `json:"valid"`
-	Verdicts    []VerdictSummary      `json:"verdicts"`
+	DenyState   DenyState `json:"deny_state"`
+	HeadSha     string    `json:"head_sha"`
+	OpenedSeq   int64     `json:"opened_seq"`
+	PolicyHash  string    `json:"policy_hash"`
+	RecordedSeq *int64    `json:"recorded_seq"`
+
+	// Status What the gate has recorded for this decision.
+	//
+	// - `deciding`: no result has been recorded yet. Some checks may
+	//   already have reported and a person's deny may already stand; it
+	//   does not mean neither has happened. It becomes `held`, `pending`
+	//   or `approved` when the first result is recorded, and never reads
+	//   `deciding` again.
+	// - `held`: the recorded result is held: a check reported an error
+	//   (advisory checks included), the required checks that object
+	//   weigh enough to hold, or the decision's input was invalid. It
+	//   does not say a person denied the pull request: that is shown
+	//   separately (`deny_state`, and `denies` on a full decision), and a
+	//   release changes `passes` and the deny state, not this status.
+	//   Once recorded it stays `held`; a new commit, base branch or
+	//   policy is a new decision.
+	// - `pending`: the recorded result is pending: with no error and
+	//   below the hold threshold, either some check has no verdict yet,
+	//   or all checks have a verdict and the required checks that passed
+	//   do not carry enough weight (a person may release it with a
+	//   passkey). It does not say the pull request is blocked or
+	//   unreleased: `passes` says whether a release was counted. A
+	//   pending result stays `pending` once every check has reported;
+	//   on a commit that a person's deny has stopped, a pending result
+	//   recorded before the checks finished can be recorded again as
+	//   `approved` or `held` when the remaining checks report.
+	// - `approved`: the recorded result is approved: every check has a
+	//   verdict, none reported an error, the required checks that object
+	//   do not weigh enough to hold, and the required checks that passed
+	//   carry enough weight. It does not say every check passed: a check
+	//   in advisory mode carries no weight, so an advisory check may
+	//   have objected (denied) and the result is still approved. It also
+	//   does not say that nobody denied the pull request (`deny_state`,
+	//   and `denies` on a full decision, show that) or that a release
+	//   was given (`passes` shows that). Once recorded it stays
+	//   `approved`; a new commit, base branch or policy is a new
+	//   decision.
+	Status   DecisionSummaryStatus `json:"status"`
+	Valid    bool                  `json:"valid"`
+	Verdicts []VerdictSummary      `json:"verdicts"`
 }
 
 // DecisionSummaryClass defines model for DecisionSummary.Class.
 type DecisionSummaryClass string
 
-// DecisionSummaryStatus defines model for DecisionSummary.Status.
+// DecisionSummaryStatus What the gate has recorded for this decision.
+//
+//   - `deciding`: no result has been recorded yet. Some checks may
+//     already have reported and a person's deny may already stand; it
+//     does not mean neither has happened. It becomes `held`, `pending`
+//     or `approved` when the first result is recorded, and never reads
+//     `deciding` again.
+//   - `held`: the recorded result is held: a check reported an error
+//     (advisory checks included), the required checks that object
+//     weigh enough to hold, or the decision's input was invalid. It
+//     does not say a person denied the pull request: that is shown
+//     separately (`deny_state`, and `denies` on a full decision), and a
+//     release changes `passes` and the deny state, not this status.
+//     Once recorded it stays `held`; a new commit, base branch or
+//     policy is a new decision.
+//   - `pending`: the recorded result is pending: with no error and
+//     below the hold threshold, either some check has no verdict yet,
+//     or all checks have a verdict and the required checks that passed
+//     do not carry enough weight (a person may release it with a
+//     passkey). It does not say the pull request is blocked or
+//     unreleased: `passes` says whether a release was counted. A
+//     pending result stays `pending` once every check has reported;
+//     on a commit that a person's deny has stopped, a pending result
+//     recorded before the checks finished can be recorded again as
+//     `approved` or `held` when the remaining checks report.
+//   - `approved`: the recorded result is approved: every check has a
+//     verdict, none reported an error, the required checks that object
+//     do not weigh enough to hold, and the required checks that passed
+//     carry enough weight. It does not say every check passed: a check
+//     in advisory mode carries no weight, so an advisory check may
+//     have objected (denied) and the result is still approved. It also
+//     does not say that nobody denied the pull request (`deny_state`,
+//     and `denies` on a full decision, show that) or that a release
+//     was given (`passes` shows that). Once recorded it stays
+//     `approved`; a new commit, base branch or policy is a new
+//     decision.
 type DecisionSummaryStatus string
 
 // DecisionVerdict defines model for DecisionVerdict.
@@ -2168,11 +2333,102 @@ type Proposal struct {
 	Quorum     QuorumState         `json:"quorum"`
 
 	// Rejection Who rejected the change, with which key and when. Present only when status is `rejected`.
-	Rejection *Approval      `json:"rejection,omitempty"`
-	Status    ProposalStatus `json:"status"`
+	Rejection *Approval `json:"rejection,omitempty"`
+
+	// Status - `pending`: the proposal is open with fewer approvals than
+	//   required (`quorum`), its base policy is current, and its time
+	//   has not passed. It does not say nobody has approved: `approvals`
+	//   and `quorum` show the approvals so far. It can become `approved`
+	//   when enough people approve, `applied` directly when enough people
+	//   approve at or after `applies_at`, `rejected` by an admin until it
+	//   expires, `expired` when the time passes `expires_at`, or
+	//   `superseded` when its base policy is replaced or a newer proposal
+	//   for the same change replaces it.
+	// - `approved`: enough people have approved, its base policy is
+	//   current, and it is waiting for `applies_at`. It does not say the
+	//   change is in force yet. It does not expire while it waits and can
+	//   still be rejected until it applies. It becomes `applied` at
+	//   `applies_at` (when a sweep or a new approval applies it), or
+	//   `superseded` when its base policy is replaced or applying fails a
+	//   precondition; it does not go back to `pending`.
+	// - `applied`: the change was applied and its effect recorded. It
+	//   does not say the change is still in force: a later proposal can
+	//   change it again. It is final and stays `applied`.
+	// - `expired`: the proposal has fewer approvals than required, its
+	//   base policy is current, it was not applied, superseded or
+	//   rejected, and the time is past `expires_at` (`now > expires_at`;
+	//   at `expires_at` itself it is still `pending`). It is worked out
+	//   from the clock and never stored. It does not say the change was
+	//   rejected or can never be suggested again. It cannot be approved,
+	//   rejected or applied. It can become `superseded` when a newer
+	//   proposal for the same change replaces it or its base policy is
+	//   replaced; otherwise it stays `expired`.
+	// - `superseded`: the proposal was closed as superseded by a recorded
+	//   supersession (for example its base policy was replaced, applying
+	//   failed a precondition, or a newer proposal replaced it), or it
+	//   reads superseded because its base policy is no longer the latest
+	//   policy. It does not say a person rejected it (that is `rejected`)
+	//   or that the change can never be suggested again (a new proposal
+	//   is separate). A recorded supersession is final. A proposal that
+	//   only reads `superseded` because its base policy is not the latest
+	//   reads from its approvals and time again (for example `pending`,
+	//   `approved` or `expired`) if that base policy hash becomes the
+	//   latest again before a supersession is recorded.
+	// - `rejected`: an admin rejected the proposal and the rejection was
+	//   recorded; `rejection` names who, with which key and when. It does
+	//   not say the change was applied, and the same change can still be
+	//   suggested again as a new proposal. It is final and stays
+	//   `rejected`, also after its signer's key is revoked or they are
+	//   no longer an admin.
+	Status ProposalStatus `json:"status"`
 }
 
-// ProposalStatus defines model for Proposal.Status.
+// ProposalStatus - `pending`: the proposal is open with fewer approvals than
+//
+//		required (`quorum`), its base policy is current, and its time
+//		has not passed. It does not say nobody has approved: `approvals`
+//		and `quorum` show the approvals so far. It can become `approved`
+//		when enough people approve, `applied` directly when enough people
+//		approve at or after `applies_at`, `rejected` by an admin until it
+//		expires, `expired` when the time passes `expires_at`, or
+//		`superseded` when its base policy is replaced or a newer proposal
+//		for the same change replaces it.
+//	  - `approved`: enough people have approved, its base policy is
+//	    current, and it is waiting for `applies_at`. It does not say the
+//	    change is in force yet. It does not expire while it waits and can
+//	    still be rejected until it applies. It becomes `applied` at
+//	    `applies_at` (when a sweep or a new approval applies it), or
+//	    `superseded` when its base policy is replaced or applying fails a
+//	    precondition; it does not go back to `pending`.
+//	  - `applied`: the change was applied and its effect recorded. It
+//	    does not say the change is still in force: a later proposal can
+//	    change it again. It is final and stays `applied`.
+//	  - `expired`: the proposal has fewer approvals than required, its
+//	    base policy is current, it was not applied, superseded or
+//	    rejected, and the time is past `expires_at` (`now > expires_at`;
+//	    at `expires_at` itself it is still `pending`). It is worked out
+//	    from the clock and never stored. It does not say the change was
+//	    rejected or can never be suggested again. It cannot be approved,
+//	    rejected or applied. It can become `superseded` when a newer
+//	    proposal for the same change replaces it or its base policy is
+//	    replaced; otherwise it stays `expired`.
+//	  - `superseded`: the proposal was closed as superseded by a recorded
+//	    supersession (for example its base policy was replaced, applying
+//	    failed a precondition, or a newer proposal replaced it), or it
+//	    reads superseded because its base policy is no longer the latest
+//	    policy. It does not say a person rejected it (that is `rejected`)
+//	    or that the change can never be suggested again (a new proposal
+//	    is separate). A recorded supersession is final. A proposal that
+//	    only reads `superseded` because its base policy is not the latest
+//	    reads from its approvals and time again (for example `pending`,
+//	    `approved` or `expired`) if that base policy hash becomes the
+//	    latest again before a supersession is recorded.
+//	  - `rejected`: an admin rejected the proposal and the rejection was
+//	    recorded; `rejection` names who, with which key and when. It does
+//	    not say the change was applied, and the same change can still be
+//	    suggested again as a new proposal. It is final and stays
+//	    `rejected`, also after its signer's key is revoked or they are
+//	    no longer an admin.
 type ProposalStatus string
 
 // ProposalAction Discriminated union of signed proposal actions by `action`; what approvals sign and what proposal responses return.
@@ -2259,11 +2515,102 @@ type ProposalSummary struct {
 	Quorum     QuorumState    `json:"quorum"`
 
 	// Rejection Who rejected the change, with which key and when. Present only when status is `rejected`.
-	Rejection *Approval             `json:"rejection,omitempty"`
-	Status    ProposalSummaryStatus `json:"status"`
+	Rejection *Approval `json:"rejection,omitempty"`
+
+	// Status - `pending`: the proposal is open with fewer approvals than
+	//   required (`quorum`), its base policy is current, and its time
+	//   has not passed. It does not say nobody has approved: `approvals`
+	//   and `quorum` show the approvals so far. It can become `approved`
+	//   when enough people approve, `applied` directly when enough people
+	//   approve at or after `applies_at`, `rejected` by an admin until it
+	//   expires, `expired` when the time passes `expires_at`, or
+	//   `superseded` when its base policy is replaced or a newer proposal
+	//   for the same change replaces it.
+	// - `approved`: enough people have approved, its base policy is
+	//   current, and it is waiting for `applies_at`. It does not say the
+	//   change is in force yet. It does not expire while it waits and can
+	//   still be rejected until it applies. It becomes `applied` at
+	//   `applies_at` (when a sweep or a new approval applies it), or
+	//   `superseded` when its base policy is replaced or applying fails a
+	//   precondition; it does not go back to `pending`.
+	// - `applied`: the change was applied and its effect recorded. It
+	//   does not say the change is still in force: a later proposal can
+	//   change it again. It is final and stays `applied`.
+	// - `expired`: the proposal has fewer approvals than required, its
+	//   base policy is current, it was not applied, superseded or
+	//   rejected, and the time is past `expires_at` (`now > expires_at`;
+	//   at `expires_at` itself it is still `pending`). It is worked out
+	//   from the clock and never stored. It does not say the change was
+	//   rejected or can never be suggested again. It cannot be approved,
+	//   rejected or applied. It can become `superseded` when a newer
+	//   proposal for the same change replaces it or its base policy is
+	//   replaced; otherwise it stays `expired`.
+	// - `superseded`: the proposal was closed as superseded by a recorded
+	//   supersession (for example its base policy was replaced, applying
+	//   failed a precondition, or a newer proposal replaced it), or it
+	//   reads superseded because its base policy is no longer the latest
+	//   policy. It does not say a person rejected it (that is `rejected`)
+	//   or that the change can never be suggested again (a new proposal
+	//   is separate). A recorded supersession is final. A proposal that
+	//   only reads `superseded` because its base policy is not the latest
+	//   reads from its approvals and time again (for example `pending`,
+	//   `approved` or `expired`) if that base policy hash becomes the
+	//   latest again before a supersession is recorded.
+	// - `rejected`: an admin rejected the proposal and the rejection was
+	//   recorded; `rejection` names who, with which key and when. It does
+	//   not say the change was applied, and the same change can still be
+	//   suggested again as a new proposal. It is final and stays
+	//   `rejected`, also after its signer's key is revoked or they are
+	//   no longer an admin.
+	Status ProposalSummaryStatus `json:"status"`
 }
 
-// ProposalSummaryStatus defines model for ProposalSummary.Status.
+// ProposalSummaryStatus - `pending`: the proposal is open with fewer approvals than
+//
+//		required (`quorum`), its base policy is current, and its time
+//		has not passed. It does not say nobody has approved: `approvals`
+//		and `quorum` show the approvals so far. It can become `approved`
+//		when enough people approve, `applied` directly when enough people
+//		approve at or after `applies_at`, `rejected` by an admin until it
+//		expires, `expired` when the time passes `expires_at`, or
+//		`superseded` when its base policy is replaced or a newer proposal
+//		for the same change replaces it.
+//	  - `approved`: enough people have approved, its base policy is
+//	    current, and it is waiting for `applies_at`. It does not say the
+//	    change is in force yet. It does not expire while it waits and can
+//	    still be rejected until it applies. It becomes `applied` at
+//	    `applies_at` (when a sweep or a new approval applies it), or
+//	    `superseded` when its base policy is replaced or applying fails a
+//	    precondition; it does not go back to `pending`.
+//	  - `applied`: the change was applied and its effect recorded. It
+//	    does not say the change is still in force: a later proposal can
+//	    change it again. It is final and stays `applied`.
+//	  - `expired`: the proposal has fewer approvals than required, its
+//	    base policy is current, it was not applied, superseded or
+//	    rejected, and the time is past `expires_at` (`now > expires_at`;
+//	    at `expires_at` itself it is still `pending`). It is worked out
+//	    from the clock and never stored. It does not say the change was
+//	    rejected or can never be suggested again. It cannot be approved,
+//	    rejected or applied. It can become `superseded` when a newer
+//	    proposal for the same change replaces it or its base policy is
+//	    replaced; otherwise it stays `expired`.
+//	  - `superseded`: the proposal was closed as superseded by a recorded
+//	    supersession (for example its base policy was replaced, applying
+//	    failed a precondition, or a newer proposal replaced it), or it
+//	    reads superseded because its base policy is no longer the latest
+//	    policy. It does not say a person rejected it (that is `rejected`)
+//	    or that the change can never be suggested again (a new proposal
+//	    is separate). A recorded supersession is final. A proposal that
+//	    only reads `superseded` because its base policy is not the latest
+//	    reads from its approvals and time again (for example `pending`,
+//	    `approved` or `expired`) if that base policy hash becomes the
+//	    latest again before a supersession is recorded.
+//	  - `rejected`: an admin rejected the proposal and the rejection was
+//	    recorded; `rejection` names who, with which key and when. It does
+//	    not say the change was applied, and the same change can still be
+//	    suggested again as a new proposal. It is final and stays
+//	    `rejected`, also after its signer's key is revoked or they are
+//	    no longer an admin.
 type ProposalSummaryStatus string
 
 // QuorumState defines model for QuorumState.
@@ -2353,15 +2700,99 @@ type ReleaseRequest struct {
 	Quorum           QuorumState     `json:"quorum"`
 	ReleaseRequestId string          `json:"release_request_id"`
 
-	// Status `superseded` means a new commit, base or policy replaced the
-	// decision, or a deny came that the request doesn't list. It can't
-	// be signed any more.
+	// Status The request's current state, worked out on every read.
+	//
+	// - `open`: the request is current and can still be signed: the
+	//   latest policy hash, the pull request's latest commit and base
+	//   branch, and the latest decision for the pull request all match
+	//   the request, no deny on the commit is missing from `overrules`,
+	//   no release for it has been counted, and the time is at or before
+	//   `expires_at`. It does not say nobody has signed (`approvals` and
+	//   `quorum` show that) or that signing will succeed (the policy and
+	//   the signer's key can still refuse). It can become `released`,
+	//   `expired` or `superseded`, and a `superseded` request can read
+	//   `open` again if those facts match it again and it has not
+	//   expired.
+	// - `released`: the engine counts a release for the exact action:
+	//   enough accepted people signed it and any denies that stop the
+	//   commit are overruled by it. It does not say the pull request
+	//   merged or that GitHub shows a passed check, and it does not stay
+	//   released if the policy, commit, base branch or latest decision
+	//   changes or a later deny stops the commit: then it reads
+	//   `superseded`. Once counted, a release keeps counting after
+	//   `expires_at` and after its signer's key is revoked. A request
+	//   that reads `superseded` reads `released` again if the same policy
+	//   and decision are current again (for example a policy rollback)
+	//   and a release for it is counted.
+	// - `expired`: the request is current, no release for it is counted,
+	//   and the time is past `expires_at` (`now > expires_at`; at
+	//   `expires_at` itself it is still `open`). It does not say nobody
+	//   signed: earlier approvals stay in `approvals` but approving it
+	//   is refused. As time passes it stays `expired`, and it reads
+	//   `superseded` instead if the policy, commit, base branch or
+	//   latest decision changes or a deny on the commit is missing from
+	//   `overrules`; it reads `expired` again if those match it again.
+	// - `superseded`: the request does not match the pull request now:
+	//   the latest policy hash, the latest commit or base branch, or the
+	//   latest decision for the pull request differs from the action, or
+	//   a deny on the commit is missing from `overrules` and no release
+	//   for the request is counted. It does not say the request is over
+	//   for good: the status is computed on every read. A request whose
+	//   `overrules` misses a deny on the commit stays `superseded` while
+	//   that deny exists, because denies are only added. If the policy,
+	//   commit, base branch and latest decision match it again, it reads
+	//   `open` again (or `released` if a release for it is counted) when
+	//   unexpired, or `expired` when past `expires_at`. Approvals already
+	//   made stay listed; approving it is refused while it reads
+	//   `superseded`.
 	Status ReleaseRequestStatus `json:"status"`
 }
 
-// ReleaseRequestStatus `superseded` means a new commit, base or policy replaced the
-// decision, or a deny came that the request doesn't list. It can't
-// be signed any more.
+// ReleaseRequestStatus The request's current state, worked out on every read.
+//
+//   - `open`: the request is current and can still be signed: the
+//     latest policy hash, the pull request's latest commit and base
+//     branch, and the latest decision for the pull request all match
+//     the request, no deny on the commit is missing from `overrules`,
+//     no release for it has been counted, and the time is at or before
+//     `expires_at`. It does not say nobody has signed (`approvals` and
+//     `quorum` show that) or that signing will succeed (the policy and
+//     the signer's key can still refuse). It can become `released`,
+//     `expired` or `superseded`, and a `superseded` request can read
+//     `open` again if those facts match it again and it has not
+//     expired.
+//   - `released`: the engine counts a release for the exact action:
+//     enough accepted people signed it and any denies that stop the
+//     commit are overruled by it. It does not say the pull request
+//     merged or that GitHub shows a passed check, and it does not stay
+//     released if the policy, commit, base branch or latest decision
+//     changes or a later deny stops the commit: then it reads
+//     `superseded`. Once counted, a release keeps counting after
+//     `expires_at` and after its signer's key is revoked. A request
+//     that reads `superseded` reads `released` again if the same policy
+//     and decision are current again (for example a policy rollback)
+//     and a release for it is counted.
+//   - `expired`: the request is current, no release for it is counted,
+//     and the time is past `expires_at` (`now > expires_at`; at
+//     `expires_at` itself it is still `open`). It does not say nobody
+//     signed: earlier approvals stay in `approvals` but approving it
+//     is refused. As time passes it stays `expired`, and it reads
+//     `superseded` instead if the policy, commit, base branch or
+//     latest decision changes or a deny on the commit is missing from
+//     `overrules`; it reads `expired` again if those match it again.
+//   - `superseded`: the request does not match the pull request now:
+//     the latest policy hash, the latest commit or base branch, or the
+//     latest decision for the pull request differs from the action, or
+//     a deny on the commit is missing from `overrules` and no release
+//     for the request is counted. It does not say the request is over
+//     for good: the status is computed on every read. A request whose
+//     `overrules` misses a deny on the commit stays `superseded` while
+//     that deny exists, because denies are only added. If the policy,
+//     commit, base branch and latest decision match it again, it reads
+//     `open` again (or `released` if a release for it is counted) when
+//     unexpired, or `expired` when past `expires_at`. Approvals already
+//     made stay listed; approving it is refused while it reads
+//     `superseded`.
 type ReleaseRequestStatus string
 
 // Session A signed-in browser session.
