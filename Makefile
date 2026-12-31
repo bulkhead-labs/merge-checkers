@@ -78,6 +78,9 @@ web-check: web-deps
 	fi
 	@cd web && npm run typecheck
 	@cd web && npm run test
+	@tmp="$$(mktemp)"; trap 'rm -f "$$tmp"' EXIT; \
+	(cd web && MC_WALK_SEEDS=999999937 ./node_modules/.bin/vitest list _random_steps --json="$$tmp"); \
+	go run ./internal/tools/walkguard -list "$$tmp" -root . -sentinel 999999937
 
 web-e2e-deps:
 	@echo "==> web-e2e-deps"

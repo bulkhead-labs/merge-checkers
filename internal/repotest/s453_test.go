@@ -3,216 +3,77 @@ package repotest
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/prready"
 )
 
-const validWalkTest = `import { it } from "vitest";
-import { withExtraSeeds } from "./testing/randomSteps";
-const SEEDS = [1, 2, 3];
-it.each(withExtraSeeds(SEEDS))("stub random walk: seed %i", (seed: number) => {
-  void seed;
-});
-`
-
-// TestS_453_5_EveryRandomStepTestTakesExtraSeeds is the make check guard:
-// every web/src/**/*_random_steps.test.{ts,tsx} in the repo must build its
-// cases with .each(withExtraSeeds(<fixed list>))(...), and one that cannot
-// take extra sequences is named.
+// TestS_453_5_EveryRandomStepTestTakesExtraSeeds checks the make check guard:
+// DiscoverWalkTests finds every web/src/**/*_random_steps.test.{ts,tsx} file,
+// and the Makefile's web-check asks Vitest what those files would run with a
+// sentinel MC_WALK_SEEDS and hands the list to internal/tools/walkguard, which
+// fails naming any file with no case ending `seed <sentinel>`. The guard reads
+// Vitest's list, not the test's source; walkguard's own tests cover its
+// verdicts on fixture listings.
 func TestS_453_5_EveryRandomStepTestTakesExtraSeeds(t *testing.T) {
-	tests, err := prready.DiscoverWalkTests(repoRoot(t))
-	if err != nil {
-		t.Fatalf("DiscoverWalkTests on the repo: %v", err)
-	}
-	got := map[string]int{}
-	for _, wt := range tests {
-		got[wt.Path] = wt.Count
-	}
-	for path, count := range map[string]int{
-		"web/src/s419_random_steps.test.tsx": 2000,
-		"web/src/s369_random_steps.test.tsx": 300,
-		"web/src/s366_random_steps.test.tsx": 300,
-	} {
-		if got[path] != count {
-			t.Errorf("discovered %s with %d sequences, want %d; all tests: %v", path, got[path], count, got)
+	t.Run("the repo's random-step tests are discovered with their counts", func(t *testing.T) {
+		tests, err := prready.DiscoverWalkTests(repoRoot(t))
+		if err != nil {
+			t.Fatalf("DiscoverWalkTests on the repo: %v", err)
 		}
-	}
+		got := map[string]int{}
+		for _, wt := range tests {
+			got[wt.Path] = wt.Count
+		}
+		for path, count := range map[string]int{
+			"web/src/s419_random_steps.test.tsx": 2000,
+			"web/src/s369_random_steps.test.tsx": 300,
+			"web/src/s366_random_steps.test.tsx": 300,
+		} {
+			if got[path] != count {
+				t.Errorf("discovered %s with %d sequences, want %d; all tests: %v", path, got[path], count, got)
+			}
+		}
+	})
 
-	writeTest := func(name, source string) string {
+	writeTest := func(name string) string {
 		dir := t.TempDir()
-		path := filepath.Join(dir, "web", "src", name)
+		path := filepath.Join(dir, "web", "src", filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte("// stub\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		return dir
 	}
 
-	t.Run("a random-step test without withExtraSeeds is named", func(t *testing.T) {
-		dir := writeTest("s999_random_steps.test.tsx", `import { it } from "vitest";
-const SEEDS = [1, 2, 3];
-it.each(SEEDS)("stub random walk: seed %i", (seed: number) => {
-  void seed;
-});
-`)
-		_, err := prready.DiscoverWalkTests(dir)
-		if err == nil {
-			t.Fatal("DiscoverWalkTests accepted a random-step test without withExtraSeeds")
+	t.Run("a .ts test and a nested test get the default count", func(t *testing.T) {
+		dir := writeTest("s999_random_steps.test.ts")
+		path := filepath.Join(dir, "web", "src", "nested", "s998_random_steps.test.tsx")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
 		}
-		for _, want := range []string{"web/src/s999_random_steps.test.tsx", "withExtraSeeds"} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("error %q missing %q", err, want)
+		if err := os.WriteFile(path, []byte("// stub\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		tests, err := prready.DiscoverWalkTests(dir)
+		if err != nil {
+			t.Fatalf("DiscoverWalkTests: %v", err)
+		}
+		want := map[string]int{
+			"web/src/s999_random_steps.test.ts":         prready.DefaultWalkCount,
+			"web/src/nested/s998_random_steps.test.tsx": prready.DefaultWalkCount,
+		}
+		if len(tests) != len(want) {
+			t.Fatalf("DiscoverWalkTests = %+v, want %d tests", tests, len(want))
+		}
+		for _, wt := range tests {
+			if want[wt.Path] != wt.Count || want[wt.Path] == 0 {
+				t.Errorf("discovered %s with count %d, want %v", wt.Path, wt.Count, want)
 			}
-		}
-	})
-
-	t.Run("a commented-out call does not count", func(t *testing.T) {
-		dir := writeTest("s999_random_steps.test.tsx", `import { it } from "vitest";
-import { withExtraSeeds } from "./testing/randomSteps";
-const SEEDS = [1, 2, 3];
-// it.each(withExtraSeeds(SEEDS))("stub random walk: seed %i", () => {});
-/* withExtraSeeds(SEEDS) */
-it.each(SEEDS)("stub random walk: seed %i", (seed: number) => {
-  void seed;
-});
-`)
-		_, err := prready.DiscoverWalkTests(dir)
-		if err == nil {
-			t.Fatal("DiscoverWalkTests counted a commented-out withExtraSeeds call")
-		}
-		if !strings.Contains(err.Error(), "web/src/s999_random_steps.test.tsx") {
-			t.Errorf("error %q does not name the file", err)
-		}
-	})
-
-	t.Run("a case that does not iterate the helper's result is named", func(t *testing.T) {
-		for name, body := range map[string]string{
-			"assigned but unused": `const seeds = withExtraSeeds(SEEDS);
-it.each(SEEDS)("stub random walk: seed %i", (seed: number) => {
-  void seed;
-});`,
-			"sliced": `it.each(withExtraSeeds(SEEDS).slice(0, 2))("stub random walk: seed %i", (seed: number) => {
-  void seed;
-});`,
-			"filtered": `it.each(withExtraSeeds(SEEDS).filter((seed: number) => seed > 1))("stub random walk: seed %i", (seed: number) => {
-  void seed;
-});`,
-			"spread into a smaller list": `it.each([...withExtraSeeds(SEEDS)].slice(0, 2))("stub random walk: seed %i", (seed: number) => {
-  void seed;
-});`,
-			"only in a string": `it("mentions .each(withExtraSeeds(SEEDS))(", () => {});
-it.each(SEEDS)("stub random walk: seed %i", (seed: number) => {
-  void seed;
-});`,
-			"only in a template": "const note = `.each(withExtraSeeds(SEEDS))(`;\n" + `void note;
-it.each(SEEDS)("stub random walk: seed %i", (seed: number) => {
-  void seed;
-});`,
-			"only in a regex": `const note = /\.each\(withExtraSeeds\(SEEDS\)\)\(/;
-void note;
-it.each(SEEDS)("stub random walk: seed %i", (seed: number) => {
-  void seed;
-});`,
-		} {
-			t.Run(name, func(t *testing.T) {
-				dir := writeTest("s999_random_steps.test.tsx", `import { it } from "vitest";
-import { withExtraSeeds } from "./testing/randomSteps";
-const SEEDS = [1, 2, 3];
-`+body+`
-`)
-				_, err := prready.DiscoverWalkTests(dir)
-				if err == nil {
-					t.Fatalf("DiscoverWalkTests accepted a random-step test whose cases do not iterate withExtraSeeds (%s)", name)
-				}
-				for _, want := range []string{"web/src/s999_random_steps.test.tsx", "withExtraSeeds"} {
-					if !strings.Contains(err.Error(), want) {
-						t.Errorf("error %q missing %q", err, want)
-					}
-				}
-			})
-		}
-	})
-
-	t.Run("a call without the import is named", func(t *testing.T) {
-		dir := writeTest("s999_random_steps.test.tsx", `import { it } from "vitest";
-import { withExtraSeeds } from "./somewhereElse";
-const SEEDS = [1, 2, 3];
-it.each(withExtraSeeds(SEEDS))("stub random walk: seed %i", () => {});
-`)
-		_, err := prready.DiscoverWalkTests(dir)
-		if err == nil {
-			t.Fatal("DiscoverWalkTests accepted a walk test importing withExtraSeeds from elsewhere")
-		}
-		if !strings.Contains(err.Error(), "web/src/s999_random_steps.test.tsx") {
-			t.Errorf("error %q does not name the file", err)
-		}
-	})
-
-	t.Run("a valid test passes with the default count", func(t *testing.T) {
-		dir := writeTest("s999_random_steps.test.tsx", validWalkTest)
-		tests, err := prready.DiscoverWalkTests(dir)
-		if err != nil {
-			t.Fatalf("DiscoverWalkTests: %v", err)
-		}
-		if len(tests) != 1 || tests[0].Path != "web/src/s999_random_steps.test.tsx" || tests[0].Count != prready.DefaultWalkCount {
-			t.Errorf("DiscoverWalkTests = %+v, want the one test with count %d", tests, prready.DefaultWalkCount)
-		}
-	})
-
-	t.Run("a .ts random-step test is discovered and checked", func(t *testing.T) {
-		dir := writeTest("s999_random_steps.test.ts", validWalkTest)
-		tests, err := prready.DiscoverWalkTests(dir)
-		if err != nil {
-			t.Fatalf("DiscoverWalkTests: %v", err)
-		}
-		if len(tests) != 1 || tests[0].Path != "web/src/s999_random_steps.test.ts" || tests[0].Count != prready.DefaultWalkCount {
-			t.Errorf("DiscoverWalkTests = %+v, want the one .ts test with count %d", tests, prready.DefaultWalkCount)
-		}
-	})
-
-	t.Run("a .ts random-step test that ignores the helper is named", func(t *testing.T) {
-		dir := writeTest("s999_random_steps.test.ts", `import { it } from "vitest";
-import { withExtraSeeds } from "./testing/randomSteps";
-const SEEDS = [1, 2, 3];
-const seeds = withExtraSeeds(SEEDS);
-void seeds;
-it.each(SEEDS)("stub random walk: seed %i", (seed: number) => {
-  void seed;
-});
-`)
-		_, err := prready.DiscoverWalkTests(dir)
-		if err == nil {
-			t.Fatal("DiscoverWalkTests accepted a .ts random-step test that does not iterate withExtraSeeds")
-		}
-		if !strings.Contains(err.Error(), "web/src/s999_random_steps.test.ts") {
-			t.Errorf("error %q does not name the file", err)
-		}
-	})
-
-	t.Run("a nested random-step test is discovered and checked", func(t *testing.T) {
-		dir := writeTest("nested/s999_random_steps.test.tsx", validWalkTest)
-		tests, err := prready.DiscoverWalkTests(dir)
-		if err != nil {
-			t.Fatalf("DiscoverWalkTests: %v", err)
-		}
-		if len(tests) != 1 || tests[0].Path != "web/src/nested/s999_random_steps.test.tsx" || tests[0].Count != prready.DefaultWalkCount {
-			t.Errorf("DiscoverWalkTests = %+v, want the one nested test with count %d", tests, prready.DefaultWalkCount)
-		}
-	})
-
-	t.Run("a fixed list literal passes", func(t *testing.T) {
-		dir := writeTest("s999_random_steps.test.tsx", `import { it } from "vitest";
-import { withExtraSeeds } from "./testing/randomSteps";
-it.each(withExtraSeeds([1, 2, 3]))("stub random walk: seed %i", (seed: number) => {
-  void seed;
-});
-`)
-		if _, err := prready.DiscoverWalkTests(dir); err != nil {
-			t.Fatalf("DiscoverWalkTests rejected a fixed list literal: %v", err)
 		}
 	})
 
@@ -220,6 +81,58 @@ it.each(withExtraSeeds([1, 2, 3]))("stub random walk: seed %i", (seed: number) =
 		dir := t.TempDir()
 		if _, err := prready.DiscoverWalkTests(dir); err == nil {
 			t.Fatal("DiscoverWalkTests succeeded with no random-step tests")
+		}
+	})
+
+	t.Run("web-check runs vitest list and walkguard with the same sentinel", func(t *testing.T) {
+		makefile := readRepoFile(t, "Makefile")
+		recipe := targetRecipe(t, makefile, "web-check")
+		for _, want := range []string{
+			"vitest list _random_steps",
+			"--json=",
+			"./internal/tools/walkguard",
+			"mktemp",
+			"trap",
+		} {
+			if !strings.Contains(recipe, want) {
+				t.Errorf("Makefile web-check recipe missing %q:\n%s", want, recipe)
+			}
+		}
+		seedMatch := regexp.MustCompile(`MC_WALK_SEEDS=([0-9]+)`).FindStringSubmatch(recipe)
+		if seedMatch == nil {
+			t.Fatalf("Makefile web-check recipe does not set MC_WALK_SEEDS explicitly:\n%s", recipe)
+		}
+		sentinelMatch := regexp.MustCompile(`walkguard[^\n]*-sentinel[ =]+([0-9]+)`).FindStringSubmatch(recipe)
+		if sentinelMatch == nil {
+			t.Fatalf("Makefile web-check recipe does not pass -sentinel to walkguard:\n%s", recipe)
+		}
+		if seedMatch[1] != sentinelMatch[1] {
+			t.Errorf("web-check sets MC_WALK_SEEDS=%s but walkguard -sentinel=%s; they must be the same", seedMatch[1], sentinelMatch[1])
+		}
+		// The list and the guard share one shell line, so a failing vitest list
+		// stops the recipe instead of leaving the guard to read an old or
+		// missing file, and nothing hides an exit code.
+		lines := strings.Split(recipe, "\n")
+		listLine, guardLine := -1, -1
+		for i, line := range lines {
+			if strings.Contains(line, "vitest list _random_steps") {
+				listLine = i
+			}
+			if strings.Contains(line, "internal/tools/walkguard") {
+				guardLine = i
+			}
+		}
+		if listLine < 0 || guardLine < 0 {
+			t.Fatalf("web-check recipe lacks vitest list or walkguard:\n%s", recipe)
+		}
+		if guardLine != listLine+1 || !strings.HasSuffix(strings.TrimSpace(lines[listLine]), `\`) {
+			t.Errorf("vitest list and walkguard are not one continued shell line:\n%s", recipe)
+		}
+		guardBlock := strings.Join(lines[listLine:], "\n")
+		for _, banned := range []string{"|| true", "|| :", "|| exit 0", "set +e", "--passWithNoTests"} {
+			if strings.Contains(guardBlock, banned) {
+				t.Errorf("Makefile web-check guard block contains %q, which could hide a failure:\n%s", banned, guardBlock)
+			}
 		}
 	})
 }
