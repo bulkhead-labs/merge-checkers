@@ -129,10 +129,12 @@ The API is the product: the UI, the CLI and the MCP server should all be its cli
   so the denies alone decide its state.
 - **`complete`:** `listPRs`, `getPR` (its history too), and `getDecision` say whether every
   check in the decision's policy has a verdict now. A hold is recorded as soon as
-  one check gives it, so the record alone can be older than the last verdict.
+  one check gives it, so its record can be older than the last verdict. A verified
+  record that says `complete` settles it. For a valid one that says `complete: false`,
   `internal/api/complete.go` works it out in the same read, from the verified
-  policy and verdict facts, and answers `chain_invalid` when they disagree with the
-  database rows. It is false when nothing is recorded or the decision isn't valid.
+  policy and verdict facts, and answers `chain_invalid` when they are missing or
+  disagree with the decision and its `verdicts` rows. It is false when nothing is recorded or the
+  decision isn't valid.
 - **Per-base fields and UI:** `DecisionSummary`, `Decision`,
   `PRSnapshotSummary` and `ReleaseAction` carry a required `base_ref`; the
   release display text and signed action include `base_ref`; superseded and

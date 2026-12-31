@@ -55,6 +55,7 @@ import {
 } from "../lib/prcontent";
 import {
   checkKindLabel,
+  decisionStateWords,
   historyBadgeStatus,
   holdingChecks,
   prBadgeStatus,
@@ -580,18 +581,7 @@ function LoadedPRDetail({
                 { label: "Policy hash", value: decision.policy_hash, mono: true },
                 {
                   label: "Decision state",
-                  value:
-                    decision.recorded_seq === null
-                      ? "Deciding"
-                      : `${decision.complete ? "complete" : "incomplete"}; ${decision.valid ? "valid" : "invalid"}; ${
-                          decisionDenyState(known) === "stops"
-                            ? "denied by a person"
-                            : decision.passes === true
-                              ? "passes"
-                              : decision.passes === false
-                                ? "does not pass"
-                                : "passes unknown"
-                        }`,
+                  value: decisionStateWords(known, decision),
                 },
                 {
                   label: "Settlement",

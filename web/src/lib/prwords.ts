@@ -6,7 +6,7 @@ import type {
 import type { Sentence } from "./decisionbox";
 import type { MatchedContent } from "./prcontent";
 import { classifyRow } from "./prlist";
-import { checksState, isDenied, showsReleased, type Known } from "./releasefacts";
+import { checksState, decisionDenyState, isDenied, showsReleased, type Known } from "./releasefacts";
 import { textHasHiddenCharacters } from "./text";
 
 /** How many non-passing check phrases a list row shows before "and N more". */
@@ -485,6 +485,31 @@ export function prBadgeStatus(known: Known): string {
     case "checking":
       return "deciding";
   }
+}
+
+/**
+ * "Decision state" in Technical details. It never says less than the decision box: what the
+ * checks have done comes from every answer, not only from `getPR`. A decision that isn't
+ * valid says nothing about its checks: `complete` is false for it whatever they said.
+ */
+export function decisionStateWords(known: Known, decision: NonNullable<PRDetail["decision"]>): string {
+  const checks = checksState(known);
+  if (checks === "checking") {
+    return "Deciding";
+  }
+  const verdicts = checks === "waiting" ? "a check has no verdict yet" : "complete";
+  if (decision.recorded_seq === null) {
+    return verdicts;
+  }
+  const result =
+    decisionDenyState(known) === "stops"
+      ? "denied by a person"
+      : decision.passes === true || showsReleased(known)
+        ? "passes"
+        : decision.passes === false
+          ? "does not pass"
+          : "passes unknown";
+  return decision.valid ? `${verdicts}; valid; ${result}` : `invalid; ${result}`;
 }
 
 /** One check card: AI when the verdict's run carries a provider; unknown without a run. */

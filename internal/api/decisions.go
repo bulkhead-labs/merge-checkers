@@ -14,10 +14,11 @@ import (
 )
 
 // buildDecision assembles the full Decision body from the decisions
-// projection and verified facts: decision.recorded for passes/reasons, the
-// verdicts for complete (see checksComplete), the latest signer.settled for
-// settlement and the denies now on its commit. A fact that fails verification is
-// ErrChainInvalid, never a partial body.
+// projection and verified facts: decision.recorded for passes/reasons and
+// complete, or the verdicts for a hold recorded before they were all in (see
+// checksComplete), the latest signer.settled for settlement and the denies now on
+// its commit. A fact read here that fails verification is ErrChainInvalid, never
+// a partial body.
 func (s *Service) buildDecision(ctx context.Context, tx pgx.Tx, q *queries.Queries, views *denyViews, org string, row queries.Decision) (apigen.Decision, error) {
 	summaryStatus, status, err := outcomeStatus(rowOutcome(row))
 	if err != nil {

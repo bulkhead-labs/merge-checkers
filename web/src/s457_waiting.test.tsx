@@ -7,7 +7,7 @@ import { FakeGate } from "./testing/gate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExplainHold, PRDetail } from "./api/client";
 import { TEST_IDS } from "./testids";
-import { CONTENT, DETAIL, EXPLAIN, ROWS_NOW } from "./testing/readFactRows";
+import { BOB, CONTENT, DETAIL, EXPLAIN, HEAD, ROWS_NOW } from "./testing/readFactRows";
 
 const PR = "/prs/acme/app/7";
 const said = (check: string, kind: "deny" | "pass") => ({ check, kind, at: 1, seq: 3, run: null });
@@ -75,6 +75,63 @@ it("S-457-1 the last verdict brings the Release button, without a Refresh", asyn
   await answer(DONE, EXPLAIN);
   expect(panel()).toBe(RELEASE);
   expect(buttons()).toEqual(["Release"]);
+});
+
+const DENIED: PRDetail["denies"] = {
+  state: "stops",
+  needed: 1,
+  people: 1,
+  items: [{ deny_id: "dny_" + "a".repeat(32), person_id: BOB, reason: "Not now.", at: "2026-12-28T09:00:00Z", pr: 7, head_sha: HEAD, overruled: false }],
+};
+const DECIDING = detailOf({ status: "deciding", recorded_seq: null, complete: false, passes: null, reasons: null, verdicts: [] });
+const RELEASED: ExplainHold = {
+  ...WAITS,
+  passes: true,
+  pending_checks: [],
+  reasons: [...WAITS.reasons, { check_id: "first-check", verdict: "pass", weight: 1 }],
+};
+const WAITING = "a check has no verdict yet; valid; does not pass";
+
+/** Every word on the page, also in the sections that are closed. */
+const whole = () => gate.page.textContent;
+const decisionState = () =>
+  findAll(gate.page, (el) => el.tagName === "DT" && el.textContent === "Decision state")[0]!.parentNode!.textContent!.replace("Decision state", "");
+const state = () => byId(TEST_IDS.releasePanel)!.getAttribute("data-state");
+
+describe("S-457-2 the whole page, whatever it could read", () => {
+  const CALLS_IT = /incomplete|not complete|releasable|(can't|cannot|can) (be released|release this)/i;
+
+  it.each<[string, string, string, [PRDetail | string, ExplainHold | string][]]>([
+    ["both answered", "waiting", WAITING, [[EARLY, WAITS]]],
+    ["a check failed", "waiting", WAITING, [[detailOf({ complete: false, reasons: [{ code: "check_error", subject: "ci-workflow-edits" }], verdicts: [{ ...RULE, kind: "error" }] }), WAITS]]],
+    ["explainHold failed", "waiting", WAITING, [[EARLY, "internal"]]],
+    ["a later read failed", "waiting", WAITING, [[EARLY, WAITS], ["internal", "internal"]]],
+    ["denied", "waiting", "a check has no verdict yet; valid; denied by a person", [[{ ...detailOf({ complete: false, verdicts: [RULE], denies: DENIED }), denies: DENIED }, { ...WAITS, denies: DENIED }]]],
+    ["only explainHold has the result", "waiting", "a check has no verdict yet", [[DECIDING, WAITS]]],
+    ["out of date: a newer commit", "stale", WAITING, [[{ ...EARLY, current: false }, "internal"]]],
+    ["explainHold already shows every verdict", "finished", "complete; valid; does not pass", [[EARLY, EXPLAIN]]],
+    ["the same, and then an older answer", "finished", "complete; valid; does not pass", [[EARLY, EXPLAIN], [EARLY, WAITS]]],
+    ["only explainHold has the result, and every verdict", "finished", "complete", [[DECIDING, EXPLAIN]]],
+    ["explainHold already shows the release", "released", "complete; valid; passes", [[EARLY, RELEASED]]],
+  ])("%s", async (_name, box, words, answers) => {
+    const [first, ...later] = answers;
+    await open(...first!);
+    for (const next of later) {
+      await event();
+      await answer(...next);
+    }
+    expect(state()).toBe(box);
+    expect(decisionState()).toBe(words);
+    expect(whole()).not.toMatch(CALLS_IT);
+  });
+
+  it("a decision that isn't valid: it says so, and nothing about its checks", async () => {
+    // The gate answers `complete: false` for one, also when every check has a verdict.
+    await open(detailOf({ complete: false, valid: false, verdicts: [RULE] }), "internal");
+    expect(state()).toBe("invalid");
+    expect(decisionState()).toBe("invalid; does not pass");
+    expect(whole()).not.toMatch(/incomplete/i);
+  });
 });
 
 describe("S-457-5 what the page says when it can't read everything", () => {

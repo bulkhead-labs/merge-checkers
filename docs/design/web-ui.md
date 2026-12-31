@@ -669,6 +669,10 @@ claim too.
   for `first-check`."), or says "Still waiting for at least one check." when no
   `explainHold` named them. The last verdict (`verdict.recorded`) makes the page read
   again, and then the box offers the release.
+- Nothing else on the page calls such a decision incomplete or says that it can't be
+  released. The decision state in Technical details follows the box: "a check has no
+  verdict yet" while it is `waiting`, and "complete" once any answer shows every
+  verdict. For a decision that isn't valid it says "invalid", and nothing about the checks.
 - The hint about who can release it never locks signing; the server decides. Release
   opens the key confirmation on this page. "Open the request" and "Open a request for
   someone else" open the request's own page, to share.

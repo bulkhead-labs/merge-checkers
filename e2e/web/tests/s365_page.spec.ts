@@ -462,6 +462,11 @@ test("S-365-5 every state of the pull request page by keyboard, on a phone and i
           await expect(page.locator("#pr-held-title")).toHaveText(found);
           await expect(banner).toHaveText(over);
         }
+        if (gate === EARLY) {
+          // The whole page, closed sections too.
+          await expect(page.getByTestId("pr-detail")).toContainText("a check has no verdict yet; valid; does not pass");
+          await expect(page.getByTestId("pr-detail")).not.toContainText(/incomplete|releasable|can't be released/i);
+        }
         const buttons = box.getByRole("button");
         await expect(buttons).toHaveText(button === null ? [] : [button]);
         // Nothing may say that the reader can deny it: there is no Deny button yet.

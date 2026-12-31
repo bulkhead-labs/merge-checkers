@@ -1263,8 +1263,11 @@ paths.
 - `complete`, here, in `getPR` and in `getDecision`, is true once every check in the
   decision's policy has a verdict, also when the last one came after the result was
   recorded. No release can start before that. It is false while nothing is recorded or
-  when `valid` is false. It comes from the verified policy and `verdict.recorded`
-  facts; when those don't match the rows the answer is `chain_invalid`.
+  when `valid` is false. A verified `decision.recorded` fact that says `complete` settles
+  it, and the policy and the verdicts aren't read again for it. For a valid one that
+  says `complete: false`, it comes from the verified policy and `verdict.recorded`
+  facts, and the answer is `chain_invalid` when those are missing or don't match the
+  decision and its `verdicts` rows.
 - `outdated_by` uses the same comparison as `getPR`'s `current`: the latest
   verified snapshot differs in head, base or base ref means `pull_request`
   (which wins), else a different latest policy hash means `rules`, else null.
