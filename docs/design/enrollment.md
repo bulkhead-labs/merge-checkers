@@ -80,7 +80,8 @@ A key should be tied to the right person before it can sign anything, starting w
 ### Add another key
 
 A signed-in person can add another key to their own account without a link or a
-second GitHub sign-in, in the browser they are signed in with. Only the API exists so far.
+second GitHub sign-in, on My keys in the browser they are signed in with. What the page shows is in
+[web UI](web-ui.md); it decides nothing itself.
 
 1. **Begin** (`beginAddKey`) finds the person's applied `key.enroll` approval
    that has not been used, or an approved one still waiting to apply, or opens
@@ -214,7 +215,7 @@ written to an event.
 
 - `mc keys recover` for lost keys and the quorum guard (#198).
 - The browser asking for direct attestation when the server does, so an AAGUID allowlist works with models in the FIDO metadata (#281).
-- The page for adding another key to your own account (#369).
+- The new look of My keys, and live updates while a request waits there (#450).
 - A person adding their own later key with a key they already have, without an admin (#240).
 - Approvals that bind the numeric GitHub id (#263).
 - A certification-level rule for key models, and attestation formats other than packed (after v0.1).
