@@ -223,8 +223,9 @@ of daily work.
    when one of the three says something that its row calls false, or shows a
    sentence without a row; a new sentence adds one. The rows are written by hand, so
    an answer that a row doesn't look at isn't noticed. `MC_WALK_SEEDS=1000-3999` adds
-   those seeds to the fixed ones for a longer run by hand. The rest of the page
-   isn't checked this way.
+   those seeds to the fixed ones for a longer run by hand. For the rest of
+   the page, closed sections too, `web/src/testing/wholePage.ts` lists the words about
+   the checks that an answer can make false. Other words there aren't checked.
 3. **Stack loop, minutes:** `make e2e` depends on `web` (builds the real Vite
    UI into the embedded assets) and `web-e2e-deps` (`npm ci --ignore-scripts`
    in `e2e/web`), then runs `go test -tags e2e -count=1 -timeout 20m -json
