@@ -289,6 +289,62 @@ describe("what the pull request page knows about the release", () => {
     expect(prBadgeStatus(known)).toBe("finished");
   });
 
+  describe("rule 6: which checks have a verdict only grows", () => {
+    const FIRST = { check: "ci-workflow-edits", kind: "deny" as const, at: 1, seq: 3, run: null };
+    const early = page(NONE, { complete: false, verdicts: [FIRST] });
+    const none = { ...EXPLAIN.release, allowed: false };
+    const waits = (...pending: string[]) =>
+      hint({
+        viewer: undefined,
+        requires_person: false,
+        release: none,
+        reasons: [{ check_id: FIRST.check, verdict: "deny", weight: 1 }],
+        pending_checks: pending,
+      });
+    const all = hint({ reasons: ["ci-workflow-edits", "first-check"].map((check_id) => ({ check_id, verdict: "deny", weight: 1 })) });
+    const FINISHED = "The checks have finished. Use Refresh to see the result.";
+
+    it("S-457-4 an older getPR takes no verdict back, and offers no release", () => {
+      for (const known of [
+        after(NOTHING, read(early, all)),
+        after(NOTHING, read(page(), hint()), read(early, waits("first-check"))),
+        after(NOTHING, read(early, waits("first-check")), about(request())),
+        // Its two halves are in different answers.
+        after(NOTHING, read(early, waits("first-check")), read(page(NONE, { complete: false, verdicts: [{ ...FIRST, check: "first-check" }] }))),
+      ]) {
+        expect(decisionState(known)).toEqual({ state: "finished", opens: null });
+        expect(text(known)).toBe(FINISHED);
+        expect(prBadgeStatus(known)).toBe("finished");
+      }
+    });
+
+    it("S-457-4 a release counts, also beside a getPR from before the last verdict", () => {
+      const known = after(NOTHING, read(early, RELEASED_HINT));
+      expect(decisionState(known)).toEqual({ state: "released", opens: null });
+      expect(prBadgeStatus(known)).toBe("released");
+    });
+
+    it("S-457-4 an older explainHold names no check that has a verdict", () => {
+      const both = page(NONE, { complete: false, verdicts: [FIRST, { ...FIRST, check: "first-check" }] });
+      expect(text(together(NOTHING, read(both), alone(waits("first-check", "slow"))))).toContain("Still waiting for `slow`.");
+    });
+
+    it("S-457-4 a Refresh reads it all again", () => {
+      const known = after(startOver(after(NOTHING, read(early, all))), read(early, waits("first-check")));
+      expect(decisionState(known)).toEqual({ state: "waiting", opens: null });
+      expect(prBadgeStatus(known)).toBe("held");
+    });
+
+    it("a result that only explainHold has doesn't mean that the checks have finished", () => {
+      const running = page(NONE, { status: "deciding", recorded_seq: null, passes: null, complete: false });
+      const known = after(NOTHING, read(running, waits("first-check")));
+      expect(decisionState(known)).toEqual({ state: "behind", opens: null });
+      expect(prBadgeStatus(known)).toBe("behind");
+      expect(banner(known)).toBe("There's a newer result");
+      expect(text(known)).toContain("Still waiting for `first-check`.");
+    });
+  });
+
   it("rule 7: a decision that only explainHold names is newer, unless it is in the history", () => {
     const later = hint({ decision_id: NEWER });
     const known = after(NOTHING, read(page(), later));

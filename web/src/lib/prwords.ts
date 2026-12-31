@@ -6,7 +6,7 @@ import type {
 import type { Sentence } from "./decisionbox";
 import type { MatchedContent } from "./prcontent";
 import { classifyRow } from "./prlist";
-import { checksState, isDenied, showsReleased, type Known } from "./releasefacts";
+import { checksState, decisionDenyState, isDenied, showsReleased, type Known } from "./releasefacts";
 import { textHasHiddenCharacters } from "./text";
 
 /** How many non-passing check phrases a list row shows before "and N more". */
@@ -458,7 +458,10 @@ export function viewerReasonText(viewer: string | null | undefined): string | nu
 }
 
 /** The badge of a decision in the history, where only its deny state is known. */
-export function historyBadgeStatus({ status, deny_state }: PRDetail["history"][number]): string {
+export function historyBadgeStatus({
+  status,
+  deny_state,
+}: Pick<PRDetail["history"][number], "deny_state"> & { status: string }): string {
   return deny_state === "stops" ? "denied" : deny_state === "overruled" ? "released" : status;
 }
 
@@ -474,7 +477,42 @@ export function prBadgeStatus(known: Known): string {
     return "released";
   }
   const checks = checksState(known);
-  return checks === "recorded" ? decision.status || "unknown" : checks === "finished" ? "finished" : "deciding";
+  switch (checks) {
+    case "recorded":
+      return decision.status || "unknown";
+    case "waiting":
+      // Only an objection or a failed check gives a result this early, and that holds it.
+      return "held";
+    case "behind":
+    case "finished":
+      return checks;
+    case "checking":
+      return "deciding";
+  }
+}
+
+/**
+ * "Decision state" in Technical details. A decision that isn't valid says nothing about its
+ * checks: `complete` is false for it whatever they said.
+ */
+export function decisionStateWords(known: Known, decision: NonNullable<PRDetail["decision"]>): string {
+  const checks = checksState(known);
+  if (checks === "checking") {
+    return "Deciding";
+  }
+  if (checks === "behind" || checks === "finished") {
+    return "a newer result isn't loaded";
+  }
+  const verdicts = checks === "waiting" ? "a check has no verdict yet" : "complete";
+  const result =
+    decisionDenyState(known) === "stops"
+      ? "denied by a person"
+      : decision.passes === true || showsReleased(known)
+        ? "passes"
+        : decision.passes === false
+          ? "does not pass"
+          : "passes unknown";
+  return decision.valid ? `${verdicts}; valid; ${result}` : `invalid; ${result}`;
 }
 
 /** One check card: AI when the verdict's run carries a provider; unknown without a run. */

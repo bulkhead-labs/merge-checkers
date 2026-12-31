@@ -55,6 +55,7 @@ import {
 } from "../lib/prcontent";
 import {
   checkKindLabel,
+  decisionStateWords,
   historyBadgeStatus,
   holdingChecks,
   prBadgeStatus,
@@ -62,6 +63,7 @@ import {
 import {
   checksState,
   decisionDenyState,
+  isBehind,
   isComplete,
   isDenied,
   isOver,
@@ -70,6 +72,8 @@ import {
   knownFrom,
   learn,
   missesDeny,
+  missesResult,
+  missingVerdicts,
   nothingKnown,
   pageDenies,
   requestFacts,
@@ -142,7 +146,13 @@ export interface PRDetailScreenProps {
   liveSlot?: ReactNode;
 }
 
-const BADGE_LABELS: Record<string, string> = { not_checked: "Not checked", finished: "Checks finished" };
+const BADGE_LABELS: Record<string, string> = {
+  not_checked: "Not checked",
+  behind: "Newer result",
+  finished: "Checks finished",
+};
+/** In place of every "none" and "not yet", while another answer knows more than getPR. */
+const NEWER_RESULTS = "There are newer results than the ones here. Use Refresh to see them.";
 
 function prTitle(detail: PRDetail, content: MatchedContent | null): string {
   const title = content?.text?.title;
@@ -355,7 +365,9 @@ function LoadedPRDetail({
   const passedFindings = allFindings.filter((finding) =>
     passingVerdicts.some((verdict) => verdict.check === finding.check),
   ).length;
-  const passedSummary = `Passed checks (${passingVerdicts.length}${
+  // Another answer knows of a verdict or a result that isn't in `detail`.
+  const behind = isBehind(known);
+  const passedSummary = `Passed checks (${passingVerdicts.length}${behind ? " loaded" : ""}${
     passedFindings > 0 ? `, with ${passedFindings} ${passedFindings === 1 ? "finding" : "findings"}` : ""
   })`;
 
@@ -363,7 +375,11 @@ function LoadedPRDetail({
   const holding = holdingChecks(decision);
   const denied = isDenied(known);
   const denies = pageDenies(known).items.length > 0;
+  const notLoaded = missingVerdicts(known);
+  const statusOf = (item: Pick<PRDetail["history"][number], "decision_id" | "recorded_seq" | "status">) =>
+    missesResult(known, item) ? "behind" : item.status;
   const allHeldIt =
+    !behind &&
     (otherVerdicts.length > 0 || denied) &&
     otherVerdicts.every((verdict) => holding.includes(verdict.check)) &&
     denies === denied &&
@@ -379,7 +395,9 @@ function LoadedPRDetail({
         <DenyCards detail={detail} known={known} names={names} />
         {decision ? (
           otherVerdicts.length === 0 ? (
-            <p className="status-text">{checksFinished ? "No check objected." : "No check has objected so far."}</p>
+            behind ? null : (
+              <p className="status-text">{checksFinished ? "No check objected." : "No check has objected so far."}</p>
+            )
           ) : (
             otherVerdicts.map((verdict) => {
               const runContent = content.runs.get(verdict.check);
@@ -416,11 +434,15 @@ function LoadedPRDetail({
         ) : (
           <p className="status-text">No decision has been recorded for this pull request yet.</p>
         )}
+        {behind ? <p className="status-text">{NEWER_RESULTS}</p> : null}
         {content.otherRuns.map((item) => (
           <article className="check-card held-card" key={`other-${item.check}`}>
             <p>
-              <code>{item.check}</code> also left output, but this decision has no result from it. The
-              output may be from another decision. It is in Technical details.
+              <code>{item.check}</code> also left output,{" "}
+              {notLoaded.includes(item.check)
+                ? "but its result isn't loaded. Use Refresh."
+                : "but this decision has no result from it. The output may be from another decision."}{" "}
+              It is in Technical details.
             </p>
           </article>
         ))}
@@ -492,7 +514,7 @@ function LoadedPRDetail({
           Passed checks
         </h3>
         {passingVerdicts.length === 0 ? (
-          <p className="status-text">No checks passed yet.</p>
+          <p className="status-text">{behind ? NEWER_RESULTS : "No checks passed yet."}</p>
         ) : (
           <Details summary={passedSummary}>
             <ul className="passing-checks">
@@ -535,11 +557,16 @@ function LoadedPRDetail({
                 <tbody>
                   {detail.history.map((item) => {
                     const latest = decision?.decision_id === item.decision_id;
+                    const status = historyBadgeStatus({
+                      ...item,
+                      status: statusOf(item),
+                      deny_state: latest ? decisionDenyState(known) : item.deny_state,
+                    });
                     return (
                       <tr key={item.decision_id}>
                         <td className="mono">{shortSha(item.head_sha)}</td>
                         <td>
-                          <StatusBadge status={historyBadgeStatus(latest ? { ...item, deny_state: decisionDenyState(known) } : item)} />
+                          <StatusBadge status={status} label={BADGE_LABELS[status]} />
                         </td>
                         <td>
                           <StatusBadge status={item.class} />
@@ -563,7 +590,7 @@ function LoadedPRDetail({
           {decision ? (
             <FieldList
               fields={[
-                { label: "Status", value: <StatusBadge status={decision.status} /> },
+                { label: "Status", value: <StatusBadge status={statusOf(decision)} label={BADGE_LABELS[statusOf(decision)]} /> },
                 { label: "Class", value: <StatusBadge status={decision.class} /> },
                 {
                   label: "Current",
@@ -580,24 +607,15 @@ function LoadedPRDetail({
                 { label: "Policy hash", value: decision.policy_hash, mono: true },
                 {
                   label: "Decision state",
-                  value:
-                    decision.recorded_seq === null
-                      ? "Deciding"
-                      : `${decision.complete ? "complete" : "incomplete"}; ${decision.valid ? "valid" : "invalid"}; ${
-                          decisionDenyState(known) === "stops"
-                            ? "denied by a person"
-                            : decision.passes === true
-                              ? "passes"
-                              : decision.passes === false
-                                ? "does not pass"
-                                : "passes unknown"
-                        }`,
+                  value: decisionStateWords(known, decision),
                 },
                 {
                   label: "Settlement",
                   value: decision.settlement
                     ? `${decision.settlement.conclusion} (check run #${decision.settlement.check_run_id}, seq ${decision.settlement.seq})`
-                    : "none",
+                    : behind
+                      ? "not loaded"
+                      : "none",
                 },
               ]}
             />
@@ -670,7 +688,9 @@ function LoadedPRDetail({
                       <td>
                         #{item.opened_seq}
                         {item.recorded_seq === null
-                          ? " · deciding"
+                          ? missesResult(known, item)
+                            ? " · newer result not loaded"
+                            : " · deciding"
                           : ` · recorded seq ${item.recorded_seq}`}
                       </td>
                     </tr>
@@ -683,7 +703,7 @@ function LoadedPRDetail({
 
         {decision?.reasons && decision.reasons.length > 0 ? (
           <>
-            <h4>Decision reasons</h4>
+            <h4>Decision reasons, as recorded</h4>
             <ul className="plain-list">
               {decision.reasons.map((reason, index) => (
                 <li key={`${reason.code}-${reason.subject ?? ""}-${reason.run ?? ""}-${index}`}>
@@ -714,8 +734,9 @@ function LoadedPRDetail({
           <h3 id="pr-checks-title">Checks and verdicts</h3>
           {decision ? (
             <>
+              {behind ? <p className="status-text">{NEWER_RESULTS}</p> : null}
               {decision.verdicts.length === 0 ? (
-                <p className="status-text">No verdicts recorded yet.</p>
+                behind ? null : <p className="status-text">No verdicts recorded yet.</p>
               ) : (
                 decision.verdicts.map((verdict) => {
                   const run = verdict.run;
@@ -800,8 +821,9 @@ function LoadedPRDetail({
                     <h4>{item.check}</h4>
                   </div>
                   <p className="hint">
-                    This decision has no verdict from this check. The output may be from another
-                    decision.
+                    {notLoaded.includes(item.check)
+                      ? "This check's verdict isn't loaded. Use Refresh."
+                      : "This decision has no verdict from this check. The output may be from another decision."}
                   </p>
                   <details className="raw-output">
                     <summary>Raw output</summary>

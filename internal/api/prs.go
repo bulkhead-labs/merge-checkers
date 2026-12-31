@@ -118,15 +118,21 @@ func verdictSummaryKind(kind string) apigen.VerdictSummaryKind {
 	return apigen.VerdictSummaryKind(kind)
 }
 
-func buildDecisionSummary(ctx context.Context, q *queries.Queries, views *denyViews, org string, row queries.Decision) (apigen.DecisionSummary, error) {
+func buildDecisionSummary(ctx context.Context, tx pgx.Tx, q *queries.Queries, views *denyViews, org string, row queries.Decision) (apigen.DecisionSummary, error) {
+	recorded, err := loadRecorded(ctx, tx, org, row)
+	if err != nil {
+		return apigen.DecisionSummary{}, err
+	}
 	denyState, err := views.state(ctx, row)
 	if err != nil {
 		return apigen.DecisionSummary{}, err
 	}
-	return buildDecisionSummaryWithState(ctx, q, org, row, denyState)
+	return buildDecisionSummaryWithState(ctx, tx, q, org, row, recorded, denyState)
 }
 
-func buildDecisionSummaryWithState(ctx context.Context, q *queries.Queries, org string, row queries.Decision, denyState apigen.DenyState) (apigen.DecisionSummary, error) {
+// buildDecisionSummaryWithState needs row's verified decision.recorded fact, nil while
+// it is deciding: loadRecorded returns it.
+func buildDecisionSummaryWithState(ctx context.Context, tx pgx.Tx, q *queries.Queries, org string, row queries.Decision, recorded *facts.DecisionRecorded, denyState apigen.DenyState) (apigen.DecisionSummary, error) {
 	summaryStatus, _, err := outcomeStatus(rowOutcome(row))
 	if err != nil {
 		return apigen.DecisionSummary{}, err
@@ -137,6 +143,10 @@ func buildDecisionSummaryWithState(ctx context.Context, q *queries.Queries, org 
 	})
 	if err != nil {
 		return apigen.DecisionSummary{}, fmt.Errorf("api: list verdicts: %w", err)
+	}
+	complete, err := checksComplete(ctx, tx, row, recorded, verdictRows)
+	if err != nil {
+		return apigen.DecisionSummary{}, err
 	}
 	verdicts := make([]apigen.VerdictSummary, 0, len(verdictRows))
 	for _, v := range verdictRows {
@@ -158,7 +168,7 @@ func buildDecisionSummaryWithState(ctx context.Context, q *queries.Queries, org 
 		PolicyHash:  row.PolicyHash,
 		Class:       apigen.DecisionSummaryClass(row.Class),
 		Status:      summaryStatus,
-		Complete:    row.Complete,
+		Complete:    complete,
 		Valid:       row.Valid,
 		OpenedSeq:   row.OpenedSeq,
 		RecordedSeq: recordedSeq,
@@ -421,7 +431,7 @@ func (s *Service) ListPRs(ctx context.Context, p Principal, params ListPRsParams
 		if err != nil {
 			return apigen.PRList{}, err
 		}
-		summary, err := buildDecisionSummaryWithState(ctx, q, p.Org, decision, info.state)
+		summary, err := buildDecisionSummaryWithState(ctx, tx, q, p.Org, decision, recorded, info.state)
 		if err != nil {
 			return apigen.PRList{}, err
 		}
@@ -648,7 +658,7 @@ func (s *Service) GetPR(ctx context.Context, p Principal, params GetPRParams) (a
 		detail.HistoryTruncated = true
 	}
 	for _, row := range historyRows {
-		summary, err := buildDecisionSummary(ctx, q, views, p.Org, row)
+		summary, err := buildDecisionSummary(ctx, tx, q, views, p.Org, row)
 		if err != nil {
 			return apigen.PRDetail{}, err
 		}

@@ -47,6 +47,9 @@ func TestS_370_1_PlayScriptSummaries(t *testing.T) {
 			t.Errorf("summary %q is empty or used twice", v.Summary)
 		}
 		seen[v.Summary] = true
+		if slow := m.Contains == play.DeployMatch; slow != (m.Response.DelayMS == play.DeployDelayMS) || !slow && m.Response.DelayMS != 0 {
+			t.Errorf("answer for %q takes %d ms, want a delay only for PR #4", m.Contains, m.Response.DelayMS)
+		}
 	}
 }
 

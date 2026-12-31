@@ -229,8 +229,9 @@ of daily work.
    fewer, and `make check` fails naming any random-step test that does not call
    `withExtraSeeds` from `./testing/randomSteps`. `make pr-ready` walks new
    sequences derived from the head commit (and the test path) when a PR changes
-   `web/`; the same head always gets the same sequences. The rest of the page
-   isn't checked this way.
+   `web/`; the same head always gets the same sequences. For the rest of
+   the page, closed sections too, `web/src/testing/wholePage.ts` lists the words about
+   the checks that an answer can make false. Other words there aren't checked.
 3. **Stack loop, minutes:** `make e2e` depends on `web` (builds the real Vite
    UI into the embedded assets) and `web-e2e-deps` (`npm ci --ignore-scripts`
    in `e2e/web`), then runs `go test -tags e2e -count=1 -timeout 20m -json

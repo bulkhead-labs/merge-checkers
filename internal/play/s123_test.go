@@ -44,8 +44,9 @@ func TestS_123_2_ModelScriptAndStateRoundTrip(t *testing.T) {
 		t.Errorf("parsed script match = %+v, want three with the login bypass denied first", script.Match)
 	} else {
 		for i, contains := range []string{play.ReadmeMatch, play.DeployMatch} {
+			kind := map[string]string{play.ReadmeMatch: "ok", play.DeployMatch: "delay"}[contains]
 			m := script.Match[i+1]
-			if m.Contains != contains || m.Response.Kind != "ok" || m.Response.Verdict != "pass" || len(m.Response.Findings) != 0 {
+			if m.Contains != contains || m.Response.Kind != kind || m.Response.Verdict != "pass" || len(m.Response.Findings) != 0 {
 				t.Errorf("parsed script match %d = %+v, want a pass with no findings on %q", i+1, m, contains)
 			}
 		}

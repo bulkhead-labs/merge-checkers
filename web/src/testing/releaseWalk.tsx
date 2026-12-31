@@ -3,7 +3,8 @@
  * App, a gate that changes meanwhile (releaseModel.ts), and answers that come in
  * any order, late, old or not at all. After each step no sentence in the state banner, the
  * decision box or the key confirmation may contradict what its row in releaseLines.ts says
- * makes it false. The rest of the page isn't checked.
+ * makes it false. All other words on the page, in closed sections too, are checked against
+ * what the answers said about the checks (wholePage.ts).
  *
  * To add a dialog, such as the one for Deny (#365):
  * - TEST_IDS.keyConfirmation finds the open dialog, and `dialog`, `attempt` and
@@ -35,6 +36,8 @@ import {
   type Refusal,
   type When,
 } from "./releaseModel";
+
+import { wholePageProblem } from "./wholePage";
 
 const PR = "/prs/acme/app/7";
 export const STEPS = 40;
@@ -590,10 +593,14 @@ export class ReleaseWalk {
     }
     if (truth.moved || !truth.decided) {
       add("checks held it", 2, () => truth.decide("held"), "decision.recorded");
+      add("one check held it", 1, () => truth.decide("held early"), "decision.recorded");
       add("checks passed it", 0.3, () => truth.decide("passed"), "decision.recorded");
     }
     if (truth.moved) {
       add("checks are running", 0.5, () => truth.decide("running"), "decision.opened");
+    }
+    if (truth.missing.length > 0 && !truth.moved) {
+      add("the next check finishes", 1.5, () => truth.finish(), "verdict.recorded");
     }
     const sign = (person: string) => () => void truth.sign(truth.create()!, person);
     if (truth.releasable()) {
@@ -771,6 +778,10 @@ export class ReleaseWalk {
     }
     if (!page) {
       return null;
+    }
+    const wrong = wholePageProblem(this.gate.page, this.facts, page.pr);
+    if (wrong) {
+      return this.failure(wrong);
     }
     const request = this.dialog && this.latestRequest(this.dialog.id);
     const context: Omit<Context, "place" | "whole"> = {

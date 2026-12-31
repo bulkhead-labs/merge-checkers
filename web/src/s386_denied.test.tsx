@@ -340,9 +340,9 @@ describe("S-386-9 the pull request page looks at the deny first", () => {
       denied(`Denied\n${NEWER}\n${WAITS}`),
     ],
     [
-      "incomplete, stops",
-      detailOf(DENIED, { complete: false }),
-      denied("This can't be released\nThe decision is incomplete."),
+      "not valid, stops",
+      detailOf(DENIED, { complete: false, valid: false }),
+      denied("This can't be released\nThe gate couldn't work out a result for it."),
     ],
     [
       "two people, stops",

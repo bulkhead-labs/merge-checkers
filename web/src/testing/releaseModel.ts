@@ -51,6 +51,8 @@ export class GateModel {
    */
   moved = false;
   decided = true;
+  /** One check held it before these had a verdict, so nobody can release it yet. */
+  missing: string[] = [];
   /** The checks passed, so only a deny makes it need a release. */
   approved = false;
   /** What the decision record says, which follows a release or a deny a moment later. */
@@ -101,7 +103,7 @@ export class GateModel {
 
   /** `releaseAllowed` in ExplainHold; CreateReleaseRequest refuses without it too. */
   releasable(): boolean {
-    return !this.moved && this.decided && !this.passes();
+    return !this.moved && this.decided && this.missing.length === 0 && !this.passes();
   }
 
   /** ExplainHold's `viewer`: absent unless a signature would be accepted. */
@@ -155,14 +157,21 @@ export class GateModel {
     this.denies.push({ id, person, at: new Date().toISOString(), n: this.moved ? this.n + 1 : this.n });
   }
 
-  decide(checks: "held" | "passed" | "running"): void {
+  /** "held early": an objection holds it at once, whatever the other checks say later. */
+  decide(checks: "held" | "held early" | "passed" | "running"): void {
     if (this.moved) {
       this.n += 1;
       this.moved = false;
     }
     this.decided = checks !== "running";
     this.approved = checks === "passed";
+    this.missing = checks === "held early" ? ["first-check", "license-check"] : [];
     this.record();
+  }
+
+  /** The next verdict of a decision that was held early. It writes no new record. */
+  finish(): void {
+    this.missing = this.missing.slice(1);
   }
 
   /** decision.combine: brings the record in line with the releases and denies. */
@@ -204,11 +213,11 @@ export class GateModel {
       ...row,
       decision_id: hex(n),
       head_sha: hex(n, 40),
-      status: "held",
-      complete: true,
+      status: n === this.n && !this.decided ? "deciding" : "held",
+      complete: n !== this.n || (this.decided && this.missing.length === 0),
       valid: true,
       opened_seq: n + 1,
-      recorded_seq: n + 1,
+      recorded_seq: n === this.n && !this.decided ? null : n + 1,
       verdicts: [],
       deny_state: "none",
     }));
@@ -222,7 +231,11 @@ export class GateModel {
     const said = (check: string, kind: "pass" | "deny") => ({ check, kind, at: 1, seq: 3, run: null });
     return !this.decided
       ? []
-      : [said("first-check", this.n % 2 === 0 ? "pass" : "deny"), said("ci-workflow-edits", this.approved ? "pass" : "deny")];
+      : [
+          said("first-check", this.n % 2 === 0 ? "pass" : "deny"),
+          said("license-check", "pass"),
+          said("ci-workflow-edits", this.approved ? "pass" : "deny"),
+        ].filter(({ check }) => !this.missing.includes(check));
   }
 
   private allPass(): boolean {
@@ -246,7 +259,7 @@ export class GateModel {
         reasons: this.decided ? [{ code: this.approved ? "pass_threshold" : "deny_threshold" }] : null,
         status: !this.decided ? "deciding" : this.approved ? "approved" : "held",
         recorded_seq: this.decided ? 15 : null,
-        complete: this.decided,
+        complete: this.decided && this.missing.length === 0,
         passes: this.decided ? this.recordedPass : null,
         settlement: this.settled ? { check_run_id: 1, conclusion: "success", seq: 20 } : null,
       } as PRDetail["decision"],
@@ -274,7 +287,9 @@ export class GateModel {
       outcome: !this.decided ? "deciding" : this.approved ? "approved" : "held",
       denies: this.denyView(false),
       passes,
-      requires_person: this.decided && !passes,
+      requires_person: this.decided && this.missing.length === 0 && !passes,
+      reasons: this.verdicts().map(({ check, kind }) => ({ check_id: check, verdict: kind, weight: 1 })),
+      pending_checks: !this.decided ? ["first-check", "license-check", "ci-workflow-edits"] : this.missing,
       release: {
         ...EXPLAIN.release,
         allowed: this.releasable(),
@@ -370,6 +385,13 @@ export class GateModel {
     }
     if (!this.decided) {
       return lines(denied ? "Denied" : "Checking now", "Usually takes a minute. There's nothing to decide yet.", waits);
+    }
+    if (this.missing.length > 0) {
+      return lines(
+        denied ? "Denied" : "Waiting for the other checks",
+        `Still waiting for ${this.missing.join(" and ")}.`,
+        "A release has to wait until every check finishes.",
+      );
     }
     if (this.viewer() === "already_signed") {
       return lines(
@@ -469,6 +491,10 @@ export interface PRFact extends Read {
   kind: "pr";
   current: boolean;
   decided: boolean;
+  /** Every check has a verdict. */
+  complete: boolean;
+  /** The checks with a verdict, and what each said. */
+  verdicts: Record<string, string>;
   approved: boolean;
   /** Every check passed. */
   allPass: boolean;
@@ -502,8 +528,14 @@ export interface HintFact extends Read {
   passes: boolean;
   /** Someone's release lets it pass, recorded or not. */
   released: boolean;
-  /** The checks have finished. */
+  /** There is a result. */
   decided: boolean;
+  /** Every check has a verdict. */
+  complete: boolean;
+  /** The checks with a verdict, and what each said. */
+  verdicts: Record<string, string>;
+  /** The checks that it names as still running. */
+  waitsFor: string[];
   /** It needs a release and can't have one: there is a newer commit, base or policy. */
   stale: boolean;
   /** A release can start, so the decision is the current one. */
@@ -561,6 +593,8 @@ export function prFact(detail: PRDetail, when: When): PRFact {
     n: decisionNumber(decision.decision_id),
     current: detail.current,
     decided: decision.recorded_seq !== null,
+    complete: decision.complete,
+    verdicts: Object.fromEntries(decision.verdicts.map(({ check, kind }) => [check, kind])),
     approved: decision.status === "approved",
     allPass: decision.verdicts.length > 0 && decision.verdicts.every(({ kind }) => kind === "pass"),
     released: overruled || (!denied && decision.status === "held" && decision.passes === true),
@@ -592,7 +626,10 @@ export function hintFact(explain: ExplainHold, when: When, reason = false): Hint
     passes: explain.passes,
     released: overruled || (explain.passes && explain.summary.startsWith("Released")),
     decided,
-    stale: decided && !explain.passes && !explain.release.allowed,
+    complete: decided && explain.pending_checks.length === 0,
+    verdicts: Object.fromEntries(explain.reasons.map((reason) => [reason.check_id, reason.verdict])),
+    waitsFor: explain.pending_checks,
+    stale: decided && explain.pending_checks.length === 0 && !explain.passes && !explain.release.allowed,
     allowed: explain.release.allowed,
     request: explain.release.approve_url?.split("/").pop() ?? null,
     reason,

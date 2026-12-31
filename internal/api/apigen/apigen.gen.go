@@ -1148,11 +1148,16 @@ type CredentialSummaryStatus string
 
 // Decision defines model for Decision.
 type Decision struct {
-	BaseRef    string        `json:"base_ref"`
-	BaseSha    string        `json:"base_sha"`
-	Class      DecisionClass `json:"class"`
-	Complete   bool          `json:"complete"`
-	DecisionId string        `json:"decision_id"`
+	BaseRef string        `json:"base_ref"`
+	BaseSha string        `json:"base_sha"`
+	Class   DecisionClass `json:"class"`
+
+	// Complete Every check in the decision's policy has a verdict now, also when the
+	// last one came after the result was recorded. Nobody can release the
+	// decision before that. False while `status` is `deciding` or `valid` is
+	// false.
+	Complete   bool   `json:"complete"`
+	DecisionId string `json:"decision_id"`
 
 	// Denies The verified denies on a commit, from every PR that has pointed at it,
 	// read from the event log now. One that can't be verified fails the
@@ -1265,11 +1270,16 @@ type DecisionRunOutcome string
 
 // DecisionSummary defines model for DecisionSummary.
 type DecisionSummary struct {
-	BaseRef    string               `json:"base_ref"`
-	BaseSha    string               `json:"base_sha"`
-	Class      DecisionSummaryClass `json:"class"`
-	Complete   bool                 `json:"complete"`
-	DecisionId string               `json:"decision_id"`
+	BaseRef string               `json:"base_ref"`
+	BaseSha string               `json:"base_sha"`
+	Class   DecisionSummaryClass `json:"class"`
+
+	// Complete Every check in the decision's policy has a verdict now, also when the
+	// last one came after the result was recorded. Nobody can release the
+	// decision before that. False while `status` is `deciding` or `valid` is
+	// false.
+	Complete   bool   `json:"complete"`
+	DecisionId string `json:"decision_id"`
 
 	// DenyState What people's denies do to a commit. `none`: nobody denied it.
 	// `below`: fewer people denied it than the policy needs, so it isn't
