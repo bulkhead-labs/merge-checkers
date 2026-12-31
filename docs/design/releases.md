@@ -81,9 +81,10 @@ A held PR should be released for one exact commit by the people the policy names
     `deny.recorded` and the `deny.apply` job in one transaction, or nothing. The
     first attempt uses up the begun deny. A push in between is fine, because a
     deny covers every commit of the PR; a rules change is a `conflict`.
-  - The same person can't deny a PR again while their deny isn't overruled. From
-    all the PRs on one commit, a person can sign at most 64 denies for it that no
-    release has overruled. The limit is each person's own: other people's denies,
+  - The same person can't deny a PR again while their deny isn't overruled. While at
+    least 64 of a person's denies for one commit stand, from all the PRs on it, they
+    can't sign another for it. More than 64 can stand once the base or the rules
+    change, because denies that a release had overruled can stand again. The limit is each person's own: other people's denies,
     and PRs that others push to the commit, never use it up. Whoever reaches it
     already counts as denying the commit. The commit itself has no limit, and a
     release lists and overrules every deny on it.

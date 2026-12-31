@@ -131,9 +131,11 @@ The API is the product: the UI, the CLI and the MCP server should all be its cli
   could deny the PR now, or the first reason why not. `loadDenyStanding` in
   `internal/api/deny.go` answers both it and `beginDeny`, so the two agree on the
   same facts. It decides nothing: `beginDeny` and `finishDeny` never read it, and
-  `finishDeny` makes its own checks under the org lock. `beginDeny` also returns
+  `finishDeny` makes its own checks under the org lock. Only `beginDeny` reads the
+  gate's record of its sign-in address, so it can still fail when that is damaged. `beginDeny` also returns
   `needed`, how many people it takes to stop the PR's latest commit. It isn't
-  signed. Each refusal has its own sentence under the shared problem code
+  signed. Most refusals have their own sentence under the shared problem code; the table
+  in the spec names the few that keep the general one
   ([`docs/spec/api.md`](../spec/api.md#denying-a-pull-request)).
 - **`complete`:** `listPRs`, `getPR` (its history too), and `getDecision` say whether every
   check in the decision's policy has a verdict now. A hold is recorded as soon as

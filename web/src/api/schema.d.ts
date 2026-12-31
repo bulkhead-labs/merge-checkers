@@ -1422,7 +1422,7 @@ export interface components {
             /**
              * Format: date-time
              * @description Present only with `key_waiting`: the earliest `usable_after` of the
-             *     person's keys that the policy accepts.
+             *     person's keys that aren't revoked and that the policy accepts.
              */
             key_usable_at?: string;
         };

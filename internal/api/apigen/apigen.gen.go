@@ -2911,7 +2911,7 @@ type VerdictSummaryKind string
 // about whether the PR has merged.
 type ViewerDeny struct {
 	// KeyUsableAt Present only with `key_waiting`: the earliest `usable_after` of the
-	// person's keys that the policy accepts.
+	// person's keys that aren't revoked and that the policy accepts.
 	KeyUsableAt *time.Time `json:"key_usable_at,omitempty"`
 
 	// State The first match wins, in the order beginDeny checks:

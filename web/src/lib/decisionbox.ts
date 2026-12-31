@@ -1,12 +1,14 @@
 import type { ExplainHold, PRDetail } from "../api/client";
-import { REASON_HIDDEN, releaseSigners } from "./denywords";
+import { isDenyLine, REASON_HIDDEN, releaseSigners, type DenyLine } from "./denywords";
 import { formatWhen } from "./keystate";
 import type { MatchedContent } from "./prcontent";
 import { personName, prCause } from "./prwords";
 import {
+  canDeny,
   checksState,
   currentHint,
   decisionDenyState,
+  denyNotRead,
   hasSignedPage,
   isBehind,
   isCurrent,
@@ -27,8 +29,7 @@ import { textHasHiddenCharacters } from "./text";
 
 /**
  * What the pull request page says about the decision, in the state banner and in the
- * decision box. Both read `Known`, so they can't disagree. Nothing here says that the
- * reader can deny: the page has no Deny button yet.
+ * decision box. Both read `Known`, so they can't disagree.
  */
 
 /** A piece of a sentence. Plain text can have `code` in backticks. */
@@ -46,6 +47,8 @@ export type DecisionStateName =
   | "none"
   /** There is a newer decision than the one the reader was reading. */
   | "changed"
+  /** The gate recorded the reader's deny, and no answer that the page read names it yet. */
+  | "deny_recorded"
   /** It needs a release, and the gate takes none for this decision now. */
   | "blocked"
   | "released"
@@ -87,6 +90,9 @@ export function decisionState(known: Known): DecisionState {
   const nothing = (state: DecisionStateName): DecisionState => ({ state, opens: null });
   if (newer) {
     return nothing("changed");
+  }
+  if (detail && denyNotRead(known)) {
+    return nothing("deny_recorded");
   }
   if (!detail || !decision) {
     return nothing("none");
@@ -146,22 +152,42 @@ const NEEDS_RELEASE: ReadonlySet<DecisionStateName> = new Set([
   "unknown",
 ]);
 
+/**
+ * The states with a Deny button, when the reader can deny. In the others the gate would take
+ * one too, but there is something newer to read first, or nothing to read yet.
+ */
+const DENIABLE: ReadonlySet<DecisionStateName> = new Set([
+  "approved",
+  "released",
+  "waiting",
+  "invalid",
+  "can_sign",
+  "already_signed",
+  "key_type_refused",
+  "worked_on_pr",
+  "authors_unknown",
+  "unknown",
+]);
+
 /** What the page adds to what it was told: its own lines, and what it can't trust. */
 export interface BoxView {
   names?: Record<string, string> | null;
-  /** The last thing that the confirmation, or a late answer, said about an attempt. */
-  line?: ReleaseLine | null;
+  /** The last thing that a dialog, or a late answer, said about the last attempt. */
+  line?: AttemptLine | null;
   /** The decision changed since the reader opened the page or asked to see the new one. */
   changed?: boolean;
   /** A read or the live feed says that the event log failed its check. */
   badLog?: boolean;
 }
 
+/** One slot holds the line of the last attempt, to release or to deny. */
+export type AttemptLine = ReleaseLine | DenyLine;
+
 export interface BoxButton {
   label: string;
   variant: "primary" | "secondary";
-  /** "dialog" and "page" start a release; "reload" reads the whole page again. */
-  does: "dialog" | "page" | "reload";
+  /** "dialog" and "page" start a release; "deny" a deny; "reload" reads the whole page again. */
+  does: "dialog" | "page" | "deny" | "reload";
 }
 
 export interface BoxNote {
@@ -173,7 +199,7 @@ export interface DecisionBox {
   state: DecisionStateName | "log" | "unconfirmed" | "sent" | "recorded" | "outdated";
   title: string;
   text: Sentence[];
-  button: BoxButton | null;
+  buttons: BoxButton[];
   /** Beside the state: about an attempt, or about what the checks could say. */
   notes: BoxNote[];
 }
@@ -197,8 +223,12 @@ const BEFORE: Partial<Record<DecisionStateName, [title: string, text: string]>> 
     "A newer version is waiting",
     "There's a newer commit, base or set of rules. Wait for the new checks.",
   ],
+  deny_recorded: ["Your deny is recorded", "Use Refresh to see what it changed."],
   undone: ["Denied", "Someone denied this, so the release doesn't count. Use Refresh to read the deny."],
-  behind: ["There's a newer result", "This page was read before it. Use Refresh to see it."],
+  behind: [
+    "There's a newer result",
+    "This page was read before the newest result. Use Refresh to see it.",
+  ],
   finished: ["The checks have finished", "The checks have finished. Use Refresh to see the result."],
   deciding: ["Checking now", "Usually takes a minute. There's nothing to decide yet."],
 };
@@ -226,27 +256,50 @@ export function decisionBox(known: Known, view: BoxView = {}): DecisionBox {
       state: "log",
       title: "Don't release anything",
       text: [["The activity log failed its check: it has been damaged or changed. Tell whoever runs this server."]],
-      button: null,
+      buttons: [],
       notes: line ? lineAsNote(line, false) : [],
     };
   }
-  const placed = line && lineBox(line);
+  const state = changed ? { state: "changed" as const, opens: null } : decisionState(known);
+  // A release that counted before the reader's deny says nothing about the pull request now.
+  const placed = line && (state.state !== "deny_recorded" || isDenyLine(line)) ? lineBox(line) : null;
   if (placed) {
     return placed;
   }
-  const state = changed ? { state: "changed" as const, opens: null } : decisionState(known);
-  const box = stateBox(known, state, view.names ?? null);
-  const signs = box.button?.does === "dialog";
+  const { button, ...said } = stateBox(known, state, view.names ?? null);
+  const box = { ...said, ...withDeny(known, state.state, said.text, button) };
+  const signs = button?.does === "dialog";
   return { ...box, notes: [...(line ? lineAsNote(line, signs) : []), ...checkNotes(known, state.state)] };
 }
 
-/** The lines that take the place of the state and its button, so nobody signs twice. */
-function lineBox(line: ReleaseLine): DecisionBox | null {
+/** The Deny button beside the state's own, and what it adds to the text. */
+function withDeny(
+  known: Known,
+  state: DecisionStateName,
+  text: Sentence[],
+  button: BoxButton | null,
+): Pick<DecisionBox, "text" | "buttons"> {
+  if (!DENIABLE.has(state) || !canDeny(known)) {
+    return { text, buttons: button ? [button] : [] };
+  }
+  // The stronger button is the one that an AI check would press.
+  const objected = known.detail?.decision?.verdicts.some(({ kind, run }) => kind === "deny" && run?.provider);
+  return {
+    text: state === "approved" || state === "released" ? [...text, ["You can still deny it."]] : text,
+    buttons: [
+      ...(button ? [objected ? { ...button, variant: "secondary" as const } : button] : []),
+      { label: "Deny", variant: objected ? "primary" : "secondary", does: "deny" },
+    ],
+  };
+}
+
+/** The lines that take the place of the state and its buttons, so nobody signs twice. */
+function lineBox(line: AttemptLine): DecisionBox | null {
   const said = (state: DecisionBox["state"], title: string, text: string, button: BoxButton | null = null) => ({
     state,
     title,
     text: text ? [[text]] : [],
-    button,
+    buttons: button ? [button] : [],
     notes: [],
   });
   switch (line.state) {
@@ -254,7 +307,9 @@ function lineBox(line: ReleaseLine): DecisionBox | null {
       return said(
         "unconfirmed",
         LOST_ANSWER,
-        "Your key signed, but we lost the answer. Check the state shown here before you try again.",
+        isDenyLine(line)
+          ? "Your key signed the deny, but we lost the answer. Use Refresh to see if it is here."
+          : "Your key signed, but we lost the answer. Check the state shown here before you try again.",
         REFRESH,
       );
     case "sent":
@@ -271,7 +326,7 @@ function lineBox(line: ReleaseLine): DecisionBox | null {
 }
 
 /** A line under the state. A failure isn't here: the page shows it as an error. */
-function lineAsNote(line: ReleaseLine, canTryAgain: boolean): BoxNote[] {
+function lineAsNote(line: AttemptLine, canTryAgain: boolean): BoxNote[] {
   switch (line.state) {
     case "cancelled":
       return [
@@ -281,7 +336,7 @@ function lineAsNote(line: ReleaseLine, canTryAgain: boolean): BoxNote[] {
         },
       ];
     case "unconfirmed":
-      return [{ strong: `${LOST_ANSWER}.`, text: "Your key signed, but we lost the answer." }];
+      return [{ strong: `${LOST_ANSWER}.`, text: `Your key signed${isDenyLine(line) ? " the deny" : ""}, but we lost the answer.` }];
     case "failed":
       return [];
     default:
@@ -293,16 +348,16 @@ function stateBox(
   known: Known,
   { state, opens }: DecisionState,
   names: Record<string, string> | null,
-): Omit<DecisionBox, "notes"> {
+): Pick<DecisionBox, "state" | "title" | "text"> & { button: BoxButton | null } {
   const decision = known.detail?.decision;
   const denied = isDenied(known);
   const before = BEFORE[state];
   if (before) {
     const waits = denied && (state === "none" || state === "deciding" || state === "stale");
-    const reload = state === "changed" || state === "behind" || state === "finished" || state === "undone";
+    const reload = !waitsForGate(state);
     return {
       state,
-      title: denied ? "Denied" : before[0],
+      title: denied && state !== "deny_recorded" ? "Denied" : before[0],
       text: [[before[1]], ...(state === "behind" ? stillWaiting(known) : []), ...(waits ? [[WAIT_FOR_CHECKS]] : [])],
       button: !reload ? null : state === "changed" ? { ...REFRESH, label: "Show the new version", variant: "primary" } : REFRESH,
     };
@@ -343,7 +398,8 @@ function stateBox(
           };
   const viewer = VIEWER[state];
   if (viewer) {
-    return { state, title: viewer[0], text: [viewer[1]], button };
+    const text = (state === "key_waiting" && waitsUntil(known)) || viewer[1];
+    return { state, title: viewer[0], text: [text], button };
   }
   const hint = readerHint(known);
   const needed = peopleNeeded(hint);
@@ -360,6 +416,23 @@ function stateBox(
   return hint
     ? { state, title: "Needs a person", text: [["A person with a key can release it."]], button }
     : { state, title: "Couldn't check who can release it", text: [["Use Refresh."]], button };
+}
+
+/** The states before anyone can decide where a Refresh shows nothing that the page doesn't have. */
+function waitsForGate(state: DecisionStateName): boolean {
+  return state === "none" || state === "blocked" || state === "stale" || state === "deciding";
+}
+
+/** When the reader's key can be used, once getPR says that it is waiting too. */
+function waitsUntil(known: Known): Sentence | null {
+  const { state, key_usable_at: at } = known.detail?.viewer_deny ?? {};
+  return state === "key_waiting" && at
+    ? [
+        `New keys wait before they can be used here. Yours can be used from ${formatWhen(at)}. See `,
+        { link: "/keys", text: "My keys" },
+        ".",
+      ]
+    : null;
 }
 
 /** What a release waits for. Names the checks without a verdict, when an answer named them. */
@@ -544,7 +617,7 @@ function mainBanner(
   badLog: boolean,
 ): StateBanner {
   const denies = pageDenies(known);
-  if (isDenied(known) && denies.people > 0) {
+  if (isDenied(known) && denies.people > 0 && state !== "deny_recorded") {
     const settled = known.detail?.decision?.settlement?.conclusion === "success";
     const old = settled && decisionDenyState(known) === "stops" && !isPast(known);
     return {
@@ -580,7 +653,7 @@ function mainBanner(
     };
   }
   return {
-    tone: state === "approved" ? "good" : state === "undone" ? "denied" : "neutral",
+    tone: state === "approved" ? "good" : state === "undone" || state === "deny_recorded" ? "denied" : "neutral",
     title: [stateBox(known, { state, opens: null }, names).title],
     text: [],
   };
@@ -617,7 +690,8 @@ function fewDenies(
   const open = items.filter((deny) => newer || !deny.overruled);
   const people = new Set(open.map((deny) => deny.person_id)).size;
   const { repo, number } = known.detail!;
-  if (isDenied(known) || people === 0 || people >= needed) {
+  // Until an answer names the reader's own deny, nothing says how many it takes with that one.
+  if (isDenied(known) || denyNotRead(known) || people === 0 || people >= needed) {
     return null;
   }
   const more = needed - people;
