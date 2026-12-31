@@ -279,7 +279,7 @@ claim too.
   only when both lists answered, neither failed, the held read is not stale,
   no held row fell under state table rows 1, 1b or 10, and both lists are empty.
   Home reads only `needs_release`, so it isn't told about a pull request whose own
-  older decision passed or whose checks were started for another one (#460);
+  older decision passed or whose checks were started for another one;
   one failed list shows its error beside the other list's rows.
 - Setup: the same five step labels as Setup and Create organization, built by
   `setupSteps`: steps 1 to 3 done when signed in, step 4 when
@@ -479,7 +479,7 @@ claim too.
   footnote says "The gate can't tell yet when a pull request was closed on
   GitHub, so a closed one may still be listed. A pull request isn't listed until
   checks were started for it.". The second sentence matters when a pull request's only
-  version was checked for another one: it has no row at all (#460).
+  version was checked for another one: it has no row at all.
 - First load failure shows only the error banner and never "Nothing needs a
   decision."; a failed Refresh keeps the rows with the banner and stale note;
   a failed live refetch keeps the rows with the stale note only, and an older
@@ -1561,6 +1561,9 @@ When a page can't load:
 - An AI summary at the top of the pull request page (#371).
 - Noticing closed pull requests on GitHub (#343); the list says a closed one
   may still be listed.
+- After a push back to an earlier commit, the pull request page showing that commit's
+  own decision; and Home and the list knowing of every pull request whose version was
+  checked for another one that has moved on (#460).
 - The random-step test for the rest of the pull request page (the badge and the deny
   cards) and for the proposal page (#367).
 - Requesting direct attestation in the browser. `web/src/auth/webauthn.ts` always asks for `none`, so a key model on the allowlist that FIDO metadata knows is refused (#281).
