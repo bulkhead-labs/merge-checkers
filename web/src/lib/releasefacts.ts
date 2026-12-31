@@ -414,10 +414,11 @@ function learnNewer(known: Known, id: string, asked: number): Known {
   if (!detail) {
     return known;
   }
-  if (id === detail.decision?.decision_id) {
+  const { decision, history: decisions } = detail;
+  if (id === decision?.decision_id) {
     return newer && since(asked, newerAt) ? { ...known, newer: null } : known;
   }
-  const listed = detail.history.some((item) => item.decision_id === id);
+  const listed = decisions.some((item) => item.decision_id === id);
   return !listed || since(asked, detailAt) ? { ...known, newer: id, newerAt: at } : known;
 }
 
