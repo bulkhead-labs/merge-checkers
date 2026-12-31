@@ -51,7 +51,7 @@ func TestS_318_3_NoClaimsCheckedTextInTrackedFiles(t *testing.T) {
 // PR template no longer carries the removed section heading.
 func TestS_318_4_ProcessPlanNamesCodeOrBuilderCheck(t *testing.T) {
 	plan := strings.ToLower(strings.Join(strings.Fields(sectionText(readRepoFile(t, "docs/process.md"), "## 2. The plan")), " "))
-	want := "when a plan dictates a sentence or a number for a user or a doc, it names the code or data that makes it true, or marks it for the builder to check."
+	want := "when a plan dictates a number, or the wording of a doc or of anything a user reads outside a screen, it names the code or data that makes it true, or marks it for the builder to check."
 	if !strings.Contains(plan, want) {
 		t.Errorf("docs/process.md plan section missing %q", want)
 	}
