@@ -567,7 +567,7 @@ describe("S-258-4 decision box states", () => {
       detail: detail({ decision: decision({ status: "deciding", recorded_seq: null, passes: null }) }),
       explain: null,
       state: "deciding",
-      text: "Checking now\nUsually takes a minute. There's nothing to decide yet.",
+      text: "Checking now\nThere's nothing to decide yet.",
     },
     {
       name: "stale",

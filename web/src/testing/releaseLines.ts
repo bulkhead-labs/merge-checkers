@@ -837,7 +837,7 @@ export const SENTENCES: Sentence[] = [
   { text: "You can still deny it.", in: "panel", falseWhen: (c) => canDeny(c) ?? (c.page.pr.approved ? passed(c) : letsMerge(c)) },
   { text: "Refresh", in: "panel", stands: "It is a button that always works." },
   { text: "Checking now", in: "page", falseWhen: checksRun },
-  { text: "Usually takes a minute. There's nothing to decide yet.", in: "panel", falseWhen: checksRun },
+  { text: "There's nothing to decide yet.", in: "panel", falseWhen: checksRun },
   {
     text: "It can't be released until its checks finish.",
     in: "panel",

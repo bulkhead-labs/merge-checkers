@@ -179,7 +179,7 @@ describe("S-365-5 box-changed: something newer than what the reader read", () =>
 describe("S-365-5 before anyone can decide", () => {
   it.each([
     ["none", { ...DETAIL, decision: null }, ["Not checked yet", "The gate hasn't checked this pull request yet."]],
-    ["deciding", page(NONE, RUNNING), ["Checking now", "Usually takes a minute. There's nothing to decide yet."]],
+    ["deciding", page(NONE, RUNNING), ["Checking now", "There's nothing to decide yet."]],
     ["stale", page(NONE, {}, { current: false }), ["A newer version is waiting", NEWER]],
   ] as Array<[string, PRDetail, string[]]>)("%s", (state, detail, says) => {
     expect(box(detail)).toEqual({ state, says, notes: [], button: null });

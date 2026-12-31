@@ -486,7 +486,7 @@ export class GateModel {
       return lines("Passed", "The gate lets it merge.", canDeny && "You can still deny it.", deny);
     }
     if (!this.decided) {
-      return lines(denied ? "Denied" : "Checking now", "Usually takes a minute. There's nothing to decide yet.", waits);
+      return lines(denied ? "Denied" : "Checking now", "There's nothing to decide yet.", waits);
     }
     if (this.missing.length > 0) {
       return lines(

@@ -292,7 +292,7 @@ describe("S-386-9 the pull request page looks at the deny first", () => {
   const RUNNING: Wanted = {
     badge: "deciding",
     banner: "Checking now",
-    box: "Checking now\nUsually takes a minute. There's nothing to decide yet.",
+    box: "Checking now\nThere's nothing to decide yet.",
     button: null,
   };
   const DENIED_ONE: Wanted = { badge: "denied", banner: BY_BEN, box: OVERRULE, button: "Overrule and release" };
@@ -322,7 +322,7 @@ describe("S-386-9 the pull request page looks at the deny first", () => {
     [
       "checking, stops",
       detailOf(DENIED, statusOf("deciding")),
-      denied(`Denied\nUsually takes a minute. There's nothing to decide yet.\n${WAITS}`),
+      denied(`Denied\nThere's nothing to decide yet.\n${WAITS}`),
     ],
     [
       "no decision, stops",

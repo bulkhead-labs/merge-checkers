@@ -231,7 +231,7 @@ const BEFORE: Partial<Record<DecisionStateName, [title: string, text: string]>> 
     "This page was read before the newest result. Use Refresh to see it.",
   ],
   finished: ["The checks have finished", "The checks have finished. Use Refresh to see the result."],
-  deciding: ["Checking now", "Usually takes a minute. There's nothing to decide yet."],
+  deciding: ["Checking now", "There's nothing to decide yet."],
 };
 
 /** Why the reader can't release it themselves. */
