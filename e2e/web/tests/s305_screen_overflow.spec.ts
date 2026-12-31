@@ -600,7 +600,7 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
         await expect(page.getByTestId("prs-needs")).toContainText(`#${pr2.pr}`, {
           timeout: 15_000,
         });
-        await fits("holds", page.getByTestId("prs"), "holds");
+        await fits("holds", page.getByTestId("prs"));
 
         await page.goto(appOrigin() + "/prs", { waitUntil: "domcontentloaded" });
         await expect(page.getByTestId("prs")).toContainText(`#${pr1.pr}`, {
