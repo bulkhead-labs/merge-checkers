@@ -262,8 +262,8 @@ test("S-307-2e S-307-3 S-307-4 Audit in words, keyboard and screen fit", async (
         title: "Held PR for Audit",
         author: "carol",
       });
-      await page.goto(appOrigin() + "/holds", { waitUntil: "domcontentloaded" });
-      await expect(page.getByTestId("holds-table")).toContainText(`#${pr.pr}`, {
+      await page.goto(appOrigin() + "/prs", { waitUntil: "domcontentloaded" });
+      await expect(page.getByTestId("prs-needs")).toContainText(`#${pr.pr}`, {
         timeout: 20_000,
       });
       await page.goto(appOrigin() + `/prs/local/app/${pr.pr}`, {

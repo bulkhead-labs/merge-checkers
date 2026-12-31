@@ -27,7 +27,7 @@ import { useEvents } from "../lib/useEvents";
 import { usePeopleNames } from "../lib/usePeopleNames";
 import { useReleaseSigning } from "../lib/useReleaseSigning";
 import { formatTimestamp } from "./Keys";
-import { prDetailPath } from "./Holds";
+import { prDetailPath } from "../lib/prpaths";
 
 export {
   formatExpiresUnix,

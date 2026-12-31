@@ -716,7 +716,7 @@ export interface CountPart {
   more: boolean;
 }
 
-/** "2 pull requests need a release, 1 change needs approval", with "+" past a page. */
+/** "2 pull requests need a decision, 1 change needs approval", with "+" past a page. */
 export function needsYouCountLine(parts: {
   held: CountPart | null;
   changes: CountPart | null;
@@ -725,7 +725,7 @@ export function needsYouCountLine(parts: {
   if (parts.held && parts.held.count > 0) {
     const one = !parts.held.more && parts.held.count === 1;
     const label = parts.held.more ? `${parts.held.count}+` : String(parts.held.count);
-    out.push(`${label} pull request${one ? "" : "s"} ${one ? "needs" : "need"} a release`);
+    out.push(`${label} pull request${one ? "" : "s"} ${one ? "needs" : "need"} a decision`);
   }
   if (parts.changes && parts.changes.count > 0) {
     const one = !parts.changes.more && parts.changes.count === 1;
@@ -735,18 +735,25 @@ export function needsYouCountLine(parts: {
   return out.length > 0 ? out.join(", ") : null;
 }
 
-/** "Nothing needs you" only when both lists answered, are not failed, and are empty. */
+/**
+ * "Nothing needs you" only when both lists answered, are not failed, held is
+ * not stale, no held row is under table rows 1 or 10, and both are empty.
+ */
 export function needsYouNothing(input: {
   held: CountPart | null;
   changes: CountPart | null;
   heldFailed: boolean;
   changesFailed: boolean;
+  heldStale: boolean;
+  heldIncomplete: boolean;
 }): boolean {
   return (
     input.held !== null &&
     input.changes !== null &&
     !input.heldFailed &&
     !input.changesFailed &&
+    !input.heldStale &&
+    !input.heldIncomplete &&
     input.held.count === 0 &&
     input.changes.count === 0 &&
     !input.held.more &&

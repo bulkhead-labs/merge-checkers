@@ -78,8 +78,8 @@ personas and next steps.
   for a new one.
 - The terminal's "Next steps" list is numbered 1 to 8 and does not match the
   12 demo steps. Follow the lines that start with **Step N complete**.
-- When the terminal says "Pull requests -> PR #1", open **Pull requests**, tab
-  **Needs release**, and then that pull request.
+- When the terminal says "Pull requests -> PR #1", open **Pull requests** and
+  then PR #1 under **Needs a decision**.
 - From a checkout the command is `./bin/mc play`, not `mc play`.
 
 Keep the terminal visible: several steps show what `mc play` does there.
@@ -134,7 +134,7 @@ the App."
 requests." unchecked. Before you sign, copy the App address from the terminal
 (`App: http://localhost:<port>`) and open it in a second browser tab in the
 same profile. Setup has no menu until the starter rules are signed; in the new
-tab, click **Pull requests**, then the **All** tab (you need it for step 5).
+tab, click **Pull requests** (you need it for step 5).
 Use this second tab only to watch: do not sign there. Then click **Review and
 sign** in the first tab, and on the proposal page click **Approve with your
 key** and approve with your key.
@@ -157,14 +157,14 @@ enough to release."
 
 ### Step 5: two pull requests from Bob appear live
 
-**Do:** Switch to the **All** pull requests tab you opened before signing. Do
+**Do:** Switch to the **Pull requests** tab you opened before signing. Do
 not reload it.
 
 **You should see:** The list fills in by itself with two pull requests:
-#1 "Cache npm packages in CI" is **Held** with "Rule `ci-workflow-edits`
-objected." and #2 "Explain how to run the store locally" is **Approved** with
-"Passed its checks." Under **Needs release** only #1 appears, with **Review
-and release**. The terminal prints `Step 5 complete: both PRs from bob
+under **Needs a decision**, #1 "Cache npm packages in CI" is **Held** with
+"Rule `ci-workflow-edits` found a problem." and has a **Review** button;
+under **Decided**, #2 "Explain how to run the store locally" is **Passed**
+with "Every check passed.". The terminal prints `Step 5 complete: both PRs from bob
 appeared and were judged.`
 
 **Say:** "The workflow edit is held and the docs edit passes. The page
@@ -185,8 +185,8 @@ because the required check has not passed."
 ### Step 7: release PR #1 with your key
 
 **Do:** In your first tab (the one where you created your key), open **Pull
-requests**, tab **Needs release**, and open **Cache npm packages in CI**
-(storefront #1). In the **Decision** box click **Release**. A
+requests** and open **Cache npm packages in CI** (storefront #1) under
+**Needs a decision**. In the **Decision** box click **Release**. A
 confirmation opens on the same page. Read what will happen, open **Exactly what
 your key signs** to see the signed fields, then click **Release with your key**
 and approve with your key.
@@ -198,7 +198,7 @@ confirmation says "You're letting acme/storefront #1 merge into main." After
 signing it closes, and the page says "Released by alice". Then the terminal prints `Bob merges PR
 #1 again. GitHub accepts (HTTP 200). main is now <sha>.` and `Step 7 complete:
 PR #1 is released and merged; main is now <sha>.` The pull request leaves
-**Needs release**.
+**Needs a decision** and shows under **Decided** as **Released** by alice.
 
 **Say:** "A person's key releases the hold; GitHub never sees a key. The
 release is bound to this exact commit, so a new push would hold again."
@@ -272,8 +272,8 @@ Carol creates her own key; nobody shares a key."
 approve.
 
 **Do (Carol, in her profile):** In the tab where she created her key, open
-**Pull requests**, tab **Needs release**, and open **Deploy every night**
-(storefront #4). Click **Release**, then **Release with your key**
+**Pull requests** and open **Deploy every night** (storefront #4) under
+**Needs a decision**. Click **Release**, then **Release with your key**
 and approve.
 
 **You should see:** Alice's People list shows carol under **Can release** as
@@ -333,7 +333,7 @@ belongs to one tab).
    and sign the rules change with Alice's key. The person's **Can release**
    column changes from "No" to "Yes".
 5. The second person can now release a held pull request from **Pull
-   requests** → **Needs release** with their own key. In the playground, once
+   requests** → **Needs a decision** with their own key. In the playground, once
    Carol can release, `mc play` opens PR #4 "Deploy every night" for her to
    release in step 11.
 
@@ -425,7 +425,7 @@ The confirmation shows who has signed.
   until you click that button.
 - **A step seems stuck.** Check the terminal: `mc play` moves on when the gate
   records the matching event and prints `Step N complete`. Make sure you are
-  looking at **Pull requests** → **Needs release**, not another list. The
+  looking at **Pull requests** → **Needs a decision**, not another list. The
   terminal's numbered "Next steps" block does not follow the 12 demo steps.
 - **`UI is not built; run make play (or make build)`.** Build the UI and
   binary with `make play` (or `make build`).
@@ -463,8 +463,8 @@ but say them plainly if someone asks.
   works until it is used or expires.
 - **There are no Slack or email alerts yet,** except a mirror-lag webhook for
   the optional event-log mirror.
-- **Closed pull requests stay in "Needs release".** The gate doesn't record
-  when a pull request is closed.
+- **Closed pull requests may still be listed.** The gate doesn't record when a
+  pull request is closed, so the list says so.
 - **A release that is no longer honoured can still show "Released" while
   GitHub holds the PR.** A new push, base change or policy change starts a
   fresh check (a policy change can take up to about a minute); until it

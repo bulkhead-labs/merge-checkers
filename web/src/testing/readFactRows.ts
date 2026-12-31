@@ -22,6 +22,7 @@ import type {
 import { firstInstallPolicy } from "../policy/setup";
 import { beginAnswer } from "./addKeyFacts";
 import { PERSON_ID } from "./gate";
+import { prSummary } from "./prSummary";
 import { ProblemAnswer, type ReadFacts, type ReadFactsCase, type ReadFactsRow } from "./readFacts";
 
 /** The time the rows are written for; tests fix the clock to it. */
@@ -93,7 +94,7 @@ function key(id: string, person: PersonEntry, change: Partial<CredentialSummary>
   };
 }
 
-export const HELD_PR: PRSummary = {
+export const HELD_PR: PRSummary = prSummary({
   owner: "acme",
   repo: "app",
   number: 7,
@@ -114,7 +115,7 @@ export const HELD_PR: PRSummary = {
     recorded_seq: 15,
     verdicts: [{ check: "ci-workflow-edits", kind: "deny" }],
   },
-};
+});
 
 const HELD_DECISION: Decision = {
   denies: { state: "none", needed: 0, people: 0, items: [] },
@@ -286,7 +287,34 @@ export const DENIED: DenyView = {
   people: 1,
   items: [{ ...DENY, head_sha: HEAD, overruled: false }],
 };
-const DENIED_PR: PRSummary = { ...HELD_PR, decision: { ...HELD_PR.decision, deny_state: "stops" } };
+const DENIED_PR: PRSummary = prSummary({
+  ...HELD_PR,
+  decision: { ...HELD_PR.decision, deny_state: "stops" },
+  denied_by: { people: [BOB], needed: 1, reason: "It logs the token." },
+});
+const PASSED_PR: PRSummary = prSummary({
+  number: 8,
+  title: "Docs edit",
+  passes: true,
+  decision: {
+    status: "approved",
+    decision_id: "8".repeat(64),
+    opened_seq: 11,
+    verdicts: [{ check: "docs", kind: "pass" }],
+  },
+});
+const RELEASED_PR: PRSummary = prSummary({
+  number: 9,
+  title: "Released edit",
+  passes: true,
+  released_by: [BOB],
+  decision: {
+    status: "held",
+    decision_id: "9".repeat(64),
+    opened_seq: 10,
+    verdicts: [{ check: "docs", kind: "pass" }],
+  },
+});
 const DENIED_DETAIL: PRDetail = {
   ...DETAIL,
   denies: DENIED,
@@ -358,7 +386,7 @@ const feed: ReadFacts = {
   refresh: { none: "the feed retries by itself; Refresh reads the page's own data" },
 };
 
-/** The rules, on the two lists. */
+/** The rules, on the list and on Home. */
 const listRules: ReadFacts = {
   answer: policyView(),
   needs: [],
@@ -366,14 +394,15 @@ const listRules: ReadFacts = {
 };
 
 /** A held pull request's row, which stays beside the error or without the rules. */
-const HELD_ROW = ["Edit CI", "app #7", "held", "Rule ci-workflow-edits objected.", "Review and release"];
-const DENIED_ROW = [
-  "Edit CI", "app #7", "denied",
-  "Denied by a person. Needs a release that overrules it.", "Review and release",
-];
+const HELD_ROW = ["Edit CI", "app #7", "Held", "Rule ci-workflow-edits found a problem.", "Review"];
+const HELD_SENTENCE = "Rule ci-workflow-edits found a problem.";
+const HELD_ROW_WITHOUT_RULES = "Check ci-workflow-edits found a problem.";
+const DENIED_WORD = "Denied by ben: “It logs the token.”";
+const DENIED_ROW_WITHOUT_NAMES = "Denied by 1 person: “It logs the token.”";
+const RELEASED_ROW = ["Released edit", "app #9", "Released", "Released by ben."];
 const CLOSED_NOTE =
-  "The gate doesn't record when a pull request is closed, so closed ones can stay here.";
-const NO_HOLDS = "Nothing needs a release.";
+  "The gate can't tell yet when a pull request was closed on GitHub, so a closed one may still be listed.";
+const NO_NEEDS = "Nothing needs a decision.";
 const NO_PRS = "No pull requests with a decision yet.";
 
 const PR_EMPTY = ["No check objected.", "No checks passed yet.", "History (0)"];
@@ -392,8 +421,8 @@ const ALL_DONE = "5 of 5 done.";
 const TWO_LEFT = ["3 of 5 done.", "Connect a repo to check this"];
 /** The hint comes from its own read, and names the row it belongs to. */
 const CAN_RELEASE = "You can release it.";
-const ONE_HELD = "1 pull request needs a release";
-const COUNTS = "1 pull request needs a release, 1 change needs approval";
+const ONE_HELD = "1 pull request needs a decision";
+const COUNTS = "1 pull request needs a decision, 1 change needs approval";
 
 const NO_APPROVALS = "No approvals recorded yet.";
 const NOBODY_YET = "0 / 1 people approved";
@@ -593,7 +622,7 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
           "/policy": {
             answer: policyView(),
             needs: [ALL_DONE, "Healthy"],
-            stands: [CAN_RELEASE, "Rule ci-workflow-edits objected."],
+            stands: [CAN_RELEASE, HELD_SENTENCE],
           },
           "/people": { answer: list(ALICE, BEN), needs: [], stands: [ALL_DONE, "Healthy", CAN_RELEASE] },
           "/keys": {
@@ -617,42 +646,36 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
         },
       },
       {
-        name: "denied",
+        name: "denied row leaves Home",
         reads: {
           [HELD_URL]: {
             answer: list(DENIED_PR),
-            needs: [],
-            stands: [ALL_DONE, "Healthy", ONE_HELD, ...DENIED_ROW, CAN_RELEASE, NO_ACTIVITY],
+            needs: [NOTHING_NEEDS_YOU],
+            stands: [ALL_DONE, "Healthy", NO_ACTIVITY, "See all"],
           },
           [CHANGES_URL]: {
             answer: list(),
-            needs: [],
-            stands: [ALL_DONE, "Healthy", CAN_RELEASE, NO_ACTIVITY],
+            needs: [NOTHING_NEEDS_YOU],
+            stands: [ALL_DONE, "Healthy", NO_ACTIVITY],
           },
-          "/policy": { answer: policyView(), needs: [ALL_DONE, "Healthy"], stands: [CAN_RELEASE, NO_ACTIVITY] },
+          "/policy": { answer: policyView(), needs: [ALL_DONE, "Healthy"], stands: [NOTHING_NEEDS_YOU, NO_ACTIVITY] },
           "/people": {
             answer: list(ALICE, BEN),
             needs: [],
-            stands: [ALL_DONE, "Healthy", CAN_RELEASE, NO_ACTIVITY],
+            stands: [ALL_DONE, "Healthy", NOTHING_NEEDS_YOU, NO_ACTIVITY],
           },
           "/keys": {
             answer: list(key("KeyOne", ALICE), key("KeyTwo", ALICE), key("KeyBen", BEN)),
             needs: [],
-            stands: [ALL_DONE, "Healthy", CAN_RELEASE, NO_ACTIVITY],
+            stands: [ALL_DONE, "Healthy", NOTHING_NEEDS_YOU, NO_ACTIVITY],
           },
           "/events": {
             answer: NO_EVENTS,
             needs: [NO_ACTIVITY, "Healthy"],
-            stands: [ALL_DONE, CAN_RELEASE],
+            stands: [ALL_DONE, NOTHING_NEEDS_YOU],
             warningStays: FEED_STOPPED,
           },
-          "/doctor": { answer: DOCTOR_OK, needs: [ALL_DONE, "Healthy"], stands: [CAN_RELEASE, NO_ACTIVITY] },
-          "/prs/acme/app/7/explain": {
-            answer: { ...EXPLAIN, denies: DENIED },
-            needs: [CAN_RELEASE],
-            stands: [ALL_DONE, "Healthy", NO_ACTIVITY],
-            quiet: "web-ui.md: a failed hint is dropped instead of keeping old advice",
-          },
+          "/doctor": { answer: DOCTOR_OK, needs: [ALL_DONE, "Healthy"], stands: [NOTHING_NEEDS_YOU, NO_ACTIVITY] },
         },
       },
       {
@@ -698,39 +721,8 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
       },
     ],
   },
-  holds: {
-    screen: "Needs release",
-    path: "/holds",
-    screenId: "holds",
-    cases: [
-      {
-        name: "empty",
-        reads: {
-          "/prs": { answer: list(), needs: [NO_HOLDS] },
-          "/policy": { ...listRules, stands: [NO_HOLDS] },
-          "/events": feed,
-        },
-      },
-      {
-        name: "loaded",
-        reads: {
-          "/prs": { answer: list(HELD_PR), needs: [], stands: [...HELD_ROW, CLOSED_NOTE] },
-          "/policy": { ...listRules, stands: [...HELD_ROW, CLOSED_NOTE] },
-          "/events": feed,
-        },
-      },
-      {
-        name: "denied",
-        reads: {
-          "/prs": { answer: list(DENIED_PR), needs: [], stands: [...DENIED_ROW, CLOSED_NOTE] },
-          "/policy": { ...listRules, stands: [...DENIED_ROW, CLOSED_NOTE] },
-          "/events": feed,
-        },
-      },
-    ],
-  },
   prs: {
-    screen: "All PRs",
+    screen: "Pull requests",
     path: "/prs",
     screenId: "prs",
     cases: [
@@ -738,23 +730,79 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
         name: "empty",
         reads: {
           "/prs": { answer: list(), needs: [NO_PRS] },
-          "/policy": { ...listRules, stands: [NO_PRS] },
+          "/prs?status=needs_release": { answer: list(), needs: [NO_PRS] },
+          "/policy": { ...listRules, stands: [] },
+          "/people": { ...names, answer: list(ALICE, BEN) },
           "/events": feed,
         },
       },
       {
         name: "loaded",
         reads: {
-          "/prs": { answer: list(HELD_PR), needs: [], stands: HELD_ROW },
-          "/policy": { ...listRules, stands: HELD_ROW },
+          "/prs": {
+            answer: list(HELD_PR, PASSED_PR, RELEASED_PR),
+            needs: [],
+            stands: [
+              "Needs a decision",
+              ...HELD_ROW,
+              "Docs edit",
+              "app #8",
+              "Passed",
+              "Every check passed.",
+              ...RELEASED_ROW,
+              "Decided",
+              CLOSED_NOTE,
+            ],
+          },
+          "/prs?status=needs_release": {
+            answer: list(HELD_PR),
+            needs: [],
+            stands: [
+              "Needs a decision",
+              ...HELD_ROW,
+              "Docs edit",
+              "app #8",
+              "Passed",
+              "Every check passed.",
+              ...RELEASED_ROW,
+              "Decided",
+              CLOSED_NOTE,
+            ],
+          },
+          "/policy": {
+            ...listRules,
+            stands: [HELD_SENTENCE],
+          },
+          "/people": {
+            ...names,
+            answer: list(ALICE, BEN),
+            stands: ["Released by ben."],
+          },
           "/events": feed,
         },
       },
       {
         name: "denied",
         reads: {
-          "/prs": { answer: list(DENIED_PR), needs: [], stands: DENIED_ROW },
-          "/policy": { ...listRules, stands: DENIED_ROW },
+          "/prs": {
+            answer: list(DENIED_PR),
+            needs: [NO_NEEDS],
+            stands: ["Needs a decision", "Edit CI", "app #7", "Denied", DENIED_WORD, "Decided", CLOSED_NOTE],
+          },
+          "/prs?status=needs_release": {
+            answer: list(),
+            needs: [NO_NEEDS],
+            stands: ["Needs a decision", "Edit CI", "app #7", "Denied", DENIED_WORD, "Decided", CLOSED_NOTE],
+          },
+          "/policy": {
+            ...listRules,
+            stands: [],
+          },
+          "/people": {
+            ...names,
+            answer: list(ALICE, BEN),
+            stands: [DENIED_WORD],
+          },
           "/events": feed,
         },
       },

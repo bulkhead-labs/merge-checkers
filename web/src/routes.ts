@@ -8,7 +8,6 @@ export type AppRoute =
   | { kind: "people" }
   | { kind: "keys" }
   | { kind: "prs" }
-  | { kind: "holds" }
   | { kind: "policy" }
   | { kind: "policy-edit" }
   | { kind: "posture" }
@@ -61,9 +60,8 @@ export function parseRoute(pathname: string): AppRoute {
       case "keys":
         return { kind: "keys" };
       case "prs":
-        return { kind: "prs" };
       case "holds":
-        return { kind: "holds" };
+        return { kind: "prs" };
       case "policy":
         return { kind: "policy" };
       case "posture":
@@ -113,7 +111,6 @@ export function isProtectedRoute(route: AppRoute): boolean {
     case "people":
     case "keys":
     case "prs":
-    case "holds":
     case "policy":
     case "policy-edit":
     case "posture":

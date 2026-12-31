@@ -87,6 +87,15 @@ function answerTo(path: string, gate: Gate): unknown {
     recorded_seq: 2,
   };
   const listed = { ...summary, deny_state: denies.state, verdicts: [] };
+  const denyPeople = [...new Set(gate.denies.map((deny) => deny.person_id))].sort();
+  const denied_by =
+    gate.denies.length === 0
+      ? null
+      : {
+          people: denyPeople,
+          needed: 1,
+          reason: gate.denies.length === 1 ? gate.denies[0]!.reason : null,
+        };
   switch (path) {
     case "/v1/session":
       return {
@@ -107,7 +116,17 @@ function answerTo(path: string, gate: Gate): unknown {
     case "/v1/prs":
       return {
         items: [
-          { owner: "acme", repo: "app", number: 7, title: "Edit CI", passes: false, decision: listed },
+          {
+            owner: "acme",
+            repo: "app",
+            number: 7,
+            title: "Edit CI",
+            passes: false,
+            outdated_by: null,
+            released_by: null,
+            denied_by,
+            decision: listed,
+          },
         ],
         next_cursor: null,
       };
@@ -304,8 +323,6 @@ test("S-386-9 denied pull requests by keyboard, on a phone and in both themes", 
           await page.emulateMedia({ colorScheme });
 
           for (const [path, id] of [
-            ["/", "overview"],
-            ["/holds", "holds"],
             ["/prs", "prs"],
             [PATH, "pr-detail"],
             [`/release-requests/${REQUEST}`, "release-request"],

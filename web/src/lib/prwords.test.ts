@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
-import type { PRSummary, PolicyView } from "../api/client";
+import type { PolicyView, PRSummary } from "../api/client";
+import { plain } from "./decisionbox";
+import { classifyRow } from "./prlist";
 import {
   policyKinds,
-  rowBadgeStatus,
   rowHasAIObjection,
-  rowNeedsRelease,
   rowReason,
   rowTitle,
 } from "./prwords";
+import { prSummary } from "../testing/prSummary";
 
 const PERSON = "per_" + "a".repeat(32);
 
@@ -36,26 +37,13 @@ function policy(overrides: Partial<PolicyView> = {}): PolicyView {
   };
 }
 
-function item(overrides: Partial<PRSummary> = {}): PRSummary {
-  return {
-    owner: "acme",
-    repo: "app",
+function item(overrides: Parameters<typeof prSummary>[0] = {}): PRSummary {
+  return prSummary({
     number: 2,
     title: "Edit workflow",
     passes: false,
     decision: {
-      deny_state: "none",
-      decision_id: "d".repeat(64),
-      head_sha: "1".repeat(40),
-      base_sha: "2".repeat(40),
-      base_ref: "main",
       policy_hash: "p".repeat(64),
-      class: "privileged",
-      status: "held",
-      complete: true,
-      valid: true,
-      opened_seq: 1,
-      recorded_seq: 2,
       verdicts: [
         { check: "cu-workflow-edits", kind: "pass" },
         { check: "ci-workflow-edits", kind: "deny" },
@@ -63,15 +51,17 @@ function item(overrides: Partial<PRSummary> = {}): PRSummary {
       ],
     },
     ...overrides,
-  };
+  });
 }
 
+const reason = (row: PRSummary, kinds = policyKinds(policy()), names: Record<string, string> | null = null) => plain(rowReason(row, kinds, names));
+
 describe("S-258-1 list row words", () => {
-  it("orders AI objections before rules when the policy hash matches", () => {
+  it("orders AI findings before rules when the policy hash matches", () => {
     const kinds = policyKinds(policy());
     const row = item();
-    expect(rowReason(row, kinds)).toBe(
-      "AI check `first-check` objected. Rule `ci-workflow-edits` objected.",
+    expect(reason(row, kinds)).toBe(
+      "AI check `first-check` found a problem. Rule `ci-workflow-edits` found a problem.",
     );
     expect(rowHasAIObjection(row, kinds)).toBe(true);
   });
@@ -79,13 +69,13 @@ describe("S-258-1 list row words", () => {
   it("uses plain Check when the policy hash differs, and Rule only on a match", () => {
     const kinds = policyKinds(policy());
     const row = item();
-    const other = { ...row, decision: { ...row.decision, policy_hash: "q".repeat(64) } };
-    expect(rowReason(other, kinds)).toBe(
-      "Check `ci-workflow-edits` objected. Check `first-check` objected.",
+    const other = item({ decision: { ...row.decision, policy_hash: "q".repeat(64) } });
+    expect(reason(other, kinds)).toBe(
+      "Check `ci-workflow-edits` found a problem. Check `first-check` found a problem.",
     );
     expect(rowHasAIObjection(other, kinds)).toBe(false);
-    expect(rowReason(row, null)).toBe(
-      "Check `ci-workflow-edits` objected. Check `first-check` objected.",
+    expect(plain(rowReason(row, null))).toBe(
+      "Check `ci-workflow-edits` found a problem. Check `first-check` found a problem.",
     );
     expect(rowHasAIObjection(row, null)).toBe(false);
   });
@@ -103,57 +93,62 @@ describe("S-258-1 list row words", () => {
         ],
       },
     });
-    expect(rowReason(four, kinds)).toBe(
-      "AI check `first-check` objected. Rule `ci-workflow-edits` wasn't sure. Rule `extra-rule` couldn't finish. and 1 more.",
+    expect(reason(four, kinds)).toBe(
+      "AI check `first-check` found a problem. Rule `ci-workflow-edits` wasn't sure. Rule `extra-rule` couldn't finish. and 1 more.",
     );
   });
 
-  it("explains pending, approved, deciding and released rows without objection", () => {
+  it("explains passed, deciding, released and unknown rows", () => {
     const row = item();
     expect(
-      rowReason({
-        ...row,
-        decision: { ...row.decision, verdicts: [{ check: "first-check", kind: "pass" }] },
-      }),
-    ).toBe("Not enough checks approved it.");
+      reason(
+        item({
+          passes: true,
+          decision: { ...row.decision, status: "approved", verdicts: [] },
+        }),
+      ),
+    ).toBe("Passed.");
     expect(
-      rowReason({
-        ...row,
-        passes: true,
-        decision: { ...row.decision, status: "approved", verdicts: [] },
-      }),
-    ).toBe("Passed its checks.");
+      reason(item({ passes: true, decision: { ...row.decision, status: "approved", verdicts: [{ check: "a", kind: "pass" }] } })),
+    ).toBe("Every check passed.");
     expect(
-      rowReason({
-        ...row,
-        passes: null,
-        decision: { ...row.decision, status: "deciding", recorded_seq: null, verdicts: [] },
-      }),
+      reason(item({ passes: true, decision: { ...row.decision, status: "approved" } })),
+    ).toBe("Passed, but not every check did. AI check `first-check` found a problem. Rule `ci-workflow-edits` found a problem.");
+    expect(
+      reason(
+        item({
+          passes: null,
+          decision: { ...row.decision, status: "deciding", recorded_seq: null, verdicts: [] },
+        }),
+      ),
     ).toBe("Checks are still running.");
-    expect(rowReason({ ...row, passes: true, decision: { ...row.decision, status: "held" } })).toBe(
-      "Released with a key.",
-    );
+    expect(
+      reason(
+        item({ passes: true, decision: { ...row.decision, status: "held" }, released_by: [PERSON] }),
+        policyKinds(policy()),
+        {},
+      ),
+    ).toBe("Released by Unknown person (per_aaaa…).");
+    expect(classifyRow(item({ passes: true, decision: { ...row.decision, status: "held" } })).badge).toBe("released");
   });
 
-  it("marks releases: needs release, released badge, no release when approved or deciding", () => {
+  it("places rows by the state table", () => {
     const held = item();
-    expect(rowNeedsRelease(held)).toBe(true);
-    expect(rowBadgeStatus(held)).toBe("held");
+    expect(classifyRow(held)).toMatchObject({ part: "needs", badge: "held", incomplete: false });
     const released = item({ passes: true });
-    expect(rowNeedsRelease(released)).toBe(false);
-    expect(rowBadgeStatus(released)).toBe("released");
+    expect(classifyRow(released)).toMatchObject({ part: "decided", badge: "released" });
     const deciding = item({
       passes: null,
       decision: { ...held.decision, status: "deciding", recorded_seq: null },
     });
-    expect(rowNeedsRelease(deciding)).toBe(false);
-    expect(rowBadgeStatus(deciding)).toBe("deciding");
+    expect(classifyRow(deciding)).toMatchObject({ part: "waiting", badge: "checking" });
     const approved = item({
       passes: true,
       decision: { ...held.decision, status: "approved" },
     });
-    expect(rowNeedsRelease(approved)).toBe(false);
-    expect(rowBadgeStatus(approved)).toBe("approved");
+    expect(classifyRow(approved)).toMatchObject({ part: "decided", badge: "approved" });
+    const outdated = item({ outdated_by: "rules" });
+    expect(classifyRow(outdated)).toMatchObject({ part: "waiting", badge: "held" });
   });
 
   it("falls back to a plain title only for a null or empty title", () => {

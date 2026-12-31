@@ -652,36 +652,40 @@ describe("S-259-11b Needs you rules", () => {
         held: { count: 2, more: false },
         changes: { count: 1, more: false },
       }),
-    ).toBe("2 pull requests need a release, 1 change needs approval");
+    ).toBe("2 pull requests need a decision, 1 change needs approval");
     expect(
       needsYouCountLine({ held: { count: 1, more: false }, changes: { count: 2, more: false } }),
-    ).toBe("1 pull request needs a release, 2 changes need approval");
+    ).toBe("1 pull request needs a decision, 2 changes need approval");
     expect(
       needsYouCountLine({ held: { count: 100, more: false }, changes: { count: 0, more: false } }),
-    ).toBe("100 pull requests need a release");
+    ).toBe("100 pull requests need a decision");
     expect(
       needsYouCountLine({ held: { count: 100, more: true }, changes: { count: 100, more: true } }),
-    ).toBe("100+ pull requests need a release, 100+ changes need approval");
+    ).toBe("100+ pull requests need a decision, 100+ changes need approval");
     expect(needsYouCountLine({ held: { count: 0, more: false }, changes: null })).toBeNull();
   });
 
-  it("says nothing needs you only when both lists answered, are not failed and are empty", () => {
+  it("says nothing needs you only when both lists answered, are not failed, stale or incomplete and are empty", () => {
     const empty = { count: 0, more: false };
+    const base = { heldFailed: false, changesFailed: false, heldStale: false, heldIncomplete: false };
+    expect(needsYouNothing({ held: empty, changes: empty, ...base })).toBe(true);
     expect(
-      needsYouNothing({ held: empty, changes: empty, heldFailed: false, changesFailed: false }),
-    ).toBe(true);
-    expect(
-      needsYouNothing({ held: empty, changes: empty, heldFailed: true, changesFailed: false }),
+      needsYouNothing({ held: empty, changes: empty, ...base, heldFailed: true }),
     ).toBe(false);
     expect(
-      needsYouNothing({ held: empty, changes: null, heldFailed: false, changesFailed: true }),
+      needsYouNothing({ held: empty, changes: null, ...base, changesFailed: true }),
+    ).toBe(false);
+    expect(
+      needsYouNothing({ held: empty, changes: empty, ...base, heldStale: true }),
+    ).toBe(false);
+    expect(
+      needsYouNothing({ held: empty, changes: empty, ...base, heldIncomplete: true }),
     ).toBe(false);
     expect(
       needsYouNothing({
         held: { count: 1, more: false },
         changes: empty,
-        heldFailed: false,
-        changesFailed: false,
+        ...base,
       }),
     ).toBe(false);
   });

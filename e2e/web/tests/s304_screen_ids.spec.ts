@@ -106,10 +106,10 @@ test("S-304-1 S-304-3 S-304-4 screen test ids appear only once a screen has load
     await test.step("S-304-1 a first load shows only the loading id, then the screen id, and keeps it off on a 500", async () => {
       await expectHeldThenLoadedThenFailed(
         page,
-        "/holds",
-        (url) => url.pathname === "/v1/prs" && url.searchParams.get("status") === "needs_release",
-        "holds",
-        "holds-loading",
+        "/prs",
+        (url) => url.pathname === "/v1/prs",
+        "prs",
+        "prs-loading",
       );
       await expectHeldThenLoadedThenFailed(
         page,
@@ -127,16 +127,16 @@ test("S-304-1 S-304-3 S-304-4 screen test ids appear only once a screen has load
       );
     });
 
-    await test.step("S-304-3 a failed Refresh or live refetch keeps holds, its rows and shows the error", async () => {
+    await test.step("S-304-3 a failed Refresh or live refetch keeps the pull requests, its rows and shows the error", async () => {
       const matchesPRs = (url: URL) => url.pathname === "/v1/prs";
-      await page.goto(appOrigin() + "/holds", { waitUntil: "domcontentloaded" });
-      await expect(page.getByTestId("holds")).toBeVisible({ timeout: 15_000 });
-      await expect(page.getByTestId("holds-table")).toContainText(`#${held.pr}`, {
+      await page.goto(appOrigin() + "/prs", { waitUntil: "domcontentloaded" });
+      await expect(page.getByTestId("prs")).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId("prs-needs")).toContainText(`#${held.pr}`, {
         timeout: 15_000,
       });
       await expectScreenFits(page, {
-        screen: "holds",
-        loaded: page.getByTestId("holds"),
+        screen: "pull requests",
+        loaded: page.getByTestId("prs"),
       });
 
       const failHandler = async (route: Route) => {
@@ -146,9 +146,9 @@ test("S-304-1 S-304-3 S-304-4 screen test ids appear only once a screen has load
       try {
         await page.getByRole("button", { name: "Refresh" }).click();
         await expect(page.getByTestId("error-banner")).toBeVisible({ timeout: 15_000 });
-        await expect(page.getByTestId("holds")).toBeVisible();
-        await expect(page.getByTestId("holds-table")).toContainText(`#${held.pr}`);
-        await expect(page.getByTestId("holds-table")).toContainText("Held PR for S-304");
+        await expect(page.getByTestId("prs")).toBeVisible();
+        await expect(page.getByTestId("prs-needs")).toContainText(`#${held.pr}`);
+        await expect(page.getByTestId("prs-needs")).toContainText("Held PR for S-304");
       } finally {
         await page.unrouteAll({ behavior: "wait" });
       }
@@ -166,11 +166,11 @@ test("S-304-1 S-304-3 S-304-4 screen test ids appear only once a screen has load
         author: "carol",
       });
       expect(live.pr).toBe(held.pr + 1);
-      await expect(page.getByTestId("holds")).toBeVisible();
-      await expect(page.getByTestId("holds-table")).toContainText(`#${live.pr}`, {
+      await expect(page.getByTestId("prs")).toBeVisible();
+      await expect(page.getByTestId("prs-needs")).toContainText(`#${live.pr}`, {
         timeout: 20_000,
       });
-      await expect(page.getByTestId("holds-table")).toContainText("Live PR for S-304");
+      await expect(page.getByTestId("prs-needs")).toContainText("Live PR for S-304");
     });
 
     await test.step("S-304-4 waiting only for the screen id is enough for one-shot reads", async () => {

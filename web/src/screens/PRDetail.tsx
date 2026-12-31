@@ -85,7 +85,7 @@ import {
   type ReleaseLine,
 } from "../lib/releasewords";
 import { screenTestId, TEST_IDS } from "../testids";
-import { shortSha } from "./Holds";
+import { shortSha } from "../lib/prpaths";
 
 export function formatCostMicros(micros: number): string {
   if (!Number.isFinite(micros) || micros < 0) {

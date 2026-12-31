@@ -56,7 +56,6 @@ const sections = (testId: string = TEST_IDS.technicalDetails) =>
 /** The item each page marks as the current one. */
 const CURRENT: Record<string, string> = {
   home: "Home",
-  holds: "Pull requests",
   prs: "Pull requests",
   pr: "Pull requests",
   "release-request": "Pull requests",
@@ -80,7 +79,7 @@ describe("S-363-1 the menu on every signed-in page", () => {
     const nav = byTestId(gate.page, TEST_IDS.appNav)!;
     expect(links(nav).map((el) => [name(el), el.getAttribute("href")])).toEqual([
       ["Home", "/"],
-      ["Pull requests", "/holds"],
+      ["Pull requests", "/prs"],
       ["Rules", "/policy"],
       ["People", "/people"],
       ["Status", "/posture"],
@@ -280,7 +279,7 @@ describe("S-363-2 what a person signs stays in view", () => {
 describe("S-363-3 links that worked still work", () => {
   it.each([
     ["/", "home"],
-    ["/holds", "holds"],
+    ["/holds", "prs"],
     ["/prs", "prs"],
     ["/prs/acme/app/12", "pr"],
     ["/people", "people"],

@@ -3,9 +3,11 @@ import type {
   PRSummary,
   PolicyView,
 } from "../api/client";
-import { rowDenyState } from "./denywords";
+import type { Sentence } from "./decisionbox";
 import type { MatchedContent } from "./prcontent";
+import { classifyRow } from "./prlist";
 import { checksState, isDenied, showsReleased, type Known } from "./releasefacts";
+import { textHasHiddenCharacters } from "./text";
 
 /** How many non-passing check phrases a list row shows before "and N more". */
 export const ROW_REASON_LIMIT = 3;
@@ -44,79 +46,6 @@ export function rowPolicyKinds(
   return policy.policyHash === item.decision.policy_hash ? policy : null;
 }
 
-export function rowIsReleased(item: PRSummary): boolean {
-  const denied = rowDenyState(item);
-  if (denied === "stops" || denied === "overruled") {
-    return denied === "overruled";
-  }
-  const status = item.decision?.status;
-  return (status === "held" || status === "pending") && item.passes === true;
-}
-
-/** True while the row's checks have no recorded outcome. */
-function rowIsDeciding({ decision, passes }: PRSummary): boolean {
-  return (
-    decision?.status === "deciding" ||
-    passes === null ||
-    passes === undefined ||
-    decision?.recorded_seq === null
-  );
-}
-
-export function rowNeedsRelease(item: PRSummary): boolean {
-  const denied = rowDenyState(item);
-  if (denied === "stops") {
-    return !rowIsDeciding(item) && item.decision.complete && item.decision.valid;
-  }
-  if (denied === "overruled") {
-    return false;
-  }
-  const status = item.decision?.status;
-  return (status === "held" || status === "pending") && item.passes !== true;
-}
-
-export function rowBadgeStatus(item: PRSummary): string {
-  if (rowDenyState(item) === "stops") {
-    return "denied";
-  }
-  if (rowIsReleased(item)) {
-    return "released";
-  }
-  const status = item.decision?.status;
-  if (status === "deciding" || item.decision?.recorded_seq === null) {
-    return "deciding";
-  }
-  return status ? status : "unknown";
-}
-
-function checkPrefix(check: string, kind: CheckKind | null): string {
-  if (kind === "ai") {
-    return `AI check \`${check}\``;
-  }
-  if (kind === "rule") {
-    return `Rule \`${check}\``;
-  }
-  return `Check \`${check}\``;
-}
-
-function verdictPhrase(
-  check: string,
-  kind: string,
-  checkKind: CheckKind | null,
-): string | null {
-  const prefix = checkPrefix(check, checkKind);
-  switch (kind) {
-    case "deny":
-      return `${prefix} objected.`;
-    case "grey":
-      return `${prefix} wasn't sure.`;
-    case "error":
-      return `${prefix} couldn't finish.`;
-    default:
-      return null;
-  }
-}
-
 export function rowHasAIObjection(
   item: PRSummary,
   policy: PolicyKinds | null | undefined,
@@ -129,64 +58,214 @@ export function rowHasAIObjection(
   return verdicts.some((verdict) => verdict.kind === "deny" && scoped.kinds[verdict.check] === "ai");
 }
 
-/** One plain-language reason sentence (or list of sentences) for a list row. */
-export function rowReason(item: PRSummary, policy?: PolicyKinds | null): string {
-  switch (rowDenyState(item)) {
-    case "stops":
-      return `Denied by a person. ${
-        rowIsDeciding(item)
-          ? "Checks are still running."
-          : rowNeedsRelease(item)
-            ? "Needs a release that overrules it."
-            : "This decision is incomplete."
-      }`;
-    case "overruled":
-      return "Released with a key, overruling a deny.";
-    case "below":
-      return `${checksReason(item, policy)} Denied, but not by enough people to stop it.`;
+function checkPrefix(check: string, kind: CheckKind | null): string {
+  if (kind === "ai") {
+    return `AI check \`${check}\``;
+  }
+  if (kind === "rule") {
+    return `Rule \`${check}\``;
+  }
+  return `Check \`${check}\``;
+}
+
+function verdictPhrase(check: string, kind: string, checkKind: CheckKind | null): string | null {
+  const prefix = checkPrefix(check, checkKind);
+  switch (kind) {
+    case "deny":
+      return `${prefix} found a problem.`;
+    case "grey":
+      return `${prefix} wasn't sure.`;
+    case "error":
+      return `${prefix} couldn't finish.`;
     default:
-      return checksReason(item, policy);
+      return null;
   }
 }
 
-/** The reason without any deny: what the checks said, or that it was released. */
-function checksReason(item: PRSummary, policy?: PolicyKinds | null): string {
-  const decision = item.decision;
-  const status = decision?.status;
-  if (rowIsReleased(item)) {
-    return "Released with a key.";
-  }
-  if (rowIsDeciding(item)) {
-    return "Checks are still running.";
-  }
-  if (status === "approved" || item.passes === true) {
-    return "Passed its checks.";
-  }
+/** What the checks that didn't pass said, AI checks first, three at most. */
+function checkPhrases(item: PRSummary, policy?: PolicyKinds | null): Sentence {
   const scoped = rowPolicyKinds(item, policy);
-  const verdicts = Array.isArray(decision?.verdicts) ? decision.verdicts : [];
-  const phrases: Array<{ phrase: string; order: number }> = [];
-  for (const verdict of verdicts) {
+  const verdicts = Array.isArray(item.decision?.verdicts) ? item.decision.verdicts : [];
+  const phrases: Array<{ phrase: string; order: number; index: number }> = [];
+  verdicts.forEach((verdict, index) => {
     if (!verdict || typeof verdict.check !== "string") {
-      continue;
+      return;
     }
     const kind = scoped ? (scoped.kinds[verdict.check] ?? null) : null;
     const phrase = verdictPhrase(verdict.check, verdict.kind, kind);
     if (phrase) {
-      phrases.push({ phrase, order: kind === "ai" ? 0 : 1 });
+      phrases.push({ phrase, order: kind === "ai" ? 0 : 1, index });
     }
-  }
+  });
   if (phrases.length === 0) {
-    return "Not enough checks approved it.";
+    return [];
   }
   const ordered = phrases
-    .map((entry, index) => ({ ...entry, index }))
     .sort((a, b) => a.order - b.order || a.index - b.index)
     .map((entry) => entry.phrase);
   const shown = ordered.slice(0, ROW_REASON_LIMIT);
   if (ordered.length > ROW_REASON_LIMIT) {
     shown.push(`and ${ordered.length - ROW_REASON_LIMIT} more.`);
   }
-  return shown.join(" ");
+  return [shown.join(" ")];
+}
+
+/** Joins pieces inside one sentence, with nothing added between them. */
+function concat(...pieces: Array<Sentence | string | null | undefined>): Sentence {
+  const out: Sentence = [];
+  for (const piece of pieces) {
+    if (piece === null || piece === undefined) {
+      continue;
+    }
+    const words: Sentence = typeof piece === "string" ? (piece === "" ? [] : [piece]) : piece;
+    out.push(...words);
+  }
+  return out;
+}
+
+/** Joins whole sentences with one space between them. */
+function sentence(...pieces: Array<Sentence | string | null | undefined>): Sentence {
+  const out: Sentence = [];
+  for (const piece of pieces) {
+    const words = concat(piece);
+    if (words.length === 0) {
+      continue;
+    }
+    if (out.length > 0) {
+      out.push(" ");
+    }
+    out.push(...words);
+  }
+  return out;
+}
+
+/** Person names as untrusted text, sorted as the API gave them; a count until names load. */
+function namesSentence(ids: readonly string[], names: Record<string, string> | null | undefined): Sentence {
+  if (ids.length === 0) {
+    return [];
+  }
+  if (names === null || names === undefined) {
+    return [peopleLine(ids, null)];
+  }
+  const labels = ids.map((id) => personName(id, names));
+  const out: Sentence = [];
+  labels.forEach((label, index) => {
+    if (index > 0) {
+      out.push(index === labels.length - 1 ? " and " : ", ");
+    }
+    out.push({ untrusted: label });
+  });
+  return out;
+}
+
+function unabbreviated(sentenceWords: Sentence, text: string): Sentence {
+  return sentenceWords.length > 0 ? sentenceWords : [text];
+}
+
+/**
+ * One plain-language reason sentence for a list row, in pieces. Names and deny
+ * reasons are untrusted text, drawn through Words.tsx.
+ */
+export function rowReason(
+  item: PRSummary,
+  policy?: PolicyKinds | null,
+  names?: Record<string, string> | null,
+): Sentence {
+  const cls = classifyRow(item);
+  if (cls.kind === "incomplete" || !item.decision) {
+    return ["The gate's answer for this one is incomplete. Open it to see more."];
+  }
+  const decision = item.decision;
+  const denied = item.denied_by;
+  let base: Sentence;
+  switch (cls.kind) {
+    case "outdated_pr": {
+      const before =
+        decision.deny_state === "stops" && denied
+          ? concat("The version before was denied by ", namesSentence(denied.people, names), ".")
+          : [];
+      base = sentence("It changed after the last decision. Wait for the new checks.", before);
+      break;
+    }
+    case "denied": {
+      if (!denied) {
+        base = ["The gate's answer for this one is incomplete. Open it to see more."];
+        break;
+      }
+      if (denied.reason !== null) {
+        const person = denied.people[0] ?? "";
+        const who: Sentence =
+          names === null || names === undefined
+            ? [peopleLine([person], null)]
+            : [{ untrusted: personName(person, names) }];
+        if (textHasHiddenCharacters(denied.reason)) {
+          base = concat("Denied by ", who, ". Open it to read the reason.");
+        } else {
+          base = concat("Denied by ", who, ": \u201c", [{ untrusted: denied.reason }], "\u201d");
+        }
+      } else {
+        base = concat("Denied by ", namesSentence(denied.people, names), ".");
+      }
+      break;
+    }
+    case "overruled":
+    case "released": {
+      const overrules = cls.kind === "overruled";
+      const ids = item.released_by ?? [];
+      if (ids.length > 0) {
+        base = concat(
+          "Released by ",
+          namesSentence(ids, names),
+          overrules ? ", overruling a deny." : ".",
+        );
+      } else {
+        base = [overrules ? "Released with a key, overruling a deny." : "Released with a key."];
+      }
+      break;
+    }
+    case "passed": {
+      const verdicts = decision.verdicts;
+      if (verdicts.length === 0) {
+        base = ["Passed."];
+      } else if (verdicts.every((verdict) => verdict.kind === "pass")) {
+        base = ["Every check passed."];
+      } else {
+        base = sentence("Passed, but not every check did.", checkPhrases(item, policy));
+      }
+      break;
+    }
+    case "checking":
+      base = sentence("Checks are still running.", checkPhrases(item, policy));
+      break;
+    case "outdated_rules":
+      base = sentence(
+        checkPhrases(item, policy),
+        "The rules have changed since. It has to be checked again first.",
+      );
+      break;
+    case "held": {
+      if (!decision.valid) {
+        base = ["The gate can't accept a release for this decision. Open it to see why."];
+      } else {
+        base = unabbreviated(
+          checkPhrases(item, policy),
+          "The checks can't pass this on their own.",
+        );
+      }
+      break;
+    }
+    default:
+      base = ["The gate's answer for this one is incomplete. Open it to see more."];
+  }
+  if (decision.deny_state === "below" && denied) {
+    const suffix = concat(
+      `${denied.people.length} of ${denied.needed} denies, by `,
+      namesSentence(denied.people, names),
+      ".",
+    );
+    return sentence(base, suffix);
+  }
+  return base;
 }
 
 /** Row title, or a safe fallback for a PR without recorded input. */
@@ -198,7 +277,7 @@ export function rowTitle(item: PRSummary): string {
 }
 
 export function rowReviewLabel(item: PRSummary): string {
-  return `Review and release ${item.repo} #${item.number}`;
+  return `Review ${item.repo} #${item.number}`;
 }
 
 /** A person's login, "(You)" for the session person, or a shortened unknown id. */

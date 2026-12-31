@@ -1,17 +1,16 @@
 import type { PRSummary } from "../api/client";
 import { TEST_IDS } from "../testids";
+import { classifyRow, PR_BADGE_LABELS } from "../lib/prlist";
 import {
-  rowBadgeStatus,
   rowHasAIObjection,
-  rowNeedsRelease,
   rowReason,
   rowReviewLabel,
   rowTitle,
   type PolicyKinds,
 } from "../lib/prwords";
-import { CodeText } from "./CodeText";
 import { Link } from "./Link";
 import { StatusBadge } from "./StatusBadge";
+import { Words } from "./Words";
 
 export interface PRRowHint {
   text: string;
@@ -22,18 +21,20 @@ export interface PRRowProps {
   item: PRSummary;
   href: string;
   policy?: PolicyKinds | null;
+  names?: Record<string, string> | null;
   /** Optional viewer hint, used by the Overview list; rows without one look as before. */
   hint?: PRRowHint | null;
 }
 
 /**
- * One list row, shared by /holds and /prs: title, state, reason in words, and
- * a "Review and release" link when the pull request needs a release.
+ * One list row, shared by the pull request list and Home: title, repo and
+ * number, badge, sentence, and Review when the row needs a decision.
  */
-export function PRRow({ item, href, policy = null, hint = null }: PRRowProps) {
+export function PRRow({ item, href, policy = null, names = null, hint = null }: PRRowProps) {
   const title = rowTitle(item);
-  const reason = rowReason(item, policy);
-  const needsRelease = rowNeedsRelease(item);
+  const cls = classifyRow(item);
+  const reason = rowReason(item, policy, names);
+  const needsDecision = cls.part === "needs";
   const reviewClass =
     rowHasAIObjection(item, policy) || (hint !== null && !hint.canSign)
       ? "button button-secondary"
@@ -50,16 +51,16 @@ export function PRRow({ item, href, policy = null, hint = null }: PRRowProps) {
           </span>
         </Link>
         <span className="pr-row-state">
-          <StatusBadge status={rowBadgeStatus(item)} />
+          <StatusBadge status={cls.badge} label={PR_BADGE_LABELS[cls.badge]} />
         </span>
         <p className="pr-row-reason" data-testid={TEST_IDS.prRowReason}>
-          <CodeText text={reason} />
+          <Words text={reason} />
         </p>
         {hint ? <p className="pr-row-hint">{hint.text}</p> : null}
       </div>
-      {needsRelease ? (
+      {needsDecision ? (
         <Link to={href} className={reviewClass} aria-label={rowReviewLabel(item)}>
-          Review and release
+          Review
         </Link>
       ) : null}
     </li>

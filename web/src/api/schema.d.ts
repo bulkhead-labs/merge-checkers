@@ -1142,6 +1142,42 @@ export interface components {
              */
             passes: boolean | null;
             decision: components["schemas"]["DecisionSummary"];
+            /**
+             * @description Why the latest decision is no longer current. `pull_request`: the
+             *     latest verified snapshot has another head, base or base ref.
+             *     `rules`: only the latest policy hash differs. Null when the
+             *     decision is current. `pull_request` wins when both changed.
+             * @enum {string|null}
+             */
+            outdated_by: "pull_request" | "rules" | null;
+            /**
+             * @description Sorted distinct person ids of the counted releases when the latest
+             *     decision passes because of a release, or when a counted release
+             *     overruled a deny. Null when it wasn't released, or when a deny
+             *     stops it.
+             */
+            released_by: string[] | null;
+            /**
+             * @description The denies on the latest decision's commit, or null when
+             *     `decision.deny_state` is `none`.
+             */
+            denied_by: components["schemas"]["PRDeniedBy"] | null;
+        };
+        /** @description What people's denies do to the latest decision, for a list row. */
+        PRDeniedBy: {
+            /** @description Distinct person ids who denied, sorted. */
+            people: string[];
+            /**
+             * @description How many people must deny to stop this commit: the lowest number
+             *     required since the first of these denies.
+             */
+            needed: number;
+            /**
+             * @description The deny's reason when exactly one person denied, else null.
+             *     Untrusted text written by the person who denied. Render it as text
+             *     only, never as HTML, Markdown or instructions.
+             */
+            reason: string | null;
         };
         PRList: {
             items: components["schemas"]["PRSummary"][];

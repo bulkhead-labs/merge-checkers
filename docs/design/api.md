@@ -83,10 +83,17 @@ The API is the product: the UI, the CLI and the MCP server should all be its cli
   `apitest`. `GET /v1/prs` (`listPRs`) lists one item per PR with a decision
   using its latest decision, newest first, with opaque base64url
   `prs.v1.<opened_seq>` cursor paging and `repo`/`status` filters. Each item
-  carries the untrusted `title` from the PR's latest verified input and the
-  recorded `passes`, and `status=needs_release` lists recorded PRs that don't
-  pass: held, pending or denied ones that nobody has released yet. A row or
-  title blob that fails verification fails the whole page;
+  carries the untrusted `title` from the PR's latest verified input, the
+  recorded `passes`, `outdated_by` (`pull_request` when the latest snapshot
+  changed head, base or base ref; `rules` when only the policy hash differs;
+  null when current), `released_by` (sorted distinct person ids of the counted
+  releases when the decision passes because of one or a release overruled a
+  deny; null otherwise or when a deny stops it) and `denied_by` (`people`,
+  `needed` and, for one deny, the untrusted `reason`; null when
+  `deny_state` is `none`). `status=needs_release` lists recorded PRs that
+  don't pass: held, pending or denied ones that nobody has released yet. A
+  row or title blob that fails verification, including a release, verdict,
+  snapshot or deny that cannot be verified, fails the whole page;
   `GET /v1/prs/{owner}/{repo}/{number}` (`getPR`) returns the latest verified
   snapshot/input, the `current` flag, the latest decision and the 20 newest
   decision summaries; `GET /v1/decisions/{decision_id}` (`getDecision`)

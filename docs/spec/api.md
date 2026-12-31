@@ -463,7 +463,7 @@ accept a `propose` token (or session) only to start a pending request and
 return the exact signed action, `digest` (unpadded base64url of the 32-byte
 JCS digest), server-rendered defensive `display` text and `approve_url`
 (origin-relative `/release-requests/{release_request_id}` for #56 and
-`/proposals/{proposal_id}` for #58, served by UI #59 at `/holds`,
+`/proposals/{proposal_id}` for #58, served by UI #59 at `/prs`,
 `/prs/{owner}/{repo}/{number}` and `/release-requests/{request_id}` for the
 release screens and `/proposals/{proposal_id}` for the proposal approval
 screen; the UI accepts only same-origin known `approve_url` paths and falls
@@ -1247,15 +1247,26 @@ paths.
   PR stays in `needs_release`, because the gate does not record closing.
 - Body: `{"items":[PRSummary], "next_cursor": string|null}` with
   `PRSummary = {owner, repo, number, title|null, passes|null, decision:
-  DecisionSummary}` and
+  DecisionSummary, outdated_by: "pull_request"|"rules"|null, released_by:
+  string[]|null, denied_by: {people:[string], needed:int, reason:string|null}|null}`
+  and
   `DecisionSummary = {decision_id, head_sha, base_sha, base_ref, policy_hash,
   class, status, complete, valid, opened_seq, recorded_seq|null,
   verdicts:[{check, kind}], deny_state}`. `status` is `deciding` while `outcome` is NULL,
   otherwise the outcome. The latest decision is selected per `(repo, pr)`
   across all its base branches (the effective order above), and `base_ref` is
-  the decision key's base branch. UI note: the `/prs` screen shows each row's
-  base branch, the per-base GitHub check name `merge-checkers/<branch>` and
-  the short gated base commit SHA under it in smaller text.
+  the decision key's base branch.
+- `outdated_by` uses the same comparison as `getPR`'s `current`: the latest
+  verified snapshot differs in head, base or base ref means `pull_request`
+  (which wins), else a different latest policy hash means `rules`, else null.
+  `released_by` is the sorted distinct people of the counted releases of the
+  decision that passes because of a release or of the overruling judgement;
+  it is null when the decision was not released or a deny stops it.
+  `denied_by` is the verified denies on the latest decision's commit: sorted
+  distinct person ids, the lowest number needed to stop it, and the reason
+  only when exactly one person denied (untrusted text, rendered as text only);
+  null when `deny_state` is `none`. One page reads the policy once and only
+  verifies the denies once; rows never read findings, diff or content.
 - `title` is the title in the PR's latest recorded input, the same source as
   `getPRContent`: **untrusted text written by the PR author**, to be rendered
   as text only. Invalid UTF-8 becomes U+FFFD and it is capped at 1 KiB on a

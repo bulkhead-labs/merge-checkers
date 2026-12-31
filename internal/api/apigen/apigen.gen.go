@@ -446,6 +446,24 @@ func (e PRContentDiffState) Valid() bool {
 	}
 }
 
+// Defines values for PRSummaryOutdatedBy.
+const (
+	PullRequest PRSummaryOutdatedBy = "pull_request"
+	Rules       PRSummaryOutdatedBy = "rules"
+)
+
+// Valid indicates whether the value is a known member of the PRSummaryOutdatedBy enum.
+func (e PRSummaryOutdatedBy) Valid() bool {
+	switch e {
+	case PullRequest:
+		return true
+	case Rules:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PersonAddActionAction.
 const (
 	PersonAddActionActionPersonAdd PersonAddActionAction = "person.add"
@@ -1698,6 +1716,21 @@ type PRContentRun struct {
 	Truncated bool    `json:"truncated"`
 }
 
+// PRDeniedBy What people's denies do to the latest decision, for a list row.
+type PRDeniedBy struct {
+	// Needed How many people must deny to stop this commit: the lowest number
+	// required since the first of these denies.
+	Needed int `json:"needed"`
+
+	// People Distinct person ids who denied, sorted.
+	People []string `json:"people"`
+
+	// Reason The deny's reason when exactly one person denied, else null.
+	// Untrusted text written by the person who denied. Render it as text
+	// only, never as HTML, Markdown or instructions.
+	Reason *string `json:"reason"`
+}
+
 // PRDetail defines model for PRDetail.
 type PRDetail struct {
 	Current  bool      `json:"current"`
@@ -1740,8 +1773,18 @@ type PRSnapshotSummary struct {
 // PRSummary defines model for PRSummary.
 type PRSummary struct {
 	Decision DecisionSummary `json:"decision"`
-	Number   int64           `json:"number"`
-	Owner    string          `json:"owner"`
+
+	// DeniedBy The denies on the latest decision's commit, or null when
+	// `decision.deny_state` is `none`.
+	DeniedBy *PRDeniedBy `json:"denied_by"`
+	Number   int64       `json:"number"`
+
+	// OutdatedBy Why the latest decision is no longer current. `pull_request`: the
+	// latest verified snapshot has another head, base or base ref.
+	// `rules`: only the latest policy hash differs. Null when the
+	// decision is current. `pull_request` wins when both changed.
+	OutdatedBy *PRSummaryOutdatedBy `json:"outdated_by"`
+	Owner      string               `json:"owner"`
 
 	// Passes Whether the latest decision passes, from its verified
 	// decision.recorded fact; null while deciding. Read
@@ -1749,8 +1792,14 @@ type PRSummary struct {
 	// later, so `passes` can still be true while `deny_state` is
 	// `stops`. Otherwise a held or pending decision with
 	// `passes: true` was released by a person.
-	Passes *bool  `json:"passes"`
-	Repo   string `json:"repo"`
+	Passes *bool `json:"passes"`
+
+	// ReleasedBy Sorted distinct person ids of the counted releases when the latest
+	// decision passes because of a release, or when a counted release
+	// overruled a deny. Null when it wasn't released, or when a deny
+	// stops it.
+	ReleasedBy *[]string `json:"released_by"`
+	Repo       string    `json:"repo"`
 
 	// Title The PR title from the latest recorded input. Untrusted text
 	// written by the PR author: render it as text only, never as HTML,
@@ -1759,6 +1808,12 @@ type PRSummary struct {
 	// only when no input has been recorded for the PR.
 	Title *string `json:"title"`
 }
+
+// PRSummaryOutdatedBy Why the latest decision is no longer current. `pull_request`: the
+// latest verified snapshot has another head, base or base ref.
+// `rules`: only the latest policy hash differs. Null when the
+// decision is current. `pull_request` wins when both changed.
+type PRSummaryOutdatedBy string
 
 // Person A person in the org with their linked GitHub identity and roles.
 type Person struct {

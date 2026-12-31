@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -136,20 +137,43 @@ func (v *denyViews) rowDenies(ctx context.Context, row queries.Decision) ([]rele
 	return denies, nil
 }
 
-// state is the deny state of row's decision. It judges the decision only when
-// denies stop its commit, so an ordinary row costs nothing more.
-func (v *denyViews) state(ctx context.Context, row queries.Decision) (apigen.DenyState, error) {
+// denyRowInfo is what one list row needs from the denies: the denies on its
+// commit, its state, and the judgement when a release can count.
+type denyRowInfo struct {
+	denies []release.CommitDeny
+	state  apigen.DenyState
+	judged *denyJudgement
+}
+
+// row returns the denies on row's commit, its deny state and, when denies
+// stop its commit, the decision judged again. It reads and verifies each
+// deny once per request, through the shared reader.
+func (v *denyViews) row(ctx context.Context, row queries.Decision) (denyRowInfo, error) {
 	denies, err := v.rowDenies(ctx, row)
 	if err != nil {
-		return "", err
+		return denyRowInfo{}, err
 	}
 	var j *denyJudgement
 	if engine.DeniesStop(release.EngineDenies(denies)) {
 		if j, err = v.judge(ctx, row, denies); err != nil {
-			return "", err
+			return denyRowInfo{}, err
 		}
 	}
-	return denyState(denies, j)
+	state, err := denyState(denies, j)
+	if err != nil {
+		return denyRowInfo{}, err
+	}
+	return denyRowInfo{denies: denies, state: state, judged: j}, nil
+}
+
+// state is the deny state of row's decision. It judges the decision only when
+// denies stop its commit, so an ordinary row costs nothing more.
+func (v *denyViews) state(ctx context.Context, row queries.Decision) (apigen.DenyState, error) {
+	info, err := v.row(ctx, row)
+	if err != nil {
+		return "", err
+	}
+	return info.state, nil
 }
 
 // decision is the full view for row's decision, and that decision judged again
@@ -189,6 +213,34 @@ func (v *denyViews) commit(ctx context.Context, key engine.Key) (apigen.DenyView
 	}
 	view, _, err := v.decision(ctx, row)
 	return view, err
+}
+
+// buildDeniedBy is the list row's summary of the denies: who denied, how many
+// it takes and, when exactly one person denied, their reason. Null when there
+// are no denies.
+func buildDeniedBy(denies []release.CommitDeny, state apigen.DenyState) *apigen.PRDeniedBy {
+	if state == apigen.DenyStateNone {
+		return nil
+	}
+	set := make(map[string]bool, len(denies))
+	needed := 0
+	for i, d := range denies {
+		set[d.Person] = true
+		if i == 0 || d.Needed < needed {
+			needed = d.Needed
+		}
+	}
+	people := make([]string, 0, len(set))
+	for person := range set {
+		people = append(people, person)
+	}
+	sort.Strings(people)
+	var reason *string
+	if len(denies) == 1 {
+		r := denies[0].Record.Action.Reason
+		reason = &r
+	}
+	return &apigen.PRDeniedBy{People: people, Needed: needed, Reason: reason}
 }
 
 func buildDenyView(denies []release.CommitDeny, j *denyJudgement) (apigen.DenyView, error) {

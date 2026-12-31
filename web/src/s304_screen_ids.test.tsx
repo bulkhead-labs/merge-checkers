@@ -32,16 +32,16 @@ import firstPolicy from "./policy/firstPolicy.json";
 import { TEST_IDS, screenTestId } from "./testids";
 import { AuditScreen } from "./screens/Audit";
 import { CreateOrganizationPage } from "./screens/CreateOrganization";
-import { HoldsScreen } from "./screens/Holds";
 import { KeysScreen } from "./screens/Keys";
 import { OverviewScreen } from "./screens/Overview";
 import { initialOverviewReads, type OverviewReads } from "./lib/useOverview";
+import { prSummary } from "./testing/prSummary";
 import { PeopleScreen } from "./screens/People";
 import { PolicyEditScreen } from "./screens/PolicyEdit";
 import { PolicyScreen } from "./screens/Policy";
 import { PostureScreen } from "./screens/Posture";
 import { PRDetailScreen } from "./screens/PRDetail";
-import { PRsScreen } from "./screens/PRs";
+import { PullRequestsScreen } from "./screens/PullRequests";
 import { ProposalScreen } from "./screens/Proposal";
 import { ReleaseRequestScreen } from "./screens/ReleaseRequest";
 import { SetupScreen, type SetupScreenProps } from "./screens/Setup";
@@ -214,9 +214,7 @@ describe("S-304-2 source guard: screen ids only once loaded", () => {
   });
 
   it("hides a screen id until loaded", () => {
-    expect(screenTestId(TEST_IDS.holds, false)).toBeUndefined();
-    expect(screenTestId(TEST_IDS.holds, true)).toBe(TEST_IDS.holds);
-    for (const key of ["holds", "prs", "keys", "people", "policy", "policyEdit", "posture", "audit", "prDetail", "releaseRequest", "proposal", "setup", "createOrg", "overview"] as const) {
+    for (const key of ["prs", "keys", "people", "policy", "policyEdit", "posture", "audit", "prDetail", "releaseRequest", "proposal", "setup", "createOrg", "overview"] as const) {
       expect(screenTestId(TEST_IDS[key], false), key).toBeUndefined();
       expect(screenTestId(TEST_IDS[key], true), key).toBe(TEST_IDS[key]);
     }
@@ -268,28 +266,16 @@ const ALICE_PERSON: PersonEntry = {
 };
 
 function heldPR(number = 7, title = "Edit CI"): PRSummary {
-  return {
+  return prSummary({
     owner: "acme",
     repo: "app",
     number,
     title,
-    passes: false,
     decision: {
-      deny_state: "none",
       decision_id: "d".repeat(64),
-      head_sha: "1".repeat(40),
-      base_sha: "2".repeat(40),
-      base_ref: "main",
-      policy_hash: "p".repeat(64),
-      class: "ordinary",
-      status: "held",
-      complete: true,
-      valid: true,
-      opened_seq: 12,
-      recorded_seq: 15,
       verdicts: [{ check: "ci-workflow-edits", kind: "deny" }],
     },
-  };
+  });
 }
 
 function decision(): Decision {
@@ -456,42 +442,6 @@ function expectScreenStates(
 
 describe("S-304-1 a screen id appears only once its data is shown", () => {
   it("shows each screen's loading id while loading and its own id only when loaded or empty", () => {
-    expectScreenStates(
-      "holds",
-      renderToStaticMarkup(
-        <HoldsScreen items={null} nextCursor={null} loading loadingMore={false} error={null} />,
-      ),
-      renderToStaticMarkup(
-        <HoldsScreen
-          items={null}
-          nextCursor={null}
-          loading={false}
-          loadingMore={false}
-          error="The gate is down."
-        />,
-      ),
-      renderToStaticMarkup(
-        <HoldsScreen items={[]} nextCursor={null} loading={false} loadingMore={false} error={null} />,
-      ),
-    );
-    expectScreenStates(
-      "prs",
-      renderToStaticMarkup(
-        <PRsScreen items={null} nextCursor={null} loading loadingMore={false} error={null} />,
-      ),
-      renderToStaticMarkup(
-        <PRsScreen
-          items={null}
-          nextCursor={null}
-          loading={false}
-          loadingMore={false}
-          error="The gate is down."
-        />,
-      ),
-      renderToStaticMarkup(
-        <PRsScreen items={[]} nextCursor={null} loading={false} loadingMore={false} error={null} />,
-      ),
-    );
     expectScreenStates(
       "keys",
       renderToStaticMarkup(
@@ -754,34 +704,40 @@ describe("S-304-3 refreshes that fail keep the loaded screen on the page", () =>
 
   const event = (type: string) => gate.event(type, (ms) => vi.advanceTimersByTimeAsync(ms));
 
-  it("keeps holds and its rows through a failing live refetch and a failing Refresh", async () => {
-    const listURL = "/prs?status=needs_release";
+  it("keeps the pull request list and its rows through a failing live refetch and a failing Refresh", async () => {
+    const allURL = "/prs";
+    const needsURL = "/prs?status=needs_release";
     const page = (items: PRSummary[]) => ({ items, next_cursor: null });
     const drainPolicy = async () => {
       for (const request of gate.waiting("/policy")) {
         await request.problem(404, "not_found");
       }
     };
-    await gate.open("/holds");
-    await gate.request(listURL).json(page([heldPR(1, "First hold")]));
-    await drainPolicy();
-    expect(byTestId(gate.page, TEST_IDS.holds)).not.toBeNull();
-    expect(byTestId(gate.page, TEST_IDS.holdsTable)).not.toBeNull();
+    const answerLoad = async (items: PRSummary[]) => {
+      await gate.request(allURL).json(page(items));
+      await gate.request(needsURL).json(page(items));
+      await drainPolicy();
+    };
+    await gate.open("/prs");
+    await answerLoad([heldPR(1, "First hold")]);
+    expect(byTestId(gate.page, TEST_IDS.prs)).not.toBeNull();
+    expect(byTestId(gate.page, TEST_IDS.prsNeeds)).not.toBeNull();
     expect(gate.text).toContain("First hold");
 
     await event("decision.recorded");
-    await gate.request(listURL).problem(500, "internal");
+    await gate.request(allURL).problem(500, "internal");
     await drainPolicy();
-    expect(byTestId(gate.page, TEST_IDS.holds)).not.toBeNull();
-    expect(byTestId(gate.page, TEST_IDS.holdsTable)).not.toBeNull();
+    expect(byTestId(gate.page, TEST_IDS.prs)).not.toBeNull();
+    expect(byTestId(gate.page, TEST_IDS.prsNeeds)).not.toBeNull();
     expect(gate.text).toContain("First hold");
     expect(byTestId(gate.page, TEST_IDS.errorBanner)).toBeNull();
+    expect(byTestId(gate.page, TEST_IDS.staleNote)).not.toBeNull();
 
     await gate.act(() => click(buttonNamed(gate.page, "Refresh")));
-    await gate.request(listURL).problem(500, "internal");
+    await gate.request(allURL).problem(500, "internal");
     await drainPolicy();
-    expect(byTestId(gate.page, TEST_IDS.holds)).not.toBeNull();
-    expect(byTestId(gate.page, TEST_IDS.holdsTable)).not.toBeNull();
+    expect(byTestId(gate.page, TEST_IDS.prs)).not.toBeNull();
+    expect(byTestId(gate.page, TEST_IDS.prsNeeds)).not.toBeNull();
     expect(gate.text).toContain("First hold");
     expect(byTestId(gate.page, TEST_IDS.errorBanner)).not.toBeNull();
   });

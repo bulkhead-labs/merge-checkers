@@ -32,12 +32,13 @@ import {
   type SetupStepView,
 } from "../lib/overview";
 import { rowDenyState } from "../lib/denywords";
+import { classifyRow } from "../lib/prlist";
 import { policyKinds } from "../lib/prwords";
 import { useOverview, type OverviewReads } from "../lib/useOverview";
 import type { LiveFeedStatus } from "../lib/useEvents";
 import { formatWhen } from "../lib/keystate";
 import { screenTestId, TEST_IDS } from "../testids";
-import { prDetailPath } from "./Holds";
+import { prDetailPath } from "../lib/prpaths";
 
 function policyReadFrom(read: OverviewReads["policy"]): PolicyRead {
   if (read.data !== undefined) {
@@ -134,15 +135,19 @@ export function OverviewScreen({
   const loaded = overviewLoaded(reads);
   const allFailed = overviewAllFailed(reads);
   const policy = policyReadFrom(reads.policy);
-  const names = namesFrom(reads.people.data);
+  const names = reads.people.data === undefined ? null : namesFrom(reads.people.data);
   const keys = reads.keys.data ?? null;
   const admin = viewerIsAdmin(reads.policy.data ?? null, session);
 
   const heldData = reads.held.data;
+  const heldItems = heldData?.items ?? [];
+  const heldNeeds = heldItems.filter((item) => classifyRow(item).part === "needs");
+  const heldShown = heldNeeds.slice(0, 5);
+  const heldIncomplete = heldItems.some((item) => classifyRow(item).incomplete);
   const changesData = reads.changes.data;
   const changeItems = pendingChanges(changesData?.items ?? []);
   const heldCount = heldData
-    ? { count: heldData.items.length, more: heldData.nextCursor !== null }
+    ? { count: heldNeeds.length, more: heldData.nextCursor !== null }
     : null;
   const changeCount = changesData
     ? { count: changeItems.length, more: changesData.nextCursor !== null }
@@ -153,7 +158,14 @@ export function OverviewScreen({
     changes: changeCount,
     heldFailed: heldData === undefined || reads.held.error !== null,
     changesFailed: changesData === undefined || reads.changes.error !== null,
+    heldStale: reads.held.stale === true,
+    heldIncomplete,
   });
+  const heldSeeAll =
+    heldData !== undefined &&
+    (heldNeeds.length > heldShown.length ||
+      heldData.nextCursor !== null ||
+      heldItems.length > heldNeeds.length);
 
   const setup = setupView({
     session,
@@ -240,33 +252,32 @@ export function OverviewScreen({
               {countLine ? <p className="overview-count">{countLine}</p> : null}
 
               {reads.held.error ? <ProblemBanner message={reads.held.error} /> : null}
-              {heldData && heldData.items.length > 0 ? (
-                <>
-                  <ul className="pr-list">
-                    {heldData.items.slice(0, 5).map((item) => {
-                      const decisionId = item.decision?.decision_id ?? null;
-                      const hint = heldHint(
-                        decisionId ? (reads.hints[decisionId] ?? null) : null,
-                        decisionId,
-                        rowDenyState(item),
-                      );
-                      return (
-                        <PRRow
-                          key={`${item.owner}/${item.repo}/${item.number}`}
-                          item={item}
-                          href={prDetailPath(item.owner, item.repo, item.number)}
-                          policy={kinds}
-                          hint={hint}
-                        />
-                      );
-                    })}
-                  </ul>
-                  {hasSeeAll(heldData.items.length, heldData.nextCursor !== null) ? (
-                    <p className="overview-see-all">
-                      <Link to="/holds">See all</Link>
-                    </p>
-                  ) : null}
-                </>
+              {heldData && heldShown.length > 0 ? (
+                <ul className="pr-list">
+                  {heldShown.map((item) => {
+                    const decisionId = item.decision?.decision_id ?? null;
+                    const hint = heldHint(
+                      decisionId ? (reads.hints[decisionId] ?? null) : null,
+                      decisionId,
+                      rowDenyState(item),
+                    );
+                    return (
+                      <PRRow
+                        key={`${item.owner}/${item.repo}/${item.number}`}
+                        item={item}
+                        href={prDetailPath(item.owner, item.repo, item.number)}
+                        policy={kinds}
+                        names={names}
+                        hint={hint}
+                      />
+                    );
+                  })}
+                </ul>
+              ) : null}
+              {heldSeeAll ? (
+                <p className="overview-see-all">
+                  <Link to="/prs">See all</Link>
+                </p>
               ) : null}
 
               {reads.changes.error ? <ProblemBanner message={reads.changes.error} /> : null}

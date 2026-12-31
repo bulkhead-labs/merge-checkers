@@ -44,15 +44,14 @@ func explainVerdictName(k engine.VerdictKind) (apigen.ExplainHoldReasonVerdict, 
 	}
 }
 
-func explainReleasedSummary(d engine.Decision, approvals []release.Approval) string {
-	base := "Released: a person released this decision with a key"
+// countedReleasePeople is the sorted distinct people of the releases that
+// counted for a decision that passes because of a release.
+func countedReleasePeople(d engine.Decision) []string {
 	peopleSet := make(map[string]bool)
-	countedNonces := make(map[string]bool)
 	for _, r := range d.Releases {
 		if !r.Counted {
 			continue
 		}
-		countedNonces[r.Nonce] = true
 		for _, person := range r.People {
 			peopleSet[person] = true
 		}
@@ -62,6 +61,23 @@ func explainReleasedSummary(d engine.Decision, approvals []release.Approval) str
 		people = append(people, person)
 	}
 	sort.Strings(people)
+	return people
+}
+
+func explainReleasedSummary(d engine.Decision, approvals []release.Approval) string {
+	base := "Released: a person released this decision with a key"
+	countedNonces := make(map[string]bool)
+	people := countedReleasePeople(d)
+	peopleSet := make(map[string]bool, len(people))
+	for _, person := range people {
+		peopleSet[person] = true
+	}
+	for _, r := range d.Releases {
+		if !r.Counted {
+			continue
+		}
+		countedNonces[r.Nonce] = true
+	}
 	var signedAt time.Time
 	for _, a := range approvals {
 		if !countedNonces[a.Action.Nonce] || !peopleSet[a.PersonID] {
@@ -263,7 +279,7 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 		if !snapshotMatches(snap, row) {
 			return apigen.ExplainHold{}, ErrChainInvalid
 		}
-		if verified, err = checkRecordedDecision(ctx, tx, key, row, policy, snap, *recorded, releaseRecords, denies, now); err != nil {
+		if verified, _, err = checkRecordedDecision(ctx, tx, key, row, policy, snap, *recorded, releaseRecords, denies, now); err != nil {
 			return apigen.ExplainHold{}, err
 		}
 	}
@@ -428,13 +444,13 @@ func snapshotMatches(snap facts.PRSnapshot, row queries.Decision) bool {
 // of the newest one, so a recorded release stays released after its request
 // expires. On a commit with denies, the releases a recorded pass counted are
 // judged as they stood then, as decision.combine does.
-func checkRecordedDecision(ctx context.Context, tx pgx.Tx, key engine.Key, row queries.Decision, policy engine.Policy, snap facts.PRSnapshot, recorded facts.DecisionRecorded, records []facts.ReleaseRecord, denies []engine.Deny, now time.Time) (release.Verified, error) {
+func checkRecordedDecision(ctx context.Context, tx pgx.Tx, key engine.Key, row queries.Decision, policy engine.Policy, snap facts.PRSnapshot, recorded facts.DecisionRecorded, records []facts.ReleaseRecord, denies []engine.Deny, now time.Time) (release.Verified, engine.Decision, error) {
 	verdicts, err := facts.VerdictsForDecisionBefore(ctx, tx, key.Org, row.DecisionID, row.RecordedSeq.Int64)
 	if err != nil {
 		if errors.Is(err, facts.ErrInvalid) {
-			return release.Verified{}, ErrChainInvalid
+			return release.Verified{}, engine.Decision{}, ErrChainInvalid
 		}
-		return release.Verified{}, fmt.Errorf("api: load recorded verdicts: %w", err)
+		return release.Verified{}, engine.Decision{}, fmt.Errorf("api: load recorded verdicts: %w", err)
 	}
 	var before []facts.ReleaseRecord
 	var newest time.Time
@@ -455,16 +471,16 @@ func checkRecordedDecision(ctx context.Context, tx pgx.Tx, key engine.Key, row q
 	}
 	verified, err := release.VerifyCounted(ctx, tx, key.Org, row.DecisionID, before, now, passSeq)
 	if err != nil {
-		return release.Verified{}, ErrChainInvalid
+		return release.Verified{}, engine.Decision{}, ErrChainInvalid
 	}
 	class := changeclass.Classify(policy, snap)
 	d := engine.Decide(policy, verdicts, verified.Releases, facts.NewSubject(key, row.Pr, class, snap, denies))
 	if recorded.DecisionID != row.DecisionID || recorded.Class != class || recorded.Outcome != d.Outcome ||
 		recorded.Valid != d.Valid || recorded.Complete != d.Complete || recorded.Passes != d.Passes() ||
 		recorded.Deny != facts.RecordedDeny(d.Deny) {
-		return release.Verified{}, ErrChainInvalid
+		return release.Verified{}, engine.Decision{}, ErrChainInvalid
 	}
-	return verified, nil
+	return verified, d, nil
 }
 
 // releaseViewer tells a signed-in person whether approveReleaseRequest would

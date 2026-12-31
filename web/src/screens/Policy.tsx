@@ -28,7 +28,7 @@ import {
 } from "../policy/summary";
 import { proposalPath } from "../routes";
 import { screenTestId, TEST_IDS } from "../testids";
-import { shortId } from "./Holds";
+import { shortId } from "../lib/prpaths";
 import { formatTimestamp } from "./Keys";
 
 export {

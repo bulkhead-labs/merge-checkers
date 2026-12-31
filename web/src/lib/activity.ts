@@ -156,7 +156,7 @@ function decisionRecorded(
   } else if (passes === true && (outcome === "held" || outcome === "pending")) {
     phrase = "was released";
   } else if (outcome === "approved") {
-    phrase = passes === false ? null : "passed its checks";
+    phrase = passes === false ? null : "passed";
   } else if (outcome === "pending") {
     phrase = "is waiting for a release";
   } else if (outcome === "held") {

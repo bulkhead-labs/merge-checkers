@@ -118,7 +118,7 @@ A held PR should be released for one exact commit by the people the policy names
 
 - The Deny button (#365). Today a deny takes the two API calls.
 - Following a renamed repository: a deny stays with the repository name it was signed for.
-- Releasing a commit that is denied again after the key of an earlier release was revoked: that release can't be verified any more, so the check shows `Error` until a new push. Lists and the PR and decision reads say the commit is denied; `explainHold` and the release request answer `chain_invalid`. Needs release can miss such a PR, because its recorded decision still says it passed.
+- Releasing a commit that is denied again after the key of an earlier release was revoked: that release can't be verified any more, so the check shows `Error` until a new push. Lists and the PR and decision reads say the commit is denied; `explainHold` and the release request answer `chain_invalid`. `needs_release` and the list can miss such a PR, because its recorded decision still says it passed.
 - Showing a release the signer no longer honours as held again, and letting people release it again (#192, #286).
 
 - Counting pushers as initiators (#196).

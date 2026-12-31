@@ -2224,6 +2224,9 @@ components:
         - title
         - passes
         - decision
+        - outdated_by
+        - released_by
+        - denied_by
       properties:
         owner:
           type: string
@@ -2252,6 +2255,55 @@ components:
             `passes: true` was released by a person.
         decision:
           $ref: '#/components/schemas/DecisionSummary'
+        outdated_by:
+          type: [string, 'null']
+          enum: [pull_request, rules]
+          description: |
+            Why the latest decision is no longer current. `pull_request`: the
+            latest verified snapshot has another head, base or base ref.
+            `rules`: only the latest policy hash differs. Null when the
+            decision is current. `pull_request` wins when both changed.
+        released_by:
+          type: [array, 'null']
+          items:
+            type: string
+          description: |
+            Sorted distinct person ids of the counted releases when the latest
+            decision passes because of a release, or when a counted release
+            overruled a deny. Null when it wasn't released, or when a deny
+            stops it.
+        denied_by:
+          oneOf:
+            - $ref: '#/components/schemas/PRDeniedBy'
+            - type: 'null'
+          description: |
+            The denies on the latest decision's commit, or null when
+            `decision.deny_state` is `none`.
+    PRDeniedBy:
+      type: object
+      description: What people's denies do to the latest decision, for a list row.
+      required:
+        - people
+        - needed
+        - reason
+      properties:
+        people:
+          type: array
+          description: Distinct person ids who denied, sorted.
+          items:
+            type: string
+        needed:
+          type: integer
+          minimum: 0
+          description: |
+            How many people must deny to stop this commit: the lowest number
+            required since the first of these denies.
+        reason:
+          type: [string, 'null']
+          description: |
+            The deny's reason when exactly one person denied, else null.
+            Untrusted text written by the person who denied. Render it as text
+            only, never as HTML, Markdown or instructions.
     PRList:
       type: object
       required:
