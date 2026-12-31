@@ -226,7 +226,11 @@ func postgresArgs(dataDir, sockDir string) []string {
 		"-c", "listen_addresses=",
 		"-c", "unix_socket_permissions=0700",
 		"-c", "fsync=off",
-		"-c", "synchronous_commit=off",
+		// synchronous_commit stays on so a commit waits until its WAL is
+		// written to the OS: a committed row then survives the Pdeathsig
+		// SIGQUIT immediate shutdown and restart. fsync stays off because
+		// tests simulate process death, not host power loss.
+		"-c", "synchronous_commit=on",
 		"-c", "full_page_writes=off",
 		"-c", "shared_buffers=16MB",
 		"-c", "max_connections=50",

@@ -164,8 +164,13 @@ cluster is socket-only in a 0700 directory `$XDG_RUNTIME_DIR/mc-<hash>`, under
 the 107-byte socket limit, trusts only local socket connections, and opens no
 TCP port. Task state lives under gitignored `.mc/<name>/`; an owner `flock` and
 the data directory's own `postmaster.pid` reclaim a dead cluster, never
-matching processes by name, and `Pdeathsig` stops Postgres when its parent is
-killed with `kill -9`.
+matching processes by name, and `Pdeathsig` stops Postgres with `SIGQUIT`
+(immediate shutdown, no checkpoint) when its parent is killed with `kill -9`;
+the next start recovers committed WAL. The cluster runs with `fsync=off`,
+`full_page_writes=off` and `synchronous_commit=on`, so a commit returns only
+after its WAL record is written to the OS and a committed row survives that
+kill and restart; `fsync` stays off because tests simulate process death, not
+host power loss.
 
 A package opts into `pgtest` with
 `func TestMain(m *testing.M) { pgtest.Main(m, storetest.Options()) }`; each
