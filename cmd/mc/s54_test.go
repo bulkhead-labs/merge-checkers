@@ -298,11 +298,7 @@ func TestS_54_3_DevStackLocalhostBootstrapInviteOnlyStdoutAndRestart(t *testing.
 
 	// Restart (after a crash) before any key exists issues a new setup code,
 	// closes the old one and writes no duplicate bootstrap events.
-	// Give pg's asynchronous WAL writer (fsync=off, synchronous_commit=off in
-	// the dev/test cluster) time to flush the bootstrap commits before the
-	// hard kill, as the existing crash-restart e2e tests do.
 	pool.Close()
-	time.Sleep(800 * time.Millisecond)
 	st.Kill9()
 	st.Restart(t)
 	againURL := st.InviteURL()

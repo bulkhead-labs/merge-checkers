@@ -198,8 +198,8 @@ func TestS_24_3_SIGKILLSupervisorNoOrphansAndRestart(t *testing.T) {
 		cancel()
 		t.Fatalf("parse db dsn before kill: %v", err)
 	}
-	// The dev cluster runs with synchronous_commit=off; this setup connection
-	// must make its marker commit durable before the immediate-shutdown path.
+	// This setup connection states its own durability requirement: its marker
+	// commit must be durable before the immediate-shutdown path.
 	cfg.RuntimeParams["synchronous_commit"] = "on"
 	conn, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
