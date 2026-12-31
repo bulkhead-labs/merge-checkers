@@ -911,7 +911,7 @@ claim too.
   settled check is a success; with more, how many it takes. Always that it doesn't undo a
   merge. "GitHub only says Denied." shows only when this deny is enough and the
   decision on screen is the valid one that it is for; otherwise "GitHub doesn't show your reason."
-  Both are in `onGitHub` in `lib/denywords.ts`; #469 changes what GitHub shows.
+  Both are in `onGitHub` in `lib/denywords.ts`.
 - Five minutes after the gate's answer arrived the dialog goes back to the reason, by elapsed time.
   It does so too when the page reads that the reader has denied it somewhere else.
 - It uses the page's one refresh gate, which `useReleaseSigning` owns: nothing is read
