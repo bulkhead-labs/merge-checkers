@@ -447,7 +447,7 @@ describe("S-126-3 proposal enrollment invite action", () => {
     expect(visible).toContain("new key.enroll approval is needed");
     expect(visible).not.toContain(`data-testid="${TEST_IDS.proposalInvitePanel}"`);
     // The page can't know whether My keys has used the approval already.
-    expect(visible).toContain("If this approval hasn't been used yet, it gives one invite link.");
+    expect(visible).toContain("If this approval hasn&#x27;t been used yet, it gives one invite link.");
     expect(visible).toContain('You can add the key on <a href="/keys">My keys</a> instead, without a link.');
     const forOther = proposal({ status: "applied", action: keyEnrollAction({ person_id: OTHER_PERSON_ID }) });
     expect(
