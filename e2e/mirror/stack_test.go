@@ -318,16 +318,6 @@ func (g *gateFixture) waitEvents(t *testing.T, desc string, timeout time.Duratio
 	}
 }
 
-func countType(rows []eventRow, typ string) int {
-	n := 0
-	for _, e := range rows {
-		if e.Type == typ {
-			n++
-		}
-	}
-	return n
-}
-
 func decodeEnvelope(t *testing.T, e eventRow) bodyEnvelope {
 	t.Helper()
 	var env bodyEnvelope
@@ -337,22 +327,35 @@ func decodeEnvelope(t *testing.T, e eventRow) bodyEnvelope {
 	return env
 }
 
-func lastOfType(t *testing.T, rows []eventRow, typ string) eventRow {
+// lastForHead returns the newest event of a type for the decision opened on
+// head, or nil. A merge moves main, so another open pull request can be decided
+// again at any time; a count or the newest event of a type may be that one's.
+func lastForHead(t *testing.T, rows []eventRow, head, typ string) *eventRow {
 	t.Helper()
-	for i := len(rows) - 1; i >= 0; i-- {
-		if rows[i].Type == typ {
-			return rows[i]
+	decisionID := ""
+	for _, row := range rows {
+		if row.Type != "decision.opened" {
+			continue
+		}
+		key, _ := decodeEnvelope(t, row).Payload["key"].(map[string]any)
+		if key["head"] == head {
+			decisionID = row.Subject
+			break
 		}
 	}
-	t.Fatalf("no %s event", typ)
-	return eventRow{}
+	if decisionID == "" {
+		return nil
+	}
+	for i := len(rows) - 1; i >= 0; i-- {
+		if rows[i].Type == typ && rows[i].Subject == decisionID {
+			return &rows[i]
+		}
+	}
+	return nil
 }
 
 func (g *gateFixture) openPRAndWait(t *testing.T, branch, title string, files map[string]string, message string) (string, int) {
 	t.Helper()
-	before := g.snapshotEvents(t)
-	beforeRec := countType(before, "decision.recorded")
-	beforeSet := countType(before, "signer.settled")
 	head := g.git.push(branch, files, message)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -365,12 +368,9 @@ func (g *gateFixture) openPRAndWait(t *testing.T, branch, title string, files ma
 		t.Fatalf("create PR %s: %v", branch, err)
 	}
 	_ = g.waitEvents(t, "decision.recorded and signer.settled for "+branch, 120*time.Second, func(evs []eventRow) bool {
-		return countType(evs, "decision.recorded") >= beforeRec+1 &&
-			countType(evs, "signer.settled") >= beforeSet+1
+		return lastForHead(t, evs, head, "decision.recorded") != nil &&
+			lastForHead(t, evs, head, "signer.settled") != nil
 	})
-	// Ensure the settled decision belongs to this head by checking payload
-	// references where present; otherwise the sequential fixture guarantees it.
-	_ = head
 	return head, pr.GetNumber()
 }
 
@@ -387,15 +387,19 @@ func (g *gateFixture) mergePR(t *testing.T, pr int) {
 	}
 }
 
-func assertDecisionOutcome(t *testing.T, rows []eventRow, wantOutcome, wantConclusion string) {
+func assertDecisionOutcome(t *testing.T, rows []eventRow, head, wantOutcome, wantConclusion string) {
 	t.Helper()
-	rec := decodeEnvelope(t, lastOfType(t, rows, "decision.recorded"))
-	if got, _ := rec.Payload["outcome"].(string); got != wantOutcome {
-		t.Fatalf("decision.recorded outcome = %q, want %q", got, wantOutcome)
-	}
-	set := decodeEnvelope(t, lastOfType(t, rows, "signer.settled"))
-	if got, _ := set.Payload["conclusion"].(string); got != wantConclusion {
-		t.Fatalf("signer.settled conclusion = %q, want %q", got, wantConclusion)
+	for _, want := range []struct{ typ, field, value string }{
+		{"decision.recorded", "outcome", wantOutcome},
+		{"signer.settled", "conclusion", wantConclusion},
+	} {
+		row := lastForHead(t, rows, head, want.typ)
+		if row == nil {
+			t.Fatalf("no %s event for head %s", want.typ, head)
+		}
+		if got, _ := decodeEnvelope(t, *row).Payload[want.field].(string); got != want.value {
+			t.Fatalf("%s %s = %q, want %q", want.typ, want.field, got, want.value)
+		}
 	}
 }
 
