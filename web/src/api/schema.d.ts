@@ -746,10 +746,10 @@ export interface paths {
          *     409 conflict.
          *
          *     An open proposal for the same action is returned, not replaced. An
-         *     approved one stays open, also after `expires_at`, until it applies, an
-         *     admin rejects it or another policy change supersedes it; one without its
-         *     approvals is replaced once it expires. A rejected, applied or superseded
-         *     proposal is closed, so the same action opens a new one.
+         *     approved one stays open, also after `expires_at`, until it is applied,
+         *     rejected or superseded; one without its approvals is replaced once it
+         *     expires. A rejected, applied or superseded proposal is closed, so it is
+         *     not returned for the same action.
          *     Replaying an `Idempotency-Key` returns its proposal in whatever state
          *     it is in, also when it was rejected: send a new key to suggest the
          *     change again.
@@ -1112,7 +1112,40 @@ export interface components {
             policy_hash: string;
             /** @enum {string} */
             class: "ordinary" | "sensitive" | "privileged";
-            /** @enum {string} */
+            /**
+             * @description The result the gate recorded for this decision. A person's deny and
+             *     a release are not part of it: `PRSummary.passes` and `deny_state`
+             *     show those. A decision is for one commit, base commit, base branch
+             *     and policy. Once recorded, its status changes only if more checks
+             *     have reported, or if a newer read of the same commit put the
+             *     change in another class than the last result used (`class` keeps
+             *     showing the one the decision opened with).
+             *
+             *     - `deciding`: no result is recorded yet. It does not say that no check
+             *       has reported or that nobody denied the pull request. It becomes one
+             *       of the others when the first result is recorded, which can be before
+             *       every check has reported, and never goes back to `deciding`.
+             *     - `held`: a check reported an error (advisory checks included), the
+             *       required checks that object weigh enough to hold, or the decision is
+             *       invalid (`valid` is false). It does not say that a person denied the
+             *       pull request, or that nobody released it. More checks reporting does
+             *       not change it, and neither does a release.
+             *     - `pending`: no check reported an error and the required checks that
+             *       object do not weigh enough to hold, but a check has not reported yet
+             *       or the required checks that passed do not weigh enough to approve.
+             *       It does not say that nobody released the pull request. A release
+             *       does not change it. If it was recorded before every check had
+             *       reported, which happens on a commit that a person's deny stops,
+             *       the result of the others may change it to `approved` or `held`.
+             *     - `approved`: every check reported, none with an error, the
+             *       required checks that object do not weigh enough to hold, and
+             *       those that passed weigh enough to approve. It does not say that
+             *       every check passed: an advisory check may have objected, and so
+             *       may a required check that weighs too little to hold. It does not
+             *       say that nobody denied the pull request either: neither a deny
+             *       nor a release changes it.
+             * @enum {string}
+             */
             status: "deciding" | "held" | "pending" | "approved";
             complete: boolean;
             valid: boolean;
@@ -1267,7 +1300,40 @@ export interface components {
             policy_hash: string;
             /** @enum {string} */
             class: "ordinary" | "sensitive" | "privileged";
-            /** @enum {string} */
+            /**
+             * @description The result the gate recorded for this decision. A person's deny and
+             *     a release are not part of it: `passes` and `denies` show those. A
+             *     decision is for one commit, base commit, base branch and policy.
+             *     Once recorded, its status changes only if more checks have
+             *     reported, or if a newer read of the same commit put the change in
+             *     another class than the last result used (`class` keeps showing the
+             *     one the decision opened with).
+             *
+             *     - `deciding`: no result is recorded yet. It does not say that no check
+             *       has reported or that nobody denied the pull request. It becomes one
+             *       of the others when the first result is recorded, which can be before
+             *       every check has reported, and never goes back to `deciding`.
+             *     - `held`: a check reported an error (advisory checks included), the
+             *       required checks that object weigh enough to hold, or the decision is
+             *       invalid (`valid` is false). It does not say that a person denied the
+             *       pull request, or that nobody released it. More checks reporting does
+             *       not change it, and neither does a release.
+             *     - `pending`: no check reported an error and the required checks that
+             *       object do not weigh enough to hold, but a check has not reported yet
+             *       or the required checks that passed do not weigh enough to approve.
+             *       It does not say that nobody released the pull request. A release
+             *       does not change it. If it was recorded before every check had
+             *       reported, which happens on a commit that a person's deny stops,
+             *       the result of the others may change it to `approved` or `held`.
+             *     - `approved`: every check reported, none with an error, the
+             *       required checks that object do not weigh enough to hold, and
+             *       those that passed weigh enough to approve. It does not say that
+             *       every check passed: an advisory check may have objected, and so
+             *       may a required check that weighs too little to hold. It does not
+             *       say that nobody denied the pull request either: neither a deny
+             *       nor a release changes it.
+             * @enum {string}
+             */
             status: "deciding" | "held" | "pending" | "approved";
             complete: boolean;
             valid: boolean;
@@ -1632,7 +1698,18 @@ export interface components {
             enrolled_at: string;
             /** Format: date-time */
             usable_after: string;
-            /** @enum {string} */
+            /**
+             * @description - `active`: the key has not been revoked. It does not say that the key
+             *       can sign now: `usable_after` may be in the future, and the policy may
+             *       not accept the key. It changes only to `revoked`.
+             *     - `revoked`: the key was revoked at `revoked_at` and can't sign any
+             *       more. It does not say why. It is final. It does not undo a deny or a
+             *       reject the key signed, or a decision result that is already recorded.
+             *       A release the key signed counts only if the decision was recorded
+             *       as passing after that signature and before the revocation;
+             *       `ReleaseRequest.status` says what reading its request does.
+             * @enum {string}
+             */
             status: "active" | "revoked";
             revoked_at: string | null;
         };
@@ -1743,9 +1820,51 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
             /**
-             * @description `superseded` means a new commit, base or policy replaced the
-             *     decision, or a deny came that the request doesn't list. It can't
-             *     be signed any more.
+             * @description Worked out on every read and never stored, so it changes, also back,
+             *     whenever another value fits. The first that fits wins:
+             *     `superseded`, `released`, `expired`, `open`. "The facts" below are
+             *     the pull request's latest commit, base commit and base branch, its
+             *     decision as `getPR` shows it, and the latest policy. When a pull
+             *     request goes back to an earlier commit after a later one got its own
+             *     decision, `getPR` keeps showing the later decision, although
+             *     `listPRs` shows the earlier commit's. A request for the earlier
+             *     commit then stays `superseded`, except in the answer of
+             *     `createReleaseRequest`, which does not compare the decision.
+             *
+             *     Once a key that signed any release for this decision is revoked,
+             *     reading the request fails with `500 chain_invalid` instead of giving a
+             *     status, unless the decision's latest recorded result is a pass that
+             *     was recorded after the key's signatures and before the revocation.
+             *
+             *     - `open`: the facts match the request, `overrules` lists every deny on
+             *       the commit, no release for the request counts, and the time is at or
+             *       before `expires_at`. It does not say that nobody has signed
+             *       (`approvals` and `quorum` show that), or that there is anyone whose
+             *       signature will be accepted. It is not final.
+             *     - `released`: the facts match the request and a release for it counts:
+             *       enough people the policy accepts have signed, and the denies that
+             *       `overrules` does not list are too few to stop the commit. It does
+             *       not say that the decision's `passes` is true, that the pull request
+             *       is merged or that GitHub shows a passed check. Passing `expires_at`
+             *       does not end it. It ends when a fact changes, when later denies are
+             *       enough to stop the commit without the listed ones, or when the gate
+             *       reads the same commit again and the release no longer counts, for
+             *       example because a signer has since approved the pull request on
+             *       GitHub and the policy excludes people who worked on it.
+             *     - `expired`: the facts match the request, `overrules` lists every deny
+             *       on the commit, no release for the request counts, and the time is
+             *       past `expires_at`. It does not say that nobody signed: `approvals`
+             *       still lists them. It can't be signed and never reads `open` again.
+             *       It reads `superseded` while a fact differs, and `released` if a
+             *       release signed in time counts again.
+             *     - `superseded`: a fact differs from the request, or no release for it
+             *       counts and `overrules` misses a deny on the commit. It can't be
+             *       signed while it reads this. It does not say that the request is over
+             *       for good. When the facts match again, for example after a policy
+             *       rollback, it reads `released` if a release for it still counts;
+             *       otherwise it stays `superseded` if `overrules` misses a deny, which
+             *       is never withdrawn, and if not it reads `open` again, or `expired`
+             *       when past `expires_at`.
              * @enum {string}
              */
             status: "open" | "released" | "expired" | "superseded";
@@ -2104,7 +2223,45 @@ export interface components {
             expires_at: string;
             /** Format: date-time */
             created_at: string;
-            /** @enum {string} */
+            /**
+             * @description The first that fits wins: `applied`, `rejected`, `superseded`,
+             *     `approved`, `expired`, `pending`.
+             *
+             *     - `pending`: fewer people have approved than `quorum` requires, the
+             *       base policy is the latest, and the time is at or before
+             *       `expires_at`. It does not say that nobody has approved, or that
+             *       there is anyone who may still approve or reject it. It is not
+             *       final. When the last approval it needs comes at or after
+             *       `applies_at`, it goes straight to `applied`, or to `superseded` if
+             *       the change can no longer be applied.
+             *     - `approved`: enough people have approved, the base policy is the
+             *       latest, and the change waits to be applied. It does not say that the
+             *       change is in force: a periodic job tries to apply it once
+             *       `applies_at` has come. It does not say that there is anyone who may
+             *       reject it either: `beginRejectProposal` lists who is refused. It
+             *       takes no more approvals and does not expire. It is not final, but
+             *       only `applied`, `rejected` or `superseded` follows it, never
+             *       `pending`.
+             *     - `applied`: the change was applied. It does not say that the change is
+             *       still in force: a later one may have replaced it. It is final.
+             *     - `expired`: fewer people have approved than `quorum` requires, the
+             *       base policy is the latest, and the time is past `expires_at`. It does
+             *       not say that anyone rejected it. It can't be approved or rejected and
+             *       never goes back to `pending`. It reads `superseded` once the base
+             *       policy is replaced or a new proposal for the same change replaces it.
+             *     - `superseded`: the base policy is no longer the latest, the change
+             *       could not be applied when it was due, or a new proposal for the same
+             *       change replaced it after it expired. It does not say that a person
+             *       rejected it. It is final once the gate has recorded it, normally
+             *       together with the new policy. Until then it reads `pending`,
+             *       `approved` or `expired` again if its base policy becomes the latest
+             *       again.
+             *     - `rejected`: an admin rejected the change; `rejection` says who, with
+             *       which key and when. It does not block a new proposal for the same
+             *       change. It is final, also after that key is revoked or that person
+             *       is no longer an admin.
+             * @enum {string}
+             */
             status: "pending" | "approved" | "applied" | "expired" | "superseded" | "rejected";
             approvals: components["schemas"]["Approval"][];
             /** @description Who rejected the change, with which key and when. Present only when status is `rejected`. */
@@ -2128,7 +2285,45 @@ export interface components {
             expires_at: string;
             /** Format: date-time */
             created_at: string;
-            /** @enum {string} */
+            /**
+             * @description The first that fits wins: `applied`, `rejected`, `superseded`,
+             *     `approved`, `expired`, `pending`.
+             *
+             *     - `pending`: fewer people have approved than `quorum` requires, the
+             *       base policy is the latest, and the time is at or before
+             *       `expires_at`. It does not say that nobody has approved, or that
+             *       there is anyone who may still approve or reject it. It is not
+             *       final. When the last approval it needs comes at or after
+             *       `applies_at`, it goes straight to `applied`, or to `superseded` if
+             *       the change can no longer be applied.
+             *     - `approved`: enough people have approved, the base policy is the
+             *       latest, and the change waits to be applied. It does not say that the
+             *       change is in force: a periodic job tries to apply it once
+             *       `applies_at` has come. It does not say that there is anyone who may
+             *       reject it either: `beginRejectProposal` lists who is refused. It
+             *       takes no more approvals and does not expire. It is not final, but
+             *       only `applied`, `rejected` or `superseded` follows it, never
+             *       `pending`.
+             *     - `applied`: the change was applied. It does not say that the change is
+             *       still in force: a later one may have replaced it. It is final.
+             *     - `expired`: fewer people have approved than `quorum` requires, the
+             *       base policy is the latest, and the time is past `expires_at`. It does
+             *       not say that anyone rejected it. It can't be approved or rejected and
+             *       never goes back to `pending`. It reads `superseded` once the base
+             *       policy is replaced or a new proposal for the same change replaces it.
+             *     - `superseded`: the base policy is no longer the latest, the change
+             *       could not be applied when it was due, or a new proposal for the same
+             *       change replaced it after it expired. It does not say that a person
+             *       rejected it. It is final once the gate has recorded it, normally
+             *       together with the new policy. Until then it reads `pending`,
+             *       `approved` or `expired` again if its base policy becomes the latest
+             *       again.
+             *     - `rejected`: an admin rejected the change; `rejection` says who, with
+             *       which key and when. It does not block a new proposal for the same
+             *       change. It is final, also after that key is revoked or that person
+             *       is no longer an admin.
+             * @enum {string}
+             */
             status: "pending" | "approved" | "applied" | "expired" | "superseded" | "rejected";
             /** @description Who rejected the change, with which key and when. Present only when status is `rejected`. */
             rejection?: components["schemas"]["Approval"];
