@@ -16,11 +16,13 @@ import {
   CdpWebAuthn,
   PINNED_AUTHENTICATOR_OPTIONS,
 } from "./webauthn";
-import { installWebKitPasskeys } from "./webkit_passkeys";
+import { forgetWebKitPasskeys, installWebKitPasskeys } from "./webkit_passkeys";
 
 export interface M2Human {
   context: BrowserContext;
   page: Page;
+  /** Puts the key in use away and takes an empty one, which is not on any account yet. */
+  takeAnotherKey: () => Promise<void>;
   close: () => Promise<void>;
 }
 
@@ -127,6 +129,7 @@ export async function newHuman(
       return {
         context,
         page,
+        takeAnotherKey: () => forgetWebKitPasskeys(context),
         close: async () => {
           await context.close();
         },
@@ -135,14 +138,20 @@ export async function newHuman(
     const page = await context.newPage();
     const cdp = await CdpWebAuthn.enable(page);
     try {
-      await cdp.addAuthenticator({
-        ...PINNED_AUTHENTICATOR_OPTIONS,
-        defaultBackupEligibility: options.backupEligible ?? false,
-        defaultBackupState: options.backupState ?? false,
-      });
+      const addKey = () =>
+        cdp.addAuthenticator({
+          ...PINNED_AUTHENTICATOR_OPTIONS,
+          defaultBackupEligibility: options.backupEligible ?? false,
+          defaultBackupState: options.backupState ?? false,
+        });
+      let held = await addKey();
       return {
         context,
         page,
+        takeAnotherKey: async () => {
+          await cdp.removeAuthenticator(held.id);
+          held = await addKey();
+        },
         close: async () => {
           try {
             await cdp.close();

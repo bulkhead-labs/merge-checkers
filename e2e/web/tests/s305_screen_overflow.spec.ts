@@ -185,12 +185,9 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
         timeout: 15_000,
       });
 
-      // Pending key.enroll from My keys.
-      await page.goto(appOrigin() + "/keys", { waitUntil: "domcontentloaded" });
-      await expect(page.getByTestId("keys-table")).toBeVisible({ timeout: 15_000 });
-      await page.getByTestId("keys-add-button").click();
-      await expect(page.getByTestId("proposal")).toBeVisible({ timeout: 15_000 });
-      keyEnrollPath = new URL(page.url()).pathname;
+      // Pending key.enroll.
+      keyEnrollPath = (await createProposal({ type: "key.enroll", person_login: "alice" }))
+        .approve_url;
       expect(keyEnrollPath).toMatch(/^\/proposals\/prp_[0-9a-f]{32}$/);
 
       // Pending key.revoke with the last-key warning, started from People.
@@ -643,6 +640,9 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
           timeout: 15_000,
         });
         await fits("keys revoke dialog", page.getByTestId("revoke-key-dialog"));
+        await page.keyboard.press("Escape");
+        await page.getByTestId("keys-add-button").click();
+        await fits("add key, step 1", page.getByTestId("key-confirmation"));
         await page.keyboard.press("Escape");
         await expect(page.getByTestId("revoke-key-dialog")).toHaveCount(0);
 

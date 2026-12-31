@@ -1,15 +1,14 @@
 import { test, expect } from "playwright/test";
 
-import { setUpGate, signChange, takeInviteLink } from "./support/people";
-import { appOrigin, enrollKey, newHuman, signIn } from "./support/ui";
+import { setUpGate } from "./support/people";
+import { appOrigin, newHuman } from "./support/ui";
 import { expectScreenFits } from "./support/overflow";
 
 test.setTimeout(120_000);
 
-// S-276-2: a second key from My keys, on a second authenticator.
-test("S-276-2 add a second key from My keys and sign in with it", async ({ browser }) => {
+// S-276-2: a second key from My keys, on a second authenticator (S-369-1 signs in with it).
+test("S-276-2 a second key from My keys ends the last-key warnings", async ({ browser }) => {
   const alice = await newHuman(browser);
-  const spare = await newHuman(browser);
   try {
     const page = alice.page;
     await setUpGate(alice, "alice");
@@ -41,22 +40,13 @@ test("S-276-2 add a second key from My keys and sign in with it", async ({ brows
     expect(new URL(page.url()).pathname).toBe("/keys");
 
     await page.getByTestId("keys-add-button").click();
-    await expect(page.getByTestId("proposal-people-sentence")).toContainText(
-      "Lets alice (You) add a key",
-      { timeout: 15_000 },
-    );
-    await expectScreenFits(page, {
-      screen: "add key proposal",
-      loaded: page.getByTestId("proposal-people-sentence"),
+    await page.getByTestId("key-confirmation-confirm").click();
+    await expect(page.getByTestId("add-key-dialog")).toBeVisible({ timeout: 15_000 });
+    await alice.takeAnotherKey();
+    await page.getByTestId("add-key-create").click();
+    await expect(page.getByTestId("add-key-status")).toHaveText("Your new key was added.", {
+      timeout: 15_000,
     });
-    await signChange(page);
-    await expectScreenFits(page, {
-      screen: "applied add key proposal",
-      loaded: page.getByTestId("proposal"),
-    });
-    const link = await takeInviteLink(page);
-    await enrollKey(spare, link, "alice", "Hardware or device key");
-    await signIn(spare, "alice");
 
     await page.goto(appOrigin() + "/keys", { waitUntil: "domcontentloaded" });
     await expect(page.getByTestId("keys-revoke-button")).toHaveCount(2, { timeout: 15_000 });
@@ -78,6 +68,5 @@ test("S-276-2 add a second key from My keys and sign in with it", async ({ brows
     });
   } finally {
     await alice.close();
-    await spare.close();
   }
 });
