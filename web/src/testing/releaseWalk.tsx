@@ -3,8 +3,8 @@
  * App, a gate that changes meanwhile (releaseModel.ts), and answers that come in
  * any order, late, old or not at all. After each step no sentence in the state banner, the
  * decision box or the key confirmation may contradict what its row in releaseLines.ts says
- * makes it false. Of the rest of the page only the decision state in Technical details is
- * checked: it has to agree with the box, and nothing may call the decision incomplete.
+ * makes it false. All other words on the page, in closed sections too, are checked against
+ * what the answers said about the checks (wholePage.ts).
  *
  * To add a dialog, such as the one for Deny (#365):
  * - TEST_IDS.keyConfirmation finds the open dialog, and `dialog`, `attempt` and
@@ -36,6 +36,8 @@ import {
   type Refusal,
   type When,
 } from "./releaseModel";
+
+import { wholePageProblem } from "./wholePage";
 
 const PR = "/prs/acme/app/7";
 export const STEPS = 40;
@@ -115,15 +117,6 @@ export interface Coverage {
 const failed = (part: unknown): part is Failure => part === "failed" || part === "chain_invalid";
 /** "getPR 3: now, no event" -> "getPR: now" */
 export const stepKind = (name: string): string => name.replace(/ \d+:/, ":").replace(", no event", "");
-
-/** What the decision state in Technical details can't say beside these states of the box. */
-const STATE_WORDS: Record<string, RegExp> = {
-  waiting: /Deciding|complete|invalid|passes/,
-  finished: /Deciding|no verdict/,
-  can_sign: /Deciding|no verdict|invalid|passes/,
-  released: /no verdict|invalid|does not pass|denied/,
-  approved: /no verdict|invalid|does not pass|denied/,
-};
 
 export class ReleaseWalk {
   readonly log: string[] = [];
@@ -613,8 +606,8 @@ export class ReleaseWalk {
     if (truth.moved) {
       add("checks are running", 0.5, () => truth.decide("running"), "decision.opened");
     }
-    if (truth.missing && !truth.moved) {
-      add("the last check finishes", 1.5, () => truth.finish(), "verdict.recorded");
+    if (truth.missing.length > 0 && !truth.moved) {
+      add("the next check finishes", 1.5, () => truth.finish(), "verdict.recorded");
     }
     const sign = (person: string) => () => void truth.sign(truth.create()!, person);
     if (truth.releasable()) {
@@ -793,11 +786,9 @@ export class ReleaseWalk {
     if (!page) {
       return null;
     }
-    const whole = this.gate.page.textContent;
-    const state = /Decision state(.*?)Settlement/.exec(whole)?.[1];
-    const contradicts = STATE_WORDS[panel?.getAttribute("data-state") ?? ""];
-    if (/incomplete/i.test(whole) || (state !== undefined && contradicts?.test(state))) {
-      return this.failure(`the decision box is "${panel?.getAttribute("data-state")}"\nbut Technical details say "${state}".`);
+    const wrong = wholePageProblem(this.gate.page, this.facts, page.pr);
+    if (wrong) {
+      return this.failure(wrong);
     }
     const request = this.dialog && this.latestRequest(this.dialog.id);
     const context: Omit<Context, "place" | "whole"> = {

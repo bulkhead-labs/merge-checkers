@@ -529,7 +529,7 @@ export const SENTENCES: Sentence[] = [
     },
   },
   { text: "Use Refresh.", in: "panel", stands: ADVICE },
-  { text: "Held", in: "banner", falseWhen: (c) => waitsForRelease(c) ?? denied(c) },
+  { text: "Held", in: "banner", falseWhen: (c) => cardsMiss(c) ?? waitsForRelease(c) ?? denied(c) },
   { text: "Denied", in: "page", falseWhen: isStopped },
   {
     text: "Denied by {person}",
@@ -612,11 +612,14 @@ export const SENTENCES: Sentence[] = [
     in: "panel",
     falseWhen: takesNoRelease,
   },
-  { text: "Waiting for the other checks", in: "panel", falseWhen: checkMissing },
+  { text: "Waiting for the other checks", in: "panel", falseWhen: (c) => cardsMiss(c) ?? checkMissing(c) },
+  { text: "There's a newer result", in: "page", falseWhen: newerResult },
+  { text: "This page was read before it. Use Refresh to see it.", in: "panel", falseWhen: newerResult },
   {
-    text: "Still waiting for {check}.",
+    text: "Still waiting for {checks}.",
     in: "panel",
-    falseWhen: (c, { check }) => checkMissing(c) ?? unless(namesMissing(c).includes(check!), NEVER),
+    falseWhen: (c, { checks }) =>
+      checkMissing(c) ?? unless(checks!.split(" and ").sort().join() === [...new Set(namesMissing(c))].sort().join(), NEVER),
   },
   {
     text: "Still waiting for at least one check.",
@@ -990,11 +993,28 @@ function checkMissing(c: Context): Reason {
 
 /** The checks that an explainHold named as still running, and that no answer has a verdict from. */
 const namesMissing = (c: Context): string[] => {
-  const answered = known(c).flatMap((fact) => (fact.kind === "request" ? [] : fact.answered));
+  const answered = known(c).flatMap((fact) => (fact.kind === "request" ? [] : Object.keys(fact.verdicts)));
   return known(c)
     .flatMap((fact) => (fact.kind === "hint" ? fact.waitsFor : []))
     .filter((check) => !answered.includes(check));
 };
+
+/** An answer with a verdict or a result that the check cards don't have: they only draw getPR. */
+function cardsMiss({ facts, page: { pr } }: Context): Reason {
+  const newer = facts.find(
+    (fact) =>
+      fact.n === pr.n &&
+      (fact.kind === "request"
+        ? !pr.complete
+        : (fact.decided && !pr.decided) || (fact.complete && !pr.complete) || Object.keys(fact.verdicts).some((check) => !(check in pr.verdicts))),
+  );
+  return newer ? told(newer, "there is a result that the check cards don't have") : null;
+}
+
+/** That there is a result that the page doesn't have, and a check without a verdict. */
+function newerResult(c: Context): Reason {
+  return cardsMiss(c) ? checkMissing(c) : NEVER;
+}
 
 function checksRun(c: Context): Reason {
   return c.page.pr.decided ? NEVER : (checksFinished(c, c.page.pr.n) ?? movedAway(c));
@@ -1146,7 +1166,7 @@ function signedCount(c: Context, count: number, people: string[]): Reason {
 const PERSON = "(?:alice(?: \\(You\\))?|Unknown person \\(per_[bc]{4}…\\))";
 const VALUES: Record<string, string> = {
   change: "\\d+",
-  check: "[a-z0-9-]+",
+  checks: "[a-z0-9-]+(?: and [a-z0-9-]+)?",
   commit: "[0-9a-f]{7}",
   count: "\\d+",
   needed: "\\d+",

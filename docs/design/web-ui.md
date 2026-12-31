@@ -570,8 +570,28 @@ claim too.
   wins, until a later answer settles it.
 - A check that has a verdict in any answer keeps it. Every check has one once `getPR`
   says `complete`, `explainHold` names none that is pending, or a release request
-  exists. After that an older `getPR` gives `finished`, never `waiting`, or `released`
-  when an answer says that a release counts.
+  exists.
+- **What the checks concluded comes from `getPR` alone.** The cards, the passed checks,
+  History and Technical details can only draw that answer. When another answer has a
+  verdict or a result that it misses (`isBehind`), every part of the page says that there
+  is something newer, and none says what the checks concluded or that something isn't there
+  yet:
+
+  | Part | While `getPR` is behind |
+  | --- | --- |
+  | Banner, badge and box | `behind`, or `finished` once every check has a verdict; never Held, `waiting` or a release button |
+  | What the checks found, no passed checks, Checks and verdicts | "There are newer results than the ones here. Use Refresh to see them." |
+  | Passed checks | The count says "loaded" |
+  | Output of a check whose verdict only another answer has | Its result isn't loaded |
+  | Status, History and Decision records, when `getPR` has no result | "Newer result", never "deciding" |
+  | Decision state, and a missing settlement | "a newer result isn't loaded", "not loaded" |
+
+  The states above these two in the table under Decision box go first, because they are true
+  whatever the checks said. So once an answer says that a release counts, the box says
+  Released, without a word about what GitHub shows. When a new verdict is known and no
+  result yet, it still says "Checking now". The next live read or a Refresh brings the rest.
+- The decision reasons in Technical details are headed "as recorded": a hold recorded
+  early keeps the reasons that it had then.
 - Facts are kept per decision. A decision that `explainHold` names and that is neither
   `getPR`'s nor in its `history` is a newer one. So is one from the `history` when
   `explainHold` was asked after that `getPR` arrived: installing an old policy again
@@ -649,7 +669,8 @@ claim too.
 | `stale` | A newer version is waiting | none |
 | `released` | Released | none |
 | `approved` | Passed | none |
-| `finished`: `getPR` is from before the checks finished | The checks have finished | Refresh |
+| `behind`: another answer has a newer result than `getPR`, and a check has no verdict yet | There's a newer result | Refresh |
+| `finished`: the same, and every check has a verdict | The checks have finished | Refresh |
 | `waiting`: one check already holds it, and another has no verdict yet | Waiting for the other checks | none |
 | `deciding` | Checking now | none |
 | `invalid`: the gate couldn't work out a result | This can't be released | none |
@@ -665,14 +686,14 @@ claim too.
 - While a deny stops it, the states before anyone can decide have the title "Denied".
 - An objection or a failed check holds a pull request at once, and the gate takes no
   release before every check has a verdict. Until then the box is `waiting`: the banner
-  and the badge say Held, and the box names the checks without a verdict ("Still waiting
+  and the badge say Held, and the box (`behind` too) names the checks without a verdict ("Still waiting
   for `first-check`."), or says "Still waiting for at least one check." when no
   `explainHold` named them. The last verdict (`verdict.recorded`) makes the page read
   again, and then the box offers the release.
 - Nothing else on the page calls such a decision incomplete or says that it can't be
-  released. The decision state in Technical details follows the box: "a check has no
-  verdict yet" while it is `waiting`, and "complete" once any answer shows every
-  verdict. For a decision that isn't valid it says "invalid", and nothing about the checks.
+  released. The decision state in Technical details says "a check has no verdict yet"
+  while the box is `waiting`. For a decision that isn't valid it says "invalid", and nothing
+  about the checks.
 - The hint about who can release it never locks signing; the server decides. Release
   opens the key confirmation on this page. "Open the request" and "Open a request for
   someone else" open the request's own page, to share.
@@ -726,6 +747,9 @@ claim too.
   the bottom, at most 40vh, with padding so it never covers content or focus. A
   long reason scrolls and the button stays in view.
   The order in the page is the same at every width.
+- `web/src/testing/wholePage.ts` lists the words that no part of the page may say, closed
+  sections too, once an answer has made them false. The same walks check it after every
+  step, and `s457_waiting.test.tsx` checks it for orders of answers written by hand.
 - `web/src/s419_random_steps.test.tsx` takes the banner, this box and the key
   confirmation through random steps. It fails when a sentence contradicts what its row
   in `web/src/testing/releaseLines.ts` says makes it false. The rows are written by hand,

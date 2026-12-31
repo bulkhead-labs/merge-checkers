@@ -338,9 +338,10 @@ describe("what the pull request page knows about the release", () => {
     it("a result that only explainHold has doesn't mean that the checks have finished", () => {
       const running = page(NONE, { status: "deciding", recorded_seq: null, passes: null, complete: false });
       const known = after(NOTHING, read(running, waits("first-check")));
-      expect(decisionState(known)).toEqual({ state: "waiting", opens: null });
-      expect(prBadgeStatus(known)).toBe("held");
-      expect(banner(known)).toBe("Held");
+      expect(decisionState(known)).toEqual({ state: "behind", opens: null });
+      expect(prBadgeStatus(known)).toBe("behind");
+      expect(banner(known)).toBe("There's a newer result");
+      expect(text(known)).toContain("Still waiting for `first-check`.");
     });
   });
 

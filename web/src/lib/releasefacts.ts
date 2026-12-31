@@ -657,17 +657,51 @@ function recordFinished({ decision }: PRDetail): boolean {
   return decision !== null && decision.recorded_seq !== null && decision.status !== "deciding";
 }
 
+/** Whether an answer has a result of a decision that getPR shows as still deciding. */
+export function missesResult(
+  known: Known,
+  { decision_id: id, recorded_seq: seq, status }: Pick<PRDetail["history"][number], "decision_id" | "recorded_seq" | "status">,
+): boolean {
+  return (seq === null || status === "deciding") && factsOf(known, id).finished;
+}
+
+/** The checks that another answer has a verdict from, and getPR doesn't. */
+export function missingVerdicts(known: Known): string[] {
+  const shownHere = (known.detail?.decision?.verdicts ?? []).map(({ check }) => check);
+  return shown(known).answered.filter((check) => !shownHere.includes(check));
+}
+
 /**
- * "checking": as far as the page knows. "waiting": there is a result, and a check without a
- * verdict. "finished": every check has one, but getPR is from before that.
+ * True when another answer has a verdict or a result that the getPR on screen misses. The
+ * check cards, the passed checks, the history and Technical details can only draw getPR. So
+ * while this is true nothing on the page says what the checks concluded, or that something
+ * is not there yet: it all says that there is something newer.
  */
-export function checksState(known: Known): "checking" | "waiting" | "finished" | "recorded" {
+export function isBehind(known: Known): boolean {
+  const decision = known.detail?.decision;
+  if (!decision) {
+    return false;
+  }
+  const lastVerdict = decision.valid && !decision.complete && shown(known).finished && shown(known).allIn;
+  return missingVerdicts(known).length > 0 || missesResult(known, decision) || lastVerdict;
+}
+
+/**
+ * What the checks on screen have come to. "waiting": there is a result, and a check without
+ * a verdict. "behind" and "finished": there is a newer result than getPR's, and in "finished"
+ * every check has a verdict. The others say what getPR says.
+ */
+export function checksState(known: Known): "checking" | "waiting" | "behind" | "finished" | "recorded" {
   const { detail } = known;
-  if (detail && recordFinished(detail) && (detail.decision!.complete || !detail.decision!.valid)) {
+  const recorded = detail !== null && recordFinished(detail);
+  if (recorded && !detail.decision!.valid) {
     return "recorded";
   }
   const { finished, allIn } = shown(known);
-  return !finished ? "checking" : allIn ? "finished" : "waiting";
+  if (finished && isBehind(known)) {
+    return allIn ? "finished" : "behind";
+  }
+  return !recorded ? "checking" : detail.decision!.complete ? "recorded" : "waiting";
 }
 
 /** The checks without a verdict, as far as any answer named them. */

@@ -458,7 +458,10 @@ export function viewerReasonText(viewer: string | null | undefined): string | nu
 }
 
 /** The badge of a decision in the history, where only its deny state is known. */
-export function historyBadgeStatus({ status, deny_state }: PRDetail["history"][number]): string {
+export function historyBadgeStatus({
+  status,
+  deny_state,
+}: Pick<PRDetail["history"][number], "deny_state"> & { status: string }): string {
   return deny_state === "stops" ? "denied" : deny_state === "overruled" ? "released" : status;
 }
 
@@ -480,27 +483,27 @@ export function prBadgeStatus(known: Known): string {
     case "waiting":
       // Only an objection or a failed check gives a result this early, and that holds it.
       return "held";
+    case "behind":
     case "finished":
-      return "finished";
+      return checks;
     case "checking":
       return "deciding";
   }
 }
 
 /**
- * "Decision state" in Technical details. It never says less than the decision box: what the
- * checks have done comes from every answer, not only from `getPR`. A decision that isn't
- * valid says nothing about its checks: `complete` is false for it whatever they said.
+ * "Decision state" in Technical details. A decision that isn't valid says nothing about its
+ * checks: `complete` is false for it whatever they said.
  */
 export function decisionStateWords(known: Known, decision: NonNullable<PRDetail["decision"]>): string {
   const checks = checksState(known);
   if (checks === "checking") {
     return "Deciding";
   }
-  const verdicts = checks === "waiting" ? "a check has no verdict yet" : "complete";
-  if (decision.recorded_seq === null) {
-    return verdicts;
+  if (checks === "behind" || checks === "finished") {
+    return "a newer result isn't loaded";
   }
+  const verdicts = checks === "waiting" ? "a check has no verdict yet" : "complete";
   const result =
     decisionDenyState(known) === "stops"
       ? "denied by a person"
