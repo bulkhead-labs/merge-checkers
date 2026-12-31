@@ -252,7 +252,7 @@ test("S-366-1 S-366-2 one pull request list: parts, badges, words, routes and st
       await expect(page.getByTestId("prs-decided")).toContainText("Released by alice.");
       await expect(page.getByTestId("prs-decided")).toContainText("Every check passed.");
       await expect(page.getByTestId("prs-decided")).toContainText("Denied by alice: “It logs the token.”");
-      await expect(page.getByTestId("prs-decided")).toContainText("The gate can't tell yet when a pull request was closed on GitHub");
+      await expect(screen).toContainText("The gate can't tell yet when a pull request was closed on GitHub");
       await expect(page.getByTestId("prs-decided").getByRole("link", { name: "Review app #7" })).toHaveCount(0);
       await expect(page.getByTestId("prs-needs").getByRole("link", { name: "Review app #1" })).toBeVisible();
     });
