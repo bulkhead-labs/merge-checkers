@@ -56,9 +56,11 @@ import {
 import {
   checkKindLabel,
   historyBadgeStatus,
+  holdingChecks,
   prBadgeStatus,
 } from "../lib/prwords";
 import {
+  checksState,
   decisionDenyState,
   isComplete,
   isDenied,
@@ -69,6 +71,7 @@ import {
   learn,
   missesDeny,
   nothingKnown,
+  pageDenies,
   requestFacts,
   startOver,
   type Answer,
@@ -343,7 +346,7 @@ function LoadedPRDetail({
       </ul>
     );
   };
-  const heldVerdicts = decision
+  const otherVerdicts = decision
     ? decision.verdicts.filter((verdict) => verdict.kind !== "pass")
     : [];
   const passingVerdicts = decision
@@ -356,18 +359,29 @@ function LoadedPRDetail({
     passedFindings > 0 ? `, with ${passedFindings} ${passedFindings === 1 ? "finding" : "findings"}` : ""
   })`;
 
+  // The section has everything that didn't pass, and not all of that has to hold anything.
+  const holding = holdingChecks(decision);
+  const denied = isDenied(known);
+  const denies = pageDenies(known).items.length > 0;
+  const allHeldIt =
+    (otherVerdicts.length > 0 || denied) &&
+    otherVerdicts.every((verdict) => holding.includes(verdict.check)) &&
+    denies === denied &&
+    content.otherRuns.length === 0;
+  const checksFinished = checksState(known) === "recorded" && decision?.complete;
+
   return (
     <>
       <section className="detail-section" aria-labelledby="pr-held-title" data-testid={TEST_IDS.prHeldReasons}>
         <h3 id="pr-held-title">
-          {heldVerdicts.length > 0 || isDenied(known) ? "What held it" : "What the checks found"}
+          {allHeldIt ? "What held it" : denies ? "What people and checks said" : "What the checks found"}
         </h3>
         <DenyCards detail={detail} known={known} names={names} />
         {decision ? (
-          heldVerdicts.length === 0 ? (
-            <p className="status-text">No check objected.</p>
+          otherVerdicts.length === 0 ? (
+            <p className="status-text">{checksFinished ? "No check objected." : "No check has objected so far."}</p>
           ) : (
-            heldVerdicts.map((verdict) => {
+            otherVerdicts.map((verdict) => {
               const runContent = content.runs.get(verdict.check);
               const checkFindings = findingsOf(verdict.check);
               const checkWord =
@@ -1323,11 +1337,12 @@ export function PRDetailPage({
   });
 
   /** The box and its button go while the page loads, so the reader is taken to the title. */
-  const onReload = async () => {
-    await load();
+  const loadFromBox = async (): Promise<boolean> => {
+    const loaded = await load();
     if (!document.activeElement || document.activeElement === document.body) {
       titleRef.current?.focus();
     }
+    return loaded;
   };
 
   const openConfirmation = (next: ReleaseRequest, missed: boolean, take: (answer: Answer) => void) => {
@@ -1395,7 +1410,7 @@ export function PRDetailPage({
       if (error instanceof FlowError && error.status === 409) {
         take({ kind: "start refused", decision });
         // A failed reload replaces the page with its own error.
-        if (await load()) {
+        if (await loadFromBox()) {
           setReleaseError({ refused: true, text: message });
         }
       } else {
@@ -1500,7 +1515,7 @@ export function PRDetailPage({
         onShowAll={() => setShowAll(true)}
         onStartRelease={() => void onStartRelease()}
         onRefresh={() => void load()}
-        onReload={() => void onReload()}
+        onReload={() => void loadFromBox()}
         liveSlot={<LiveStatus status={liveStatus} />}
       />
       {request && reading && view.kind === "loaded" ? (

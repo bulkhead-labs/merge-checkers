@@ -236,11 +236,39 @@ interface PRFindingWithCheck {
   message: string;
 }
 
-/** Findings from this decision's checks that did not pass, in verdict order. */
-export function heldFindings(detail: PRDetail, content: MatchedContent): PRFindingWithCheck[] {
+/**
+ * The checks that certainly hold this decision. One that objected or wasn't sure doesn't
+ * always: what an advisory check found holds nothing, and the weight of a required one can
+ * be too small. The page is told neither, only the engine's reasons
+ * (`internal/engine/decide.go`):
+ * - `check_error`: every check that couldn't finish holds it, an advisory one too.
+ * - `deny_threshold`: required checks that objected hold it.
+ * - `needs_person`: too few required checks passed. A policy whose required checks can't
+ *   pass it together isn't valid, so at least one of them didn't pass.
+ * So for the last two the page knows which check only when a single one comes into question.
+ */
+export function holdingChecks(decision: PRDetail["decision"]): string[] {
+  const reasons = (decision?.reasons ?? []).map(({ code }) => code);
+  const having = (...kinds: string[]) =>
+    (decision?.verdicts ?? []).filter(({ kind }) => kinds.includes(kind)).map(({ check }) => check);
+  if (reasons.includes("check_error")) {
+    return having("error");
+  }
+  const possible = reasons.includes("deny_threshold")
+    ? having("deny")
+    : reasons.includes("needs_person")
+      ? having("deny", "grey")
+      : [];
+  return possible.length === 1 ? possible : [];
+}
+
+/** Findings of the checks that hold this decision, in verdict order. */
+function holdingFindings(detail: PRDetail, content: MatchedContent): PRFindingWithCheck[] {
+  const holding = holdingChecks(detail.decision);
   const out: PRFindingWithCheck[] = [];
   for (const verdict of detail.decision?.verdicts ?? []) {
-    if (verdict.kind === "pass") {
+    // A check that couldn't finish holds it because of that, not because of a finding.
+    if (verdict.kind === "error" || !holding.includes(verdict.check)) {
       continue;
     }
     for (const finding of content.runs.get(verdict.check)?.findings ?? []) {
@@ -257,9 +285,12 @@ export function heldFindings(detail: PRDetail, content: MatchedContent): PRFindi
   return out;
 }
 
-/** What the checks found, as "it …", or null when it doesn't fit in a few words. */
+/**
+ * Why it is held, as "it …", from the findings of the check that holds it. Null when the
+ * page can't tell which check that is, or when it doesn't fit in a few words.
+ */
 export function prCause(detail: PRDetail, content: MatchedContent): string | null {
-  const findings = heldFindings(detail, content);
+  const findings = holdingFindings(detail, content);
   if (findings.length === 0) {
     return null;
   }

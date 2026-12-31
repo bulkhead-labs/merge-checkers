@@ -133,6 +133,15 @@ const saysCurrent = (c: Context, fact: Fact): boolean =>
   fact.n === about(c) &&
   (fact.kind === "pr" ? fact.current : fact.kind === "hint" ? fact.allowed : fact.status === "open" || fact.status === "released");
 /**
+ * An answer that proves that the change that `fact` tells of was taken back since. An
+ * explainHold that says it can't be released now, and a later one that says it passes: the
+ * gate records that, or counts a release, only while the decision is the current one. After a
+ * getPR it proves nothing: a decision that passed before goes on saying so.
+ */
+const takesBack = (c: Context, one: Fact, fact: Fact): boolean =>
+  one.asOf > fact.asOf &&
+  (saysCurrent(c, one) || (fact.kind === "hint" && one.kind === "hint" && one.n === fact.n && one.passes));
+/**
  * An answer that says there is something newer than this decision, unless a newer answer says
  * that the change was taken back. A newer decision stays newer here.
  */
@@ -140,7 +149,7 @@ const movedFact = (c: Context): Fact | null =>
   c.facts.find(
     (fact) =>
       saysMoved(c, fact) &&
-      (fact.n > about(c) || !c.facts.some((one) => saysCurrent(c, one) && one.asOf > fact.asOf)),
+      (fact.n > about(c) || !c.facts.some((one) => takesBack(c, one, fact))),
   ) ?? null;
 /** An explainHold that says so, unless one that was asked for since says that a release can start. */
 const maybeStale = (c: Context): Fact | null =>
@@ -562,7 +571,8 @@ export const SENTENCES: Sentence[] = [
     falseWhen: (c, { person }) =>
       isStopped(c) ?? unless([...allDenies(c)].some((id) => who(person!).includes(id) && madeEarlier(c, id)), NEVER),
   },
-  { text: "Every check passes on this one.", in: "panel", falseWhen: (c) => unless(c.page.pr.approved, NEVER) },
+  { text: "Every check passes on this one.", in: "panel", falseWhen: (c) => unless(c.page.pr.allPass, NEVER) },
+  { text: "Not every check passes on this one.", in: "panel", falseWhen: (c) => unless(!c.page.pr.allPass, "every check passed") },
   { text: "It takes {count} people to release it.", in: "panel", falseWhen: (c, { count }) => needs(c, Number(count)) },
   {
     text: "{count} of {needed} denies",

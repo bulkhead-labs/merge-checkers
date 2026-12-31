@@ -183,6 +183,40 @@ describe("S-365-5 the page", () => {
   });
 });
 
+describe("S-365-5 what a check said is never more than the page knows", () => {
+  const rule = (kind: string) => verdict("ci-workflow-edits", kind);
+  const ai = (kind: string) => verdict("first-check", kind, { provider: "p", model: "m" });
+  const PASSED = { status: "approved", passes: true, reasons: [{ code: "pass_threshold" }] };
+  const held = (code: string) => ({ status: "held", passes: false, reasons: [{ code }] });
+  const below: DenyView = { ...DENIED, state: "below", needed: 2 };
+  const FOUND = "What the checks found";
+  const HELD = "What held it";
+  const BOTH = "What people and checks said";
+
+  it.each<[string, object[], object, DenyView, string]>([
+    ["an advisory objection on a passed one", [rule("pass"), ai("deny")], PASSED, DETAIL.denies, FOUND],
+    ["a check that wasn't sure on a passed one", [rule("pass"), ai("grey")], PASSED, DETAIL.denies, FOUND],
+    ["the only objection of a held one", [rule("deny"), ai("pass")], held("deny_threshold"), DETAIL.denies, HELD],
+    ["two objections, of which one can be advisory", [rule("deny"), ai("deny")], held("deny_threshold"), DETAIL.denies, FOUND],
+    ["an objection under the threshold", [rule("pass"), ai("deny")], held("needs_person"), DETAIL.denies, HELD],
+    ["a check that couldn't finish", [rule("pass"), ai("error")], held("check_error"), DETAIL.denies, HELD],
+    ["a deny, and every check passes", [rule("pass")], PASSED, DENIED, HELD],
+    ["a deny, and an advisory objection", [rule("pass"), ai("deny")], PASSED, DENIED, BOTH],
+    ["too few denies on a passed one", [rule("pass")], PASSED, below, BOTH],
+  ])("%s", async (_name, verdicts, decision, denies, title) => {
+    await open(detailOf(denies, { ...decision, verdicts } as Partial<Decision>), null);
+    expect(textOf(TEST_IDS.prHeldReasons)!.split("\n")[0]).toBe(title);
+    // What didn't pass is on the page either way, above the closed sections.
+    const didNotPass = verdicts.some((item) => (item as { kind: string }).kind !== "pass");
+    expect(textOf(TEST_IDS.prHeldReasons)!.includes("No check objected.")).toBe(!didNotPass);
+  });
+
+  it("doesn't say that no check objected while they run", async () => {
+    await open(detailOf(DETAIL.denies, { status: "deciding", recorded_seq: null, complete: false, passes: null }), null);
+    expect(textOf(TEST_IDS.prHeldReasons)).toBe(`${FOUND}\nNo check has objected so far.`);
+  });
+});
+
 describe("S-365-5 reads-pr: a pull request that can't be read again", () => {
   it("keeps the old page, says it may be old, and still lets the gate decide", async () => {
     await open();
@@ -291,7 +325,8 @@ describe("S-365-5 box-log: an event log that failed its check", () => {
 it("S-365-2 a clean push after a deny still needs a person, and releasing says it overrules", async () => {
   // The deny was on the commit before; every check passes on this one.
   const earlier: DenyView = { ...DENIED, items: [{ ...DENIED.items[0]!, head_sha: "7".repeat(40) }] };
-  await open(detailOf(earlier, { status: "approved", passes: false }), hint(earlier, { outcome: "approved" }));
+  const { verdicts } = withChecks(verdict("ci-workflow-edits", "pass"), verdict("first-check", "pass", { provider: "p", model: "m" })).decision!;
+  await open(detailOf(earlier, { status: "approved", passes: false, verdicts }), hint(earlier, { outcome: "approved" }));
   expect(banner()).toBe(
     "Denied by ben\n“It logs the token.”\nThe gate won't let it merge. After a new push it is checked again, and still needs a person to release it.",
   );

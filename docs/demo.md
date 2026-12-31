@@ -226,7 +226,7 @@ a new destination."
 **Pull requests** and open **Speed up login** (storefront #3). Do not release
 it.
 
-**You should see:** PR #3 is **Held**. **Why it's held** lists `first-check`
+**You should see:** PR #3 is **Held**. **What held it** lists `first-check`
 tagged **AI check** and the path `src/auth/login.ts`; the diff marks the added
 line `if (user.lastLoginAt) return createSession(user);` with the finding
 "This creates a session before the password is checked. Anyone who knows a

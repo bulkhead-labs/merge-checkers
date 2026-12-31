@@ -700,6 +700,7 @@ describe("S-258-2 the pull request page shows only the pull request in the URL",
 
 /** Adds first-check's verdict, and the run behind it, to a decision. */
 function withVerdict(detail: PRDetail, runId: string, kind = "deny"): PRDetail {
+  detail.decision!.reasons = kind === "deny" ? [{ code: "deny_threshold" }] : [];
   detail.decision!.verdicts = [
     {
       check: "first-check",

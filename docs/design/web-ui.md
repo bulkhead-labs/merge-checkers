@@ -407,10 +407,25 @@ claim too.
   it; What changed (the diff); the author's description (closed, labelled
   untrusted); passed checks and History (closed, with their counts); Technical
   details (closed).
-- What held it has one card per check that didn't pass, tagged Rule check or
+- What held it has one card per deny and per check that didn't pass, tagged Rule check or
   AI check (Check when it has no run), with each finding's path, message and place in the diff.
-  It is called "What the checks found" when nothing holds it. Passed checks list
-  their findings the same way.
+  It has that name only when all that is in it holds the pull request, or stops it. Else
+  it is "What the checks found", or "What people and checks said" with a deny in it. With
+  no card it says "No check objected.", or "No check has objected so far." before the
+  checks have finished. Passed checks list their findings the same way.
+- **What a check's result means** (`internal/engine/decide.go`). The status `approved`
+  means that the required checks that passed have enough weight. It doesn't mean that every
+  check passed: an advisory check can object or be unsure, and so can a required one whose
+  weight is under the threshold. The page isn't told which checks are advisory or what they
+  weigh, so it never takes a check that didn't pass for the cause. `holdingChecks`
+  (`lib/prwords.ts`) names what holds a decision, from the engine's reasons:
+
+  | Reason | What holds it, as far as the page knows |
+  | --- | --- |
+  | `check_error` | Every check that couldn't finish, an advisory one too |
+  | `deny_threshold` | The check that objected, when only one did |
+  | `needs_person` | The check that objected or wasn't sure, when only one did. The required checks of a valid policy can pass it together, so one of them didn't |
+  | any other, or no reason | Nothing it can name |
 - The error that a check's run recorded is on its card, as untrusted text: "It
   reported: …", cut at 300 characters, with a warning when it has hidden or
   direction-changing characters. Technical details has all of it.
@@ -421,7 +436,9 @@ claim too.
 
 - It says what happened, never who can release it: "Held: it edits a workflow",
   "Denied by bob" with the reason, "Released by alice", "Passed", "Checking now".
-  "Held" has a cause only when the page can name one.
+  "Held" has a cause, and says why a workflow needs a person, only when the page knows
+  which check holds it (`holdingChecks`), that check finished, and its findings fit in a
+  few words. With two objections it is "Held" alone.
 - Denies that are too few to stop it have a banner of their own beside the first:
   "1 of 2 denies", who and why, and how many more people it takes. Overruled denies
   aren't counted.
@@ -509,16 +526,17 @@ claim too.
   deny yet: "Someone denied this, so the release doesn't count. Use Refresh to read
   the deny."
 - What held it starts with one card per deny (`pr-denies`): who, when and the
-  reason. A deny made on another PR with the same commit names that PR. Below the
-  number needed it says "1 of 2 denies so far. It isn't stopped yet."; after a
-  release "Overruled by a release."
+  reason. A deny made on another PR with the same commit names that PR. After a release
+  it says "Overruled by a release." Only the banner says how many more it takes.
 - The banner says "Denied by bob" or "Denied by 2 people", the reasons, and that a new
   push still needs a person. The box is titled "Denied", and its button is
   "Overrule and release". `data-deny` on the box is the state: none, below, stops or
   overruled.
 - A deny names the commit it was signed for (`head_sha`). When every deny is from an
   earlier commit of this pull request the box says "Denied before, so a person
-  decides", with who and why, and "Every check passes on this one." when that is so.
+  decides", with who and why. It adds "Every check passes on this one." only when the
+  decision has results and each of them is `pass`, and "Not every check passes on this
+  one." when any isn't, whatever the decision's status.
 - An `explainHold` answer that doesn't know every deny on the page is from before
   it, and is treated as no answer.
 - A reason is untrusted text: a text node in its own `<bdi>`, never a link or
@@ -593,7 +611,8 @@ claim too.
   has a newer decision or can't be released now, and otherwise "The release couldn't
   start. Read what changed, then try again." Until an answer says that a release can
   start (`release.allowed`, or a deny that stops it), "Couldn't check who can release
-  it" and "Needs a person" have no button.
+  it" and "Needs a person" have no button. Focus moves to the page's title when the button
+  that had it is gone.
 - After a failed signature, or when the page's last reread failed as the
   confirmation closed, the box doesn't repeat an older "You can.". It says "Couldn't
   check who can release it" until the page is read again.

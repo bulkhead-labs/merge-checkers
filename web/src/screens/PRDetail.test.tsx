@@ -282,7 +282,8 @@ describe("S-258-3 PR page order, copy and objections", () => {
     expect(html).toMatch(/<h2 id="pr-detail-title" class="pr-detail-title" tabindex="-1"><bdi>Add workflow<\/bdi><\/h2>/);
     expect(html).toContain("app #7");
     expect(html).toContain(`data-testid="${TEST_IDS.prSummary}"`);
-    expect(html).toContain("<h3>Held: it edits a workflow</h3>");
+    // Two checks objected, and the page can't know whether one of them is advisory.
+    expect(html).toContain("<h3>Held</h3>");
     // Order: heading, state, decision box, what held it, diff, description, passed, history, technical.
     const order = [
       "pr-detail-title",
@@ -302,7 +303,7 @@ describe("S-258-3 PR page order, copy and objections", () => {
       last = index;
     }
     // Words and colour choices from the design review.
-    expect(html).toContain(">What held it</h3>");
+    expect(html).toContain(">What the checks found</h3>");
     expect(html).toContain(">What changed</h3>");
     expect(html).not.toContain("judged");
     expect(html).not.toContain("Checks that object");
@@ -439,7 +440,9 @@ describe("S-258-3 what the page says about findings and ids", () => {
   });
 
   it("shows check names as code, not with backticks", () => {
-    const html = render({ runs: [content().runs[1]!] });
+    const [rule, ai] = decision().verdicts;
+    const only = decision({ reasons: [{ code: "deny_threshold" }], verdicts: [{ ...rule!, kind: "pass" }, ai!] });
+    const html = render({ runs: [content().runs[1]!] }, { decision: only });
     expect(html).toContain("<code>first-check</code> found 1 problem");
   });
 

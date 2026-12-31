@@ -414,7 +414,7 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
       try {
         await page.goto(origin + "/prs/local/app/2", { waitUntil: "domcontentloaded" });
         await expect(page.getByTestId("pr-detail")).toBeVisible({ timeout: 15_000 });
-        await expect(page.getByTestId("pr-summary")).toContainText("Held: it edits a workflow");
+        await expect(page.getByTestId("pr-summary")).toHaveText("Held");
         const sections = [
           "#pr-detail-title",
           '[data-testid="pr-summary"]',
@@ -433,7 +433,8 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
           ).toBe(true);
         }
         const held = page.getByTestId("pr-held-reasons");
-        await expect(held).toContainText("What held it");
+        // Two checks object, and the page can't know whether one of them is advisory.
+        await expect(held).toContainText("What the checks found");
         await expect(held).toContainText("AI check");
         await expect(held).toContainText("Rule check");
         await expect(held).toContainText("Model found a risky line");

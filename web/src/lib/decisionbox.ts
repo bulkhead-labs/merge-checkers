@@ -408,10 +408,21 @@ function overruleWords(
         { untrusted: deny.reason },
         "”",
       ]),
-      ...(detail.decision!.status === "approved" ? [["Every check passes on this one."]] : []),
+      ...checksOnThisOne(detail),
       ...(many ? [[`It takes ${needed} people to release it.`]] : []),
     ],
   };
+}
+
+/**
+ * What the checks said about this commit. Never from `status`: "approved" only means that
+ * enough of the required checks passed, and others can have objected or been unsure.
+ */
+function checksOnThisOne({ decision }: PRDetail): Sentence[] {
+  const { verdicts } = decision!;
+  return verdicts.length === 0
+    ? []
+    : [[verdicts.every(({ kind }) => kind === "pass") ? "Every check passes on this one." : "Not every check passes on this one."]];
 }
 
 /** True for a deny that was made on another commit of this pull request. */

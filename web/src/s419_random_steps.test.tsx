@@ -4,7 +4,7 @@
  * testing/releaseLines.ts, which says what newer answer makes it false.
  * testing/releaseWalk.tsx says how the walks work. A failure prints the seed and its steps.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { TEST_IDS } from "./testids";
 import { byTestId, descendants, miniDocument, type MiniElement } from "./testing/miniDom";
 import { placesOf, SENTENCES, type Context } from "./testing/releaseLines";
@@ -760,6 +760,33 @@ describe("random steps on the pull request page and the key confirmation", () =>
     const inspect = (walk: ReleaseWalk) => void (screen = JSON.parse(walk.screens.at(-1)!));
     expect((await runWalk(1, coverage, { signersNeeded: 2, deniesNeeded: 1, ...options, inspect })).problem).toBeNull();
     expect(screen[place]).toContain(said);
+  });
+
+  /** Seed 7049: the release is recorded after the change was taken back. */
+  const PUSHED_AND_BACK = [
+    ...DIALOG,
+    "someone else signs, no event",
+    "push",
+    "explainHold 2: now",
+    "getPR 2: 500",
+    "getReleaseRequest 1: 500",
+    "the change is taken back, no event",
+    "the gate records the result",
+    "getPR 3: 500",
+    "explainHold 3: now",
+  ];
+  it("a later explainHold that says it passes proves that a change was taken back, but not after a getPR", async () => {
+    const row = SENTENCES.find(({ text }) => text === "Released")!;
+    const read = vi.spyOn(row, "falseWhen");
+    const { problem } = await runWalk(1, coverage, { signersNeeded: 1, deniesNeeded: 2, script: PUSHED_AND_BACK });
+    const context = read.mock.calls.at(-1)![0];
+    read.mockRestore();
+    expect(problem).toBeNull();
+    // The same steps, told of the push by a getPR: a decision that passed goes on saying so.
+    const { facts, page } = context;
+    const stale = facts.find((fact) => fact.kind === "hint" && fact.stale)!;
+    const told = facts.map((fact) => (fact === stale ? { ...page.pr, asOf: stale.asOf, read: stale.read, asked: stale.asked, current: false } : fact));
+    expect(row.falseWhen!({ ...context, facts: told }, {})).toContain("newer commit, base or policy");
   });
 
   /** What the page says instead. Few random walks get to these. */

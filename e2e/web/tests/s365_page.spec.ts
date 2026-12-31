@@ -156,7 +156,7 @@ function answerTo(path: string, gate: Gate): unknown {
           input_hash: INPUT,
           snapshot_seq: 1,
           passes: false,
-          reasons: [],
+          reasons: [{ code: "deny_threshold" }],
           verdicts: [RULE],
           settlement: null,
           denies: known,
@@ -253,10 +253,12 @@ interface State {
   gate: Gate;
   banner: string;
   box: string[];
+  /** The heading over the cards. */
+  found?: string;
   button: string | null;
 }
 
-const PASSED = { status: "approved", passes: true, verdicts: [verdict("first-check", "pass", "openai-compatible")] };
+const PASSED = { status: "approved", passes: true, reasons: [{ code: "pass_threshold" }], verdicts: [verdict("first-check", "pass", "openai-compatible")] };
 const RELEASED_BY = `Released: a person released this decision with a key (by ${BOB} at 2026-12-27T10:00:00Z).`;
 const NO_RELEASE = { viewer: undefined, release: { allowed: false, required_approvals: 1, initiator_rule: "initiators_excluded" } };
 const SHARE = "Open a request for someone else";
@@ -341,6 +343,46 @@ const STATES: State[] = [
     button: "Overrule and release",
   },
   {
+    // The objection of an advisory check holds nothing, so "approved" doesn't mean that every check passed.
+    name: "denied before a push that an advisory check objects to",
+    gate: {
+      denies: denies("stops", 1, deny({ head_sha: EARLIER })),
+      decision: {
+        ...PASSED,
+        passes: false,
+        verdicts: [verdict("ci-workflow-edits", "pass", ""), verdict("first-check", "deny", "openai-compatible")],
+      },
+      explain: { outcome: "approved" },
+      runs: [AI_RUN],
+    },
+    banner: "Denied by bob",
+    box: ["Denied before, so a person decides", "bob denied an earlier version:", "Not every check passes on this one."],
+    button: "Overrule and release",
+  },
+  {
+    name: "passed, and a check wasn't sure",
+    gate: {
+      decision: { ...PASSED, verdicts: [verdict("ci-workflow-edits", "pass", ""), verdict("first-check", "grey", "openai-compatible")] },
+      explain: { ...NO_RELEASE, outcome: "approved", passes: true, requires_person: false },
+      runs: [AI_RUN],
+    },
+    banner: "Passed",
+    box: ["Passed", "The gate lets it merge."],
+    found: "What the checks found",
+    button: null,
+  },
+  {
+    name: "two checks object, and either can be advisory",
+    gate: {
+      decision: { verdicts: [RULE, verdict("first-check", "deny", "openai-compatible")] },
+      runs: [RULE_RUN, AI_RUN],
+    },
+    banner: "Held",
+    box: ["Your decision"],
+    found: "What the checks found",
+    button: "Release",
+  },
+  {
     name: "one deny of two",
     gate: { denies: denies("below", 2, deny()) },
     banner: "1 of 2 denies",
@@ -350,7 +392,7 @@ const STATES: State[] = [
   {
     name: "the AI review couldn't finish",
     gate: {
-      decision: { verdicts: [verdict("first-check", "error", "openai-compatible", "model: no answer in 60 s")] },
+      decision: { reasons: [{ code: "check_error", subject: "first-check" }], verdicts: [verdict("first-check", "error", "openai-compatible", "model: no answer in 60 s")] },
       runs: [],
     },
     banner: "Held",
@@ -387,12 +429,16 @@ test("S-365-5 every state of the pull request page by keyboard, on a phone and i
     const fits = (state: string) =>
       expectScreenFits(page, { screen: `pull request, ${state}`, loaded: box });
 
-    for (const { name, gate, banner: over, box: says, button } of STATES) {
+    for (const { name, gate, banner: over, box: says, found, button } of STATES) {
       await test.step(name, async () => {
         await openPR(page, gate);
         await expect(banner).toContainText(over);
         for (const text of says) {
           await expect(box).toContainText(text);
+        }
+        if (found) {
+          await expect(page.locator("#pr-held-title")).toHaveText(found);
+          await expect(banner).toHaveText(over);
         }
         const buttons = box.getByRole("button");
         await expect(buttons).toHaveText(button === null ? [] : [button]);
@@ -470,6 +516,7 @@ test("S-365-5 every state of the pull request page by keyboard, on a phone and i
       await start.focus();
       await page.keyboard.press("Enter");
       await expect(box.getByRole("alert")).toContainText("The release couldn't start.", { timeout: 15_000 });
+      await expect(page.locator("#pr-detail-title")).toBeFocused();
       await expect(start).toHaveCount(0);
       await expect(page.getByTestId("key-confirmation")).toHaveCount(0);
       await fits("start refused, 390x844");

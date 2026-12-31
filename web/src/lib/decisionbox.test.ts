@@ -289,26 +289,52 @@ describe("S-365-5 it needs a release", () => {
     expect(box(page(), hint("can_sign", 0)).says[1]).toBe("You can release it.");
   });
 
-  it("the banner names the cause, and why a workflow needs a person", () => {
-    const detail = page(NONE, { verdicts: [verdict("ci-workflow-edits", "deny", "")] });
+  /** The banner over a decision whose rule and AI check both have a finding. */
+  const cause = (reason: string | null, ...verdicts: Verdict[]) => {
+    const detail = page(NONE, { verdicts, reasons: reason === null ? null : [{ code: reason }] });
+    const run = (check: string, finding: object) => ({
+      run_id: check,
+      check,
+      output: "",
+      truncated: false,
+      findings_truncated: false,
+      findings: [{ check, line: 0, protected: "", path: ".github/workflows/ci.yml", ...finding }],
+    });
     const content = matchContent(detail, {
       ...CONTENT,
       runs: [
-        {
-          run_id: "ci-workflow-edits",
-          check: "ci-workflow-edits",
-          output: "",
-          truncated: false,
-          findings_truncated: false,
-          findings: [{ check: "ci-workflow-edits", kind: "protected-path", path: ".github/workflows/ci.yml", protected: ".github/workflows", line: 0 }],
-        },
+        run("ci-workflow-edits", { kind: "protected-path", protected: ".github/workflows" }),
+        run("first-check", { kind: "model" }),
       ],
     } as never);
     const [banner] = stateBanners(knownFrom(detail, null), content);
-    expect(plain(banner!.title)).toBe("Held: it edits a workflow");
-    expect(banner!.text.map(plain)).toEqual([
-      "Workflow files can run code with your secrets, so your rules ask a person.",
-    ]);
+    return [plain(banner!.title), ...banner!.text.map(plain)];
+  };
+  const rule = (kind: string) => verdict("ci-workflow-edits", kind, "");
+  const ai = (kind: string) => verdict("first-check", kind, "p");
+  const WORKFLOW = [
+    "Held: it edits a workflow",
+    "Workflow files can run code with your secrets, so your rules ask a person.",
+  ];
+  const PROBLEM = ["Held: `first-check` found 1 problem"];
+
+  it.each<[string, string | null, Verdict[], string[]]>([
+    ["the only objection", "deny_threshold", [rule("deny"), ai("pass")], WORKFLOW],
+    ["the only objection, beside a check that wasn't sure", "deny_threshold", [rule("grey"), ai("deny")], PROBLEM],
+    ["the only check that didn't pass, under the threshold", "needs_person", [rule("pass"), ai("deny")], PROBLEM],
+    ["the only check that didn't pass, not sure", "needs_person", [rule("grey"), ai("pass")], WORKFLOW],
+  ])("the banner names the cause when it is %s", (_name, reason, verdicts, says) => {
+    expect(cause(reason, ...verdicts)).toEqual(says);
+  });
+
+  it.each<[string, string | null, Verdict[]]>([
+    ["two objections, and either can be advisory", "deny_threshold", [rule("deny"), ai("deny")]],
+    ["an objection and a check that wasn't sure, under the threshold", "needs_person", [rule("deny"), ai("grey")]],
+    ["another check couldn't finish, and that holds it", "check_error", [rule("deny"), ai("error")]],
+    ["the check that couldn't finish has a finding", "check_error", [rule("pass"), ai("error")]],
+    ["no reason is known", null, [rule("deny")]],
+  ])("the banner names no cause when it can't know it: %s", (_name, reason, verdicts) => {
+    expect(cause(reason, ...verdicts)).toEqual(["Held"]);
   });
 });
 
@@ -345,13 +371,25 @@ describe("S-365-5 box-denied", () => {
     });
   });
 
-  it("only on an earlier commit: who, why, and that the checks pass now", () => {
+  it("only on an earlier commit: who, why, and whether every check passes now", () => {
     const TITLE = "Denied before, so a person decides";
     const BEN = "ben denied an earlier version: “It logs the token.”";
-    expect(box(page(EARLIER, PASSED), hint("can_sign", 1, EARLIER))).toMatchObject({
+    const passes = verdict("ci-workflow-edits", "pass", "");
+    const said = (...verdicts: Verdict[]) =>
+      box(page(EARLIER, { ...PASSED, passes: false, verdicts }), hint("can_sign", 1, EARLIER));
+    expect(said(passes, verdict("first-check", "pass", "p"))).toMatchObject({
       says: [TITLE, BEN, "Every check passes on this one."],
       button: "Overrule and release (dialog)",
     });
+    // "approved" only means that enough passed. This is an advisory check, or a required one
+    // whose weight is under the threshold: the page isn't told which.
+    for (const kind of ["deny", "grey"]) {
+      expect(said(passes, verdict("first-check", kind, "p")), kind).toMatchObject({
+        says: [TITLE, BEN, "Not every check passes on this one."],
+        button: "Overrule and release (dialog)",
+      });
+    }
+    expect(said().says).toEqual([TITLE, BEN]);
     expect(box(page(EARLIER), hint("can_sign", 2, EARLIER)).says).toEqual([TITLE, BEN, "It takes 2 people to release it."]);
     // One on this commit, or on another pull request, isn't "an earlier version".
     const mixed: DenyView = { ...TWO, items: [EARLIER.items[0]!, SECOND] };

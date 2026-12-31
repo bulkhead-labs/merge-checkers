@@ -214,6 +214,21 @@ export class GateModel {
     }));
   }
 
+  /**
+   * What the checks said. Every second decision that passes has an advisory check that
+   * objected: that never holds it, so it isn't a reason to say that every check passed.
+   */
+  private verdicts(): NonNullable<PRDetail["decision"]>["verdicts"] {
+    const said = (check: string, kind: "pass" | "deny") => ({ check, kind, at: 1, seq: 3, run: null });
+    return !this.decided
+      ? []
+      : [said("first-check", this.n % 2 === 0 ? "pass" : "deny"), said("ci-workflow-edits", this.approved ? "pass" : "deny")];
+  }
+
+  private allPass(): boolean {
+    return this.verdicts().every(({ kind }) => kind === "pass");
+  }
+
   detail(): PRDetail {
     return {
       ...DETAIL,
@@ -227,6 +242,8 @@ export class GateModel {
         decision_id: hex(this.n),
         head_sha: hex(this.n, 40),
         input_hash: hex(this.n),
+        verdicts: this.verdicts(),
+        reasons: this.decided ? [{ code: this.approved ? "pass_threshold" : "deny_threshold" }] : null,
         status: !this.decided ? "deciding" : this.approved ? "approved" : "held",
         recorded_seq: this.decided ? 15 : null,
         complete: this.decided,
@@ -373,7 +390,7 @@ export class GateModel {
       return lines(
         "Denied before, so a person decides",
         ...this.denies.map(({ person }) => `${nameOf(person)} denied an earlier version: “${DENY_REASON}”`),
-        this.approved && "Every check passes on this one.",
+        this.allPass() ? "Every check passes on this one." : "Not every check passes on this one.",
         both && "It takes 2 people to release it.",
         "Overrule and release",
         key,
@@ -452,6 +469,8 @@ export interface PRFact extends Read {
   current: boolean;
   decided: boolean;
   approved: boolean;
+  /** Every check passed. */
+  allPass: boolean;
   released: boolean;
   overruled: boolean;
   settled: boolean;
@@ -542,6 +561,7 @@ export function prFact(detail: PRDetail, when: When): PRFact {
     current: detail.current,
     decided: decision.recorded_seq !== null,
     approved: decision.status === "approved",
+    allPass: decision.verdicts.length > 0 && decision.verdicts.every(({ kind }) => kind === "pass"),
     released: overruled || (!denied && decision.status === "held" && decision.passes === true),
     overruled,
     settled: decision.settlement !== null,
