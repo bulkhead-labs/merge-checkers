@@ -635,9 +635,9 @@ func s455ApplyPolicy256(t *testing.T, e *s256Env, p engine.Policy) {
 // TestS455_ReleaseRequestKeyRevocationAndExpiry pins what a release request
 // reads after its signer's key is revoked or after expires_at, as the derived
 // status description says: a counted release stays released after expires_at;
-// after a signer's key is revoked it stays released only when the commit has
-// a deny and the decision's pass was recorded before the revocation, and
-// otherwise the read fails closed with chain_invalid.
+// after a signer's key is revoked it stays released only when the decision's
+// pass was recorded before the revocation, with or without a deny on the
+// commit, and otherwise the read fails closed with chain_invalid.
 func TestS455_ReleaseRequestKeyRevocationAndExpiry(t *testing.T) {
 	t.Run("no deny, expiry only stays released", func(t *testing.T) {
 		e := newS386Env(t, 0, nil)
@@ -653,7 +653,7 @@ func TestS455_ReleaseRequestKeyRevocationAndExpiry(t *testing.T) {
 		}
 	})
 
-	t.Run("no deny, key revoked reads chain_invalid", func(t *testing.T) {
+	t.Run("no deny, pass recorded before revocation stays released", func(t *testing.T) {
 		e := newS386Env(t, 0, nil)
 		id := e.seed(1, decisionSeed{InitiatorsComplete: true})
 		req := e.request(id)
@@ -662,8 +662,21 @@ func TestS455_ReleaseRequestKeyRevocationAndExpiry(t *testing.T) {
 		}
 		e.combine(id)
 		e.revoke(e.alice.credentialID)
+		if got := e.get(req.ReleaseRequestId).Status; got != apigen.ReleaseRequestStatusReleased {
+			t.Errorf("no-deny released request after its key was revoked = %s, want released", got)
+		}
+	})
+
+	t.Run("no deny, no recorded pass, key revoked reads chain_invalid", func(t *testing.T) {
+		e := newS386Env(t, 0, nil)
+		id := e.seed(1, decisionSeed{InitiatorsComplete: true})
+		req := e.request(id)
+		if _, err := e.approve(e.aliceP, e.alice, req); err != nil {
+			t.Fatal(err)
+		}
+		e.revoke(e.alice.credentialID)
 		if _, err := e.svc.GetReleaseRequest(e.ctx, e.readP, req.ReleaseRequestId); !errors.Is(err, api.ErrChainInvalid) {
-			t.Errorf("no-deny released request after its key was revoked = %v, want ErrChainInvalid", err)
+			t.Errorf("no-deny released request without a recorded pass after its key was revoked = %v, want ErrChainInvalid", err)
 		}
 	})
 
@@ -722,6 +735,10 @@ func TestS455_ReleaseStopsCountingOnTheSameCommit(t *testing.T) {
 	e.clock.Advance(2 * time.Hour)
 	if got := e.get(req.ReleaseRequestId).Status; got != apigen.ReleaseRequestStatusExpired {
 		t.Errorf("after expires_at = %s, want expired", got)
+	}
+	e.snapshot(1, func(*facts.PRSnapshot) {})
+	if got := e.get(req.ReleaseRequestId).Status; got != apigen.ReleaseRequestStatusReleased {
+		t.Errorf("past expires_at, once the signer no longer counts as having worked on it = %s, want released", got)
 	}
 }
 
@@ -837,5 +854,77 @@ func TestS455_ReleasedUntilUnlistedDeniesStopAlone(t *testing.T) {
 	e.deny(e.alice, id, s386Deny{raw: true})
 	if got := e.get(req.ReleaseRequestId).Status; got != apigen.ReleaseRequestStatusSuperseded {
 		t.Errorf("two unlisted denies = %s, want superseded", got)
+	}
+}
+
+// TestS455_NobodyMayBeAbleToReject proves why the description of a proposal's
+// status doesn't say that an admin can reject it: a change that takes away the
+// only admin's own key is refused for that admin, and there is no other one.
+func TestS455_NobodyMayBeAbleToReject(t *testing.T) {
+	env := newS58Env(t, s58Options{policy: func(e *s58Env) engine.Policy {
+		return s58Policy([]string{e.admin.personID}, func(p *engine.Policy) {
+			p.Governance = &engine.Governance{Admins: []string{e.admin.personID}, ChangeDelaySeconds: intPtrAPI(600)}
+		})
+	}})
+	change, created, err := env.svc.CreateProposal(env.ctx, env.proposeP, proposals.ActionRequest{Type: "key.revoke", CredentialID: env.admin.credentialID}, "")
+	if err != nil || !created || change.Status != apigen.ProposalStatusPending {
+		t.Fatalf("CreateProposal = %+v created=%v err=%v", change, created, err)
+	}
+	if _, err := env.svc.BeginRejectProposal(env.ctx, env.sessionP, change.ProposalId); !errors.Is(err, api.ErrRejectOwnRemoval) {
+		t.Errorf("the only admin rejects the pending change = %v, want ErrRejectOwnRemoval", err)
+	}
+	approved, err := env.svc.ApproveProposal(env.ctx, env.sessionP, change.ProposalId, s58SignWire(t, env.admin, change.Digest, webauthntest.Mutate{}), "")
+	if err != nil || approved.Status != apigen.ProposalStatusApproved {
+		t.Fatalf("ApproveProposal = %+v err=%v, want approved and waiting", approved, err)
+	}
+	if _, err := env.svc.BeginRejectProposal(env.ctx, env.sessionP, change.ProposalId); !errors.Is(err, api.ErrRejectOwnRemoval) {
+		t.Errorf("the only admin rejects the approved change = %v, want ErrRejectOwnRemoval", err)
+	}
+}
+
+// TestS455_NobodyMayBeAbleToRelease proves the same for an open release
+// request: with an incomplete author list every person's signature is refused,
+// so open doesn't say that the request can become released.
+func TestS455_NobodyMayBeAbleToRelease(t *testing.T) {
+	e := newS386Env(t, 0, nil)
+	req := e.request(e.seed(1, decisionSeed{}))
+	for _, who := range []struct {
+		p api.Principal
+		w keyWorld
+	}{{e.aliceP, e.alice}, {e.session(e.bob), e.bob}} {
+		if _, err := e.approve(who.p, who.w, req); !errors.Is(err, api.ErrForbidden) {
+			t.Errorf("approve as %s = %v, want ErrForbidden", who.w.personID, err)
+		}
+	}
+	if got := e.get(req.ReleaseRequestId).Status; got != apigen.ReleaseRequestStatusOpen {
+		t.Errorf("request nobody can sign = %s, want open", got)
+	}
+}
+
+// TestS455_RequestAfterAPushBack pins what a release request reads after the
+// pull request went back to an earlier commit (#460): the list shows that
+// commit's decision, but the request is compared with the decision getPR shows,
+// so it stays superseded and can't be signed, while createReleaseRequest, which
+// doesn't compare the decision, answers open.
+func TestS455_RequestAfterAPushBack(t *testing.T) {
+	e := newS386Env(t, 0, nil)
+	id := e.seed(1, decisionSeed{InitiatorsComplete: true})
+	req := e.request(id)
+	other := e.seed(1, decisionSeed{Head: strings.Repeat("f", 40), InitiatorsComplete: true})
+	e.snapshot(1, func(*facts.PRSnapshot) {})
+	if got := s366Item(t, e, 1).Decision.DecisionId; got != id {
+		t.Fatalf("listPRs shows decision %s, want the current commit's %s", got, id)
+	}
+	if d := e.detail(1).Decision; d == nil || d.DecisionId != other {
+		t.Fatalf("getPR decision = %+v, want %s", d, other)
+	}
+	if got := e.get(req.ReleaseRequestId).Status; got != apigen.ReleaseRequestStatusSuperseded {
+		t.Errorf("getReleaseRequest = %s, want superseded", got)
+	}
+	if got := e.request(id); got.ReleaseRequestId != req.ReleaseRequestId || got.Status != apigen.ReleaseRequestStatusOpen {
+		t.Errorf("createReleaseRequest = %s %s, want %s open", got.ReleaseRequestId, got.Status, req.ReleaseRequestId)
+	}
+	if _, err := e.approve(e.aliceP, e.alice, req); !errors.Is(err, api.ErrInvalidState) {
+		t.Errorf("approve = %v, want ErrInvalidState", err)
 	}
 }

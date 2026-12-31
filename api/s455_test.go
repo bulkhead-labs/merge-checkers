@@ -789,3 +789,27 @@ func TestS_455_4_AllSixStatusFieldsDescribed(t *testing.T) {
 		t.Errorf("ReleaseRequest.status superseded description = %q, want it to say when the request reads open, expired or released again", sup)
 	}
 }
+
+// TestS455_StatusPromisesNoAct keeps permission out of the status
+// descriptions. Whether someone can reject, approve or sign depends on refusals
+// that only the operation's own description lists (TestS455_NobodyMayBeAbleToReject,
+// TestS455_NobodyMayBeAbleToRelease), so a status may say what can't happen, but
+// not that a person can do something or that every other status is reachable.
+func TestS455_StatusPromisesNoAct(t *testing.T) {
+	fields, errs := s455CollectStatusFields(s455Doc(t))
+	if len(errs) != 0 {
+		t.Fatalf("collect status fields: %v", errs)
+	}
+	promise := regexp.MustCompile(`(?i)\b(admin|person|people|someone|anyone|signer)s?\s+can\b|\bcan be (rejected|approved|signed|released|applied)\b|\bany of the others\b`)
+	for _, schema := range s455StatusSchemas {
+		text := strings.Join(strings.Fields(fields[schema+".status"].description), " ")
+		if m := promise.FindString(text); m != "" {
+			t.Errorf("%s.status description promises an act the server may refuse: %q", schema, m)
+		}
+	}
+	for _, claim := range []string{"an admin can reject it until it is applied", "It can become any of the others.", "It can be signed"} {
+		if !promise.MatchString(claim) {
+			t.Errorf("the check misses %q", claim)
+		}
+	}
+}
