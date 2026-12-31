@@ -163,8 +163,8 @@ attempt fails.
    has a row for each sentence with the newer answers that make it false. They fail
    when either of the two says something that its row calls false, or shows a
    sentence without a row; a new sentence adds one. The rows are written by hand, so
-   an answer that a row doesn't look at isn't noticed. `KNOWN_FAULTS` there names
-   the contradictions known so far, which don't fail them. The rest of the page
+   an answer that a row doesn't look at isn't noticed. `MC_WALK_SEEDS=1000-3999` adds
+   those seeds to the fixed ones for a longer run by hand. The rest of the page
    isn't checked this way.
 3. **Stack loop, minutes:** `make e2e` depends on `web` (builds the real Vite
    UI into the embedded assets) and `web-e2e-deps` (`npm ci --ignore-scripts`

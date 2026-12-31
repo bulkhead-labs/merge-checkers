@@ -14,7 +14,7 @@ import type {
   PRSummary,
   ReleaseRequest,
 } from "./api/client";
-import { withExplainedDenies } from "./lib/denywords";
+import { isDenied, knownFrom, pageDenies } from "./lib/releasefacts";
 import { activityRows } from "./lib/activity";
 import { rowIsReleased } from "./lib/prwords";
 import { TEST_IDS } from "./testids";
@@ -61,6 +61,8 @@ const TWO_DENIES: DenyView = {
   items: [...DENIED.items, { ...SECOND, overruled: false }],
 };
 
+/** An older decision of the same pull request. */
+const OLDER = "0".repeat(64);
 type DecisionChange = Partial<NonNullable<PRDetail["decision"]>>;
 
 function detailOf(denies: DenyView, change: DecisionChange = {}): PRDetail {
@@ -69,7 +71,10 @@ function detailOf(denies: DenyView, change: DecisionChange = {}): PRDetail {
     ...DETAIL,
     denies,
     decision,
-    history: [{ ...HELD_PR.decision, status: decision.status, deny_state: denies.state }],
+    history: [
+      { ...HELD_PR.decision, status: decision.status, deny_state: denies.state },
+      { ...HELD_PR.decision, decision_id: OLDER },
+    ],
   };
 }
 const statusOf = (status: Status): DecisionChange =>
@@ -324,7 +329,8 @@ describe("S-386-9 the pull request page looks at the deny first", () => {
   ];
 
   it.each(PAGES)("S-386-9 rows 5, 6 and 10: %s", async (_name, detail, wanted) => {
-    const explain = detail.decision ? hint(detail.decision.denies) : null;
+    const outcome = detail.decision?.status as ExplainHold["outcome"];
+    const explain = detail.decision ? hint(detail.decision.denies, { outcome }) : null;
     await openPage(detail, explain);
     expect(badge()).toBe(wanted.badge);
     expect(textOf(TEST_IDS.prSummary)).toBe(wanted.sentence);
@@ -457,7 +463,7 @@ describe("S-386-9 a missing or old hint never hides the deny", () => {
 
   it.each([
     ["failed", null],
-    ["about another decision", hint(DENIED, { decision_id: "0".repeat(64) })],
+    ["about an older decision", hint(DENIED, { decision_id: OLDER })],
     ["from before the deny", hint(NONE, { viewer: "already_signed" })],
   ])("S-386-9 a missing or old hint never hides the deny: %s", async (_name, explain) => {
     await openPage(detailOf(DENIED), explain);
@@ -487,11 +493,18 @@ describe("S-386-9 a missing or old hint never hides the deny", () => {
     expect(findAll(gate.page, (el) => el.tagName === "TABLE")[0]!.textContent).toContain("denied");
   });
 
-  it("S-386-9 a hint about another decision adds no deny", () => {
-    const detail = detailOf(NONE);
-    expect(withExplainedDenies(detail, hint(DENIED, { decision_id: "0".repeat(64) }))).toBe(detail);
-    // The latest commit isn't the one that the hint is about.
-    expect(withExplainedDenies({ ...detail, current: false }, hint(DENIED)).denies).toBe(detail.denies);
+  it("S-386-9 a hint about an older decision doesn't change the one shown", () => {
+    const known = knownFrom(detailOf(NONE), hint(DENIED, { decision_id: OLDER }));
+    expect(isDenied(known)).toBe(false);
+    expect(pageDenies(known).items).toEqual([]);
+  });
+
+  it("S-386-9 a deny that only a newer decision's hint saw counts at once", async () => {
+    await openPage(detailOf(NONE, statusOf("approved")), hint(DENIED, { decision_id: "9".repeat(64) }));
+    expect(badge()).toBe("denied");
+    expect(textOf(TEST_IDS.prDenies)).toContain(DENY.reason);
+    expect(panelText()).toBe("Denied by a person. There's a newer commit, base or policy. Use Refresh to see it.");
+    expect(button()).toBeNull();
   });
 });
 
@@ -667,7 +680,7 @@ describe("S-386-5 a new deny blocks the open dialog, whichever read sees it firs
     expect(panelText()).toBe("Denied by a person. Releasing it overrules the deny. You can release it.");
     await gate.act(() => click(button()));
     expect(gate.request("/release-requests", "POST").body).toEqual({ decision_id: DECISION });
-    await gate.request("/release-requests", "POST").json(OVERRULING, 201);
+    await gate.request("/release-requests", "POST").json({ ...OVERRULING, release_request_id: `rrq_${"9".repeat(32)}` }, 201);
     expect(said()[1]).toContain("This overrules 1 deny.");
     expect(byId(TEST_IDS.keyConfirmationConfirm)).not.toBeNull();
   });

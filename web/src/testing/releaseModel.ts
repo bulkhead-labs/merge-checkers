@@ -43,7 +43,10 @@ export class GateModel {
   time = 0;
   /** The latest decision. */
   n = 0;
-  /** The pull request or the rules changed, and there is no decision for that yet. */
+  /**
+   * The pull request or the rules changed, and there is no decision for that yet. It can be
+   * changed back: the old decision and its open request then count again.
+   */
   moved = false;
   decided = true;
   /** The checks passed, so only a deny makes it need a release. */
@@ -190,9 +193,28 @@ export class GateModel {
     };
   }
 
+  /** The latest decision and the older ones, the latest first. The walks read only which they are. */
+  private history(): PRDetail["history"] {
+    const { decision_id, head_sha, base_sha, base_ref, policy_hash, class: kind } = DETAIL.decision!;
+    const row = { decision_id, head_sha, base_sha, base_ref, policy_hash, class: kind };
+    return Array.from({ length: Math.min(this.n + 1, 20) }, (_, back) => this.n - back).map((n) => ({
+      ...row,
+      decision_id: hex(n),
+      head_sha: hex(n, 40),
+      status: "held",
+      complete: true,
+      valid: true,
+      opened_seq: n + 1,
+      recorded_seq: n + 1,
+      verdicts: [],
+      deny_state: "none",
+    }));
+  }
+
   detail(): PRDetail {
     return {
       ...DETAIL,
+      history: this.history(),
       denies: this.denyView(true),
       input: { input_hash: hex(this.n), readable: true, reasons: [] },
       current: !this.moved,
@@ -233,7 +255,12 @@ export class GateModel {
       denies: this.denyView(false),
       passes,
       requires_person: this.decided && !passes,
-      release: { ...EXPLAIN.release, allowed: this.releasable() },
+      release: {
+        ...EXPLAIN.release,
+        allowed: this.releasable(),
+        // Only a decision that can be released names its open request.
+        ...(this.releasable() && this.open() ? { approve_url: `/release-requests/${this.open()!.id}` } : {}),
+      },
       viewer: this.viewer(),
       summary: passes && released ? this.releasedSummary(released, (id) => id) : "Held.",
     };
@@ -357,10 +384,12 @@ export interface HintFact extends Read {
   decided: boolean;
   /** It needs a release and can't have one: there is a newer commit, base or policy. */
   stale: boolean;
+  /** A release can start, so the decision is the current one. */
+  allowed: boolean;
+  /** The open request that the hint is about. */
+  request: string | null;
   /** Only looked up for the reason of a refusal. */
   reason: boolean;
-  /** The getPR of the same read failed. */
-  alone: boolean;
 }
 
 /** One release request that the page or the confirmation used. */
@@ -381,7 +410,7 @@ export type Fact = PRFact | HintFact | RequestFact;
 
 /**
  * A 409 to a start or a signature: at that moment this decision had no release to start,
- * or this request took no signature from the reader. For a request that is final.
+ * or this request took no signature from the reader. A change that is taken back can end either.
  */
 export interface Refusal extends Read {
   kind: "refusal";
@@ -431,8 +460,9 @@ export function hintFact(explain: ExplainHold, when: When, reason = false): Hint
     released: overruled || (explain.passes && explain.summary.startsWith("Released")),
     decided,
     stale: decided && !explain.passes && !explain.release.allowed,
+    allowed: explain.release.allowed,
+    request: explain.release.approve_url?.split("/").pop() ?? null,
     reason,
-    alone: false,
   };
 }
 

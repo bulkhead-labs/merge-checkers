@@ -12,6 +12,7 @@ import {
 } from "../auth/flows";
 import type { WebAuthnClient } from "../auth/webauthn";
 import { viewerReasonText } from "./prwords";
+import type { Answer } from "./releasefacts";
 import { hasSigned, releaseRefusalMessage } from "./releasewords";
 import { failureAfterRead, sameSigning, type SigningFailureLine } from "./signing";
 import { createRefreshGate, LIVE_REQUEST_TIMEOUT_MS, type RefreshGate } from "./useEvents";
@@ -63,6 +64,11 @@ export interface UseReleaseSigningOptions {
     readRequest: (() => Promise<RequestReadResult>) | null,
     isCurrent: () => boolean,
   ) => Promise<void>;
+  /**
+   * Called as a read or a signature starts; what it returns takes the answer, also
+   * one that arrives after the attempt was ended.
+   */
+  listen?: () => (answer: Answer) => void;
   /** Asked at the click; false refuses to sign before any key prompt. */
   canSign?: (request: ReleaseRequest) => boolean;
 }
@@ -114,6 +120,7 @@ export function useReleaseSigning({
   personId,
   onUnauthorized,
   refetch,
+  listen,
   canSign,
 }: UseReleaseSigningOptions): ReleaseSigning {
   const [request, setRequest] = useState<ReleaseRequest | null>(null);
@@ -135,6 +142,9 @@ export function useReleaseSigning({
 
   const canSignRef = useRef(canSign);
   canSignRef.current = canSign;
+
+  const listenRef = useRef(listen);
+  listenRef.current = listen;
 
   const gate = useMemo(() => createRefreshGate((token) => refetchRef.current(token)), []);
 
@@ -236,6 +246,7 @@ export function useReleaseSigning({
     if (dropped()) {
       return "dropped";
     }
+    const tell = listenRef.current?.();
     try {
       const next = await loadReleaseRequest(current.release_request_id, { client: liveClient });
       if (dropped()) {
@@ -248,6 +259,7 @@ export function useReleaseSigning({
         return "changed";
       }
       applyRead(current, next);
+      tell?.({ kind: "request", request: next });
       return "shown";
     } catch (err) {
       // Keep the old data on a quiet refresh failure.
@@ -293,6 +305,7 @@ export function useReleaseSigning({
     current: ReleaseRequest,
     isCurrent: () => boolean,
   ): Promise<ReloadResult | null> => {
+    const tell = listenRef.current?.();
     try {
       const fresh = await loadReleaseRequest(current.release_request_id, { client: liveClient });
       if (!isCurrent()) {
@@ -303,6 +316,7 @@ export function useReleaseSigning({
         return "changed";
       }
       applyRead(current, fresh);
+      tell?.({ kind: "request", request: fresh });
       return "shown";
     } catch (reloadErr) {
       if (reloadErr instanceof FlowError && reloadErr.status === 401) {
@@ -312,13 +326,21 @@ export function useReleaseSigning({
     }
   };
 
-  const loadViewerReason = async (current: ReleaseRequest): Promise<string | null> => {
+  const loadViewerReason = async (
+    current: ReleaseRequest,
+    isCurrent: () => boolean,
+  ): Promise<string | null> => {
+    const tell = listenRef.current?.();
     try {
       const fresh = await loadExplain(liveClient, {
         owner: current.action.org,
         repo: current.action.repo,
         number: current.action.pr,
       });
+      if (isCurrent()) {
+        // It can show more than the reason: a deny, the release or a newer decision.
+        tell?.({ kind: "explain", explain: fresh, reason: true });
+      }
       return fresh.decision_id === current.action.decision ? viewerReasonText(fresh.viewer) : null;
     } catch {
       // A failed explain never changes the refusal itself.
@@ -363,6 +385,7 @@ export function useReleaseSigning({
     setStage("prompt");
     setFailure(null);
     setSigned(false);
+    const tell = listenRef.current?.();
     try {
       const updated = await approveReleaseRequestFlow(current, {
         client,
@@ -374,6 +397,7 @@ export function useReleaseSigning({
           setStage("sending");
         },
       });
+      tell?.({ kind: "request", request: updated });
       if (isCurrent()) {
         apply(updated);
         setSigned(true);
@@ -381,6 +405,9 @@ export function useReleaseSigning({
       return { kind: "recorded", request: updated };
     } catch (err) {
       const failed = signingFailure(err);
+      if (failed.kind === "conflict" || failed.kind === "invalid_state") {
+        tell?.({ kind: "signature refused", request: current });
+      }
       if (isCurrent() && attempt.sent) {
         setStage("checking");
       }
@@ -391,7 +418,7 @@ export function useReleaseSigning({
       }
       if (failed.kind === "refused") {
         const reason = isCurrent()
-          ? await Promise.race([loadViewerReason(current), ended])
+          ? await Promise.race([loadViewerReason(current, isCurrent), ended])
           : null;
         return fail(failed.kind, releaseRefusalMessage(reason));
       }

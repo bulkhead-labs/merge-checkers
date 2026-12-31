@@ -1,5 +1,6 @@
 import type { PRDetail } from "../api/client";
-import { pageDenies, REASON_HIDDEN } from "../lib/denywords";
+import { REASON_HIDDEN } from "../lib/denywords";
+import { pageDenies, type Known } from "../lib/releasefacts";
 import { textHasHiddenCharacters } from "../lib/text";
 import { TEST_IDS } from "../testids";
 import { DenyText } from "./DenyText";
@@ -8,18 +9,20 @@ import { StatusBadge } from "./StatusBadge";
 /** One card for each deny on the commit, before the cards of the checks. */
 export function DenyCards({
   detail,
+  known,
   names,
 }: {
   detail: PRDetail;
+  known: Known;
   names: Record<string, string> | null;
 }) {
-  const { state, items, people, needed } = pageDenies(detail);
+  const { state, items, people, needed } = pageDenies(known);
   if (items.length === 0) {
     return null;
   }
   return (
     <div data-testid={TEST_IDS.prDenies}>
-      {state === "below" ? (
+      {state === "below" && people < needed ? (
         <p className="status-text">
           {people} of {needed} denies so far. It isn&apos;t stopped yet.
         </p>

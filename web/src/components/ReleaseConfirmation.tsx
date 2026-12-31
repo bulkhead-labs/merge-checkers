@@ -1,14 +1,14 @@
-import type { ExplainHold, PRDetail, ReleaseRequest, Session } from "../api/client";
+import type { ReleaseRequest, Session } from "../api/client";
 import { denyCount, overruledIds, REASON_HIDDEN } from "../lib/denywords";
 import { personName } from "../lib/prwords";
+import { isComplete, isOver, isReleased, requestFacts, type Known } from "../lib/releasefacts";
 import {
+  hasMovedOn,
   hasSigned,
-  isReleased,
   isSigned,
   releaseActionRows,
   releaseBlock,
   releaseSentence,
-  requestMatchesPage,
 } from "../lib/releasewords";
 import { claimsNothing, type SigningFailureLine } from "../lib/signing";
 import { textHasHiddenCharacters } from "../lib/text";
@@ -28,9 +28,8 @@ export interface ReleaseConfirmationProps {
   title: string | null;
   /** What the page warned about then, and warns about now. */
   pageWarnings: string[];
-  /** The pull request as the page last read it. */
-  detail: PRDetail;
-  explain: ExplainHold | null;
+  /** All that the page has been told. */
+  known: Known;
   /** A reread found that the request would sign something else. */
   changed: boolean;
   /** The worse of the page's and the request's last reread. */
@@ -52,8 +51,7 @@ export function ReleaseConfirmation({
   names,
   title,
   pageWarnings,
-  detail,
-  explain,
+  known,
   changed,
   reread,
   live,
@@ -66,10 +64,13 @@ export function ReleaseConfirmation({
 }: ReleaseConfirmationProps) {
   const { action, quorum } = request;
   const { person } = session;
-  const page = { changed, detail, explain, personId: person.person_id };
-  const block = releaseBlock(request, page);
-  // The page can know of a signature, a release or a new decision before the request does.
-  const signed = isSigned(request, page);
+  const id = request.release_request_id;
+  const found = releaseBlock(request, { changed, known });
+  // After a refusal the reads that follow may still say why.
+  const block = stage === "checking" && found?.panel === "failure" ? null : found;
+  // Another answer can know of a signature, a release or a new decision before the request does.
+  const signed = isSigned(request, known);
+  const released = isReleased(known, action.decision);
   const signers = [...new Set(request.approvals.map((approval) => approval.person_id))];
   const missing = quorum.required_people - quorum.approved_people;
   const moreToSign = missing > (signed ? 0 : 1);
@@ -97,11 +98,10 @@ export function ReleaseConfirmation({
     ].map((content) => ({ id: content, tone: "warning" as const, content })),
   ];
 
-  const released = isReleased(request, detail);
   const outdated =
     failure !== null &&
     claimsNothing(failure.kind) &&
-    (released || signed || !requestMatchesPage(action, detail));
+    (isComplete(request) || released || signed || hasMovedOn(request, known) || isOver(known, id));
   const notReloaded = failure?.reloaded === "failed" && !released && !signed;
   const error =
     failure && !outdated
@@ -174,8 +174,11 @@ export function ReleaseConfirmation({
           This covers commit <span className="mono">{commit}</span> only. If the code or the rules
           change, it is checked again.
         </>,
-        // Without the reader's own signature the count is out of date.
-        ...(quorum.required_people > 1 && signed === hasSigned(request, person.person_id)
+        // The count is out of date without the reader's own signature, once another
+        // request released it, or when the gate refused the signature.
+        ...(quorum.required_people > 1 &&
+        signed === hasSigned(request, person.person_id) &&
+        (isComplete(request) || !(released || requestFacts(known, id)?.refused))
           ? [
               <>
                 {quorum.approved_people} of {quorum.required_people} people have signed

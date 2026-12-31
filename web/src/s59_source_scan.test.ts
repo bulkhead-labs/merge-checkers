@@ -238,6 +238,7 @@ describe("S-258 V3 PR screens safety guards", () => {
       "lib/useEvents.ts",
       "lib/usePRList.ts",
       "lib/usePeopleNames.ts",
+      "lib/releasefacts.ts",
       "lib/releasewords.ts",
       "lib/signing.ts",
       "lib/useReleaseSigning.ts",

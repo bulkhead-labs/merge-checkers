@@ -1,8 +1,21 @@
-import type { ExplainHold, PRDetail, ReleaseAction, ReleaseRequest } from "../api/client";
+import type { PRDetail, ReleaseAction, ReleaseRequest } from "../api/client";
 import type { SignedFieldRow } from "../components/SignedFields";
 import { checkContextFor } from "./checkname";
-import { denyCount, isDenied, isOverruled, missesDeny, overruledIds } from "./denywords";
+import { denyCount, overruledIds } from "./denywords";
 import { releasePanelState } from "./prwords";
+import {
+  hasSignedPage,
+  isComplete,
+  isDenied,
+  isOver,
+  isPast,
+  isReleased,
+  missesDeny,
+  pageReadRelease,
+  readerHint,
+  requestFacts,
+  type Known,
+} from "./releasefacts";
 
 export function formatExpiresUnix(unixSeconds: number): string {
   const date = new Date(unixSeconds * 1000);
@@ -37,7 +50,7 @@ export function releaseActionRows(action: ReleaseAction): SignedFieldRow[] {
 }
 
 export function releaseApprovalNotice(updated: ReleaseRequest): string {
-  if (updated.status === "released" || updated.quorum.satisfied) {
+  if (isComplete(updated)) {
     return "Release recorded.";
   }
   if (updated.status === "expired" || updated.status === "superseded") {
@@ -80,15 +93,11 @@ export function hasSigned(request: ReleaseRequest, personId: string): boolean {
   return request.approvals.some((approval) => approval.person_id === personId);
 }
 
-/** True when the request, or the page, shows that this person has signed. */
-export function isSigned(
-  request: ReleaseRequest,
-  page: { detail: PRDetail; explain: ExplainHold | null; personId: string },
-): boolean {
+/** True when any answer shows this reader's signature on this request. */
+export function isSigned(request: ReleaseRequest, known: Known): boolean {
   return (
-    hasSigned(request, page.personId) ||
-    (page.detail.decision?.decision_id === request.action.decision &&
-      releasePanelState(page.detail, page.explain).state === "already_signed")
+    hasSigned(request, known.personId) ||
+    (requestFacts(known, request.release_request_id)?.signed ?? null) !== null
   );
 }
 
@@ -108,24 +117,6 @@ export function requestMatchesPage(action: ReleaseAction, detail: PRDetail): boo
 /** An expired request can't say whether another one released the pull request. */
 export const REQUEST_EXPIRED = "This request expired before enough people signed it.";
 
-/**
- * True when the request, or a decision the page read, shows that this was released.
- * A denied pull request isn't, although its record can say for a moment that it passes.
- */
-export function isReleased(request: ReleaseRequest, detail: PRDetail): boolean {
-  return (
-    isComplete(request) ||
-    (detail.decision?.decision_id === request.action.decision &&
-      !isDenied(detail) &&
-      (isOverruled(detail) || detail.decision.passes === true))
-  );
-}
-
-/** True when enough people signed it, whatever happened to the pull request since. */
-export function isComplete({ status, quorum }: ReleaseRequest): boolean {
-  return status === "released" || quorum.satisfied;
-}
-
 export interface ReleaseBlock {
   tone: "good" | "warning";
   text: string;
@@ -134,9 +125,15 @@ export interface ReleaseBlock {
   /**
    * What the release panel makes of it once the confirmation is closed. "recorded"
    * and "stale" leave nothing to sign; after a "notice" the reader can start again.
-   * Null when the page already says it: a new deny is on it, and can be overruled.
+   * "failure": it says why the attempt failed. Null when the page says it itself: a new
+   * deny is on it, and can be overruled, or the page is read again to tell.
    */
-  panel: "recorded" | "stale" | "notice" | null;
+  panel: "recorded" | "stale" | "notice" | "failure" | null;
+}
+
+/** True when the pull request on screen has moved on from what this request is for. */
+export function hasMovedOn(request: ReleaseRequest, known: Known): boolean {
+  return !known.detail || !requestMatchesPage(request.action, known.detail) || isPast(known);
 }
 
 /**
@@ -147,10 +144,10 @@ export interface ReleaseBlock {
  */
 export function releaseBlock(
   request: ReleaseRequest,
-  page: { changed: boolean; detail: PRDetail; explain: ExplainHold | null; personId: string },
+  { changed, known }: { changed: boolean; known: Known },
 ): ReleaseBlock | null {
-  const { quorum, status } = request;
-  if (page.changed) {
+  const { quorum, status, action, release_request_id: id } = request;
+  if (changed) {
     return {
       tone: "warning",
       text: "What your key would sign has changed.",
@@ -158,13 +155,15 @@ export function releaseBlock(
       panel: "notice",
     };
   }
-  const pageMoved = !requestMatchesPage(request.action, page.detail);
-  const movedOn = pageMoved || status === "superseded";
-  // Whichever read saw it first, a deny that the request doesn't list ends it.
-  const newDeny = missesDeny(request.action, page.detail);
+  const pageMoved = hasMovedOn(request, known);
+  const facts = requestFacts(known, id);
+  const superseded = facts ? facts.superseded !== null : status === "superseded";
+  const movedOn = pageMoved || superseded;
+  // Whichever answer named it first, a deny that the request doesn't list ends it.
+  const newDeny = missesDeny(known, overruledIds(action));
   if (isComplete(request)) {
     const complete = `Release complete: ${quorum.approved_people} of ${quorum.required_people} people approved this exact action.`;
-    if (!pageMoved && newDeny && isDenied(page.detail)) {
+    if (!pageMoved && newDeny && isDenied(known)) {
       return {
         tone: "warning",
         text: `${complete} Someone has denied the pull request since.`,
@@ -181,7 +180,7 @@ export function releaseBlock(
         }
       : { tone: "good", text: complete, panel: "recorded" };
   }
-  if (!pageMoved && isReleased(request, page.detail)) {
+  if (!pageMoved && isReleased(known, action.decision)) {
     return {
       tone: "good",
       text: "This is already released. There's nothing left to sign.",
@@ -206,7 +205,7 @@ export function releaseBlock(
       panel: "stale",
     };
   }
-  if (status === "expired") {
+  if (status === "expired" || facts?.ended === "expired") {
     return {
       tone: "warning",
       text: REQUEST_EXPIRED,
@@ -214,8 +213,88 @@ export function releaseBlock(
       panel: "notice",
     };
   }
-  if (isSigned(request, page)) {
+  // Another request may be newer, or it is open again and this answer is from before.
+  const unsure = facts !== null && facts.ended === null && (facts.unsure !== null || status === "superseded");
+  if (isOver(known, id) && !unsure) {
+    return {
+      tone: "warning",
+      text: "This request ran out or was replaced, so it can't be signed any more.",
+      advice: "Close this and start again.",
+      panel: "notice",
+    };
+  }
+  if (unsure) {
+    return {
+      tone: "warning",
+      text: "We can't tell whether this request can still be signed.",
+      advice: "Close this and start again.",
+      panel: null,
+    };
+  }
+  if (isSigned(request, known)) {
     return { tone: "good", text: "You've signed. Waiting for someone else.", panel: "recorded" };
   }
+  if (facts?.refused) {
+    return {
+      tone: "warning",
+      text: "The gate refused your signature, so this can't be signed any more.",
+      advice: "Close this and read what changed.",
+      panel: "failure",
+    };
+  }
   return null;
+}
+
+/** The last thing that the confirmation, or a late answer, said about one attempt. */
+export interface ReleaseLine {
+  decision: string;
+  /** The request that was, or would be, signed. */
+  request: string;
+  /** The first three take the place of the page's own state and its button. */
+  state: "recorded" | "sent" | "stale" | "unconfirmed" | "failed" | "notice";
+  text: string;
+  /** Enough people signed. */
+  complete?: boolean;
+}
+
+/** True for a line that takes the place of the page's own state. */
+export function insteadOfState({ state }: ReleaseLine): boolean {
+  return state === "recorded" || state === "sent" || state === "stale";
+}
+
+/**
+ * True when what is known now contradicts this line, or the page's own state says as
+ * much. `read`: how that state was read, "older" when it may be older than the line, else
+ * by a live reread or a Refresh that began after the line.
+ */
+export function lineEnds(line: ReleaseLine, known: Known, read: "older" | "live" | "refresh"): boolean {
+  if (line.decision !== known.detail?.decision?.decision_id || known.newer) {
+    return true;
+  }
+  const { state, button } = releasePanelState(known);
+  const hint = readerHint(known);
+  const released = isReleased(known, line.decision);
+  if (line.complete) {
+    if (released ? pageReadRelease(known) : isDenied(known)) {
+      return true;
+    }
+  } else if (released || hint?.viewer === "already_signed") {
+    return true;
+  } else if (insteadOfState(line) && line.state !== "sent") {
+    // It is about one request, which a deny or anything else can have ended since.
+    const lists = requestFacts(known, line.request)?.lists ?? [];
+    if (line.state === "recorded" ? isOver(known, line.request) : missesDeny(known, lists)) {
+      return true;
+    }
+  } else if (hasSignedPage(known)) {
+    return true;
+  }
+  // Only getPR and explainHold can say more than the line. While a release is being
+  // recorded they can't say who may sign: that is no news.
+  const told = state !== "unknown" && !(state === "already_signed" && !hint?.viewer) && !(state === "released" && !pageReadRelease(known));
+  if (line.state === "sent" || !told) {
+    return false;
+  }
+  // The lines beside the state are about an attempt: they stay until the reader moves on.
+  return insteadOfState(line) ? read !== "older" || button === null : read === "refresh";
 }

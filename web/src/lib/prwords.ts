@@ -1,19 +1,22 @@
 import type {
-  ExplainHold,
   PRDetail,
   PRSummary,
   PolicyView,
 } from "../api/client";
-import {
-  currentHint,
-  deniedBy,
-  isDenied,
-  isOverruled,
-  pageDenies,
-  rowDenyState,
-  theDenies,
-} from "./denywords";
+import { deniedBy, rowDenyState, theDenies } from "./denywords";
 import type { MatchedContent } from "./prcontent";
+import {
+  checksState,
+  hasSignedPage,
+  isDenied,
+  isUndone,
+  noReleaseNow,
+  pageDenies,
+  readerHint,
+  showsReleased,
+  startWasRefused,
+  type Known,
+} from "./releasefacts";
 
 /** How many non-passing check phrases a list row shows before "and N more". */
 export const ROW_REASON_LIMIT = 3;
@@ -330,58 +333,47 @@ export function prCause(detail: PRDetail, content: MatchedContent): string | nul
 
 /** When explainHold failed, or answered for another decision. */
 const RELEASE_NOT_KNOWN = "Couldn't check who can release it. Use Refresh.";
-
-const OVERRULED = "Released for this commit, overruling a deny.";
-
-function isReleasedDecision({ status, passes }: NonNullable<PRDetail["decision"]>): boolean {
-  return (status === "held" || status === "pending") && passes === true;
-}
+const SIGNED = "You've signed. Waiting for someone else.";
+const WAIT_FOR_CHECKS = "There's a newer commit, base or policy. Wait for the new checks.";
 
 /** One sentence on the PR page saying what happened or what is needed. */
-export function prSummarySentence(
-  detail: PRDetail,
-  content: MatchedContent,
-  explain: ExplainHold | null,
-): string {
-  const decision = detail.decision;
-  const denied = isDenied(detail);
-  const lead = denied ? `${deniedBy(pageDenies(detail))} ` : "";
-  if (!decision) {
-    return `${lead}The gate hasn't checked this pull request yet.`;
-  }
-  if (isOverruled(detail)) {
-    return OVERRULED;
-  }
-  if (!denied && isReleasedDecision(decision)) {
-    return "Released for this commit.";
-  }
-  if (!denied && decision.status === "approved") {
-    return "Passed its checks.";
-  }
-  if (
-    decision.status === "deciding" ||
-    decision.recorded_seq === null ||
-    decision.passes === null
-  ) {
-    return `${lead}Checks are still running.`;
-  }
-  if (!detail.current) {
-    return `${lead}There's a newer commit, base or policy. Wait for the new checks.`;
-  }
-  if (!decision.complete || !decision.valid) {
-    return `${lead}This decision is incomplete.`;
+export function prSummarySentence(known: Known, content: MatchedContent): string {
+  const { state, text } = releasePanelState(known);
+  const denied = isDenied(known) && state !== "undone";
+  const denies = pageDenies(known);
+  const lead = denied ? `${deniedBy(denies)} ` : "";
+  switch (state) {
+    case "none":
+      return `${lead}The gate hasn't checked this pull request yet.`;
+    case "released":
+      return releasedText(known);
+    case "approved":
+      return "Passed its checks.";
+    case "deciding":
+      return `${lead}Checks are still running.`;
+    case "invalid":
+      return `${lead}This decision is incomplete.`;
+    // The panel says these in the same words.
+    case "changed":
+    case "blocked":
+    case "undone":
+    case "finished":
+    case "stale":
+      return text;
+    default:
+      break;
   }
   // What the checks found stands in the cards; the deny is what stops it.
-  const cause = denied ? null : prCause(detail, content);
+  const cause = denied ? null : prCause(known.detail!, content);
   const parts: string[] = [];
   if (cause) {
     parts.push(`${capitalize(cause)}.`);
   }
-  const overrules = denied ? `, which overrules ${theDenies(pageDenies(detail))}` : "";
-  const scoped = currentHint(detail, explain);
-  const required = scoped?.release?.required_approvals;
+  const overrules = denied ? `, which overrules ${theDenies(denies)}` : "";
+  const scoped = readerHint(known);
+  const required = scoped?.release.required_approvals;
   if (!scoped) {
-    parts.push(RELEASE_NOT_KNOWN);
+    parts.push(state === "already_signed" ? SIGNED : RELEASE_NOT_KNOWN);
   } else if (typeof required === "number" && required > 0) {
     parts.push(`Needs ${required} ${required === 1 ? "person" : "people"} to release it${overrules}.`);
   } else {
@@ -390,11 +382,25 @@ export function prSummarySentence(
   return lead + parts.join(" ");
 }
 
+function releasedText(known: Known): string {
+  return pageDenies(known).state === "overruled"
+    ? "Released for this commit, overruling a deny."
+    : "Released for this commit.";
+}
+
 export type ReleasePanelStateName =
   | "none"
+  /** explainHold names a newer decision than getPR. */
+  | "changed"
+  /** It needs a release, and the gate takes none for this decision now. */
+  | "blocked"
   | "released"
+  /** A deny undid the release, and no answer names it yet. */
+  | "undone"
   | "approved"
   | "deciding"
+  /** The checks have finished, but getPR is from before that. */
+  | "finished"
   | "stale"
   | "invalid"
   | "can_sign"
@@ -422,15 +428,15 @@ export interface ReleasePanelState {
  * the states, only which one matches: a denied pull request is never "approved" or
  * "released".
  */
-export function releasePanelState(
-  detail: PRDetail,
-  explain: ExplainHold | null,
-): ReleasePanelState {
-  const state = panelState(detail, explain);
-  if (!isDenied(detail)) {
+export function releasePanelState(known: Known): ReleasePanelState {
+  const state = panelState(known);
+  if (!isDenied(known) || state.state === "undone") {
     return { ...state, denied: "" };
   }
-  const denies = pageDenies(detail);
+  const denies = pageDenies(known);
+  if (denies.people === 0) {
+    return { ...state, denied: "" };
+  }
   const denied = `${deniedBy(denies)}${
     state.button ? ` Releasing it overrules ${theDenies(denies)}.` : ""
   } `;
@@ -443,47 +449,71 @@ export function releasePanelState(
   return { ...state, denied, text: denied + text };
 }
 
-function panelState(
-  detail: PRDetail,
-  explain: ExplainHold | null,
-): Omit<ReleasePanelState, "denied"> {
-  const decision = detail.decision;
-  const denied = isDenied(detail);
-  const overruled = isOverruled(detail);
-  if (!decision) {
+const REVIEW = { label: "Review and release", variant: "primary", opens: "dialog" } as const;
+const ASK_SOMEONE = { label: "Open a request for someone else", variant: "secondary", opens: "page" } as const;
+
+function panelState(known: Known): Omit<ReleasePanelState, "denied"> {
+  const { detail, newer } = known;
+  const decision = detail?.decision;
+  if (newer) {
+    return {
+      state: "changed",
+      text: "There's a newer commit, base or policy. Use Refresh to see it.",
+      button: null,
+    };
+  }
+  if (!detail || !decision) {
     return {
       state: "none",
       text: "The gate hasn't checked this pull request yet.",
       button: null,
     };
   }
-  if (overruled || (!denied && isReleasedDecision(decision))) {
+  if (noReleaseNow(known)) {
+    return detail.current
+      ? {
+          state: "blocked",
+          text: "There's a newer commit, base or policy, or the gate is checking this one again. Wait for the new result.",
+          button: null,
+        }
+      : { state: "stale", text: WAIT_FOR_CHECKS, button: null };
+  }
+  if (showsReleased(known)) {
     const githubPending = decision.settlement?.conclusion !== "success";
     return {
       state: "released",
-      text:
-        (overruled ? OVERRULED : "Released for this commit.") +
-        (githubPending ? " GitHub hasn't been updated yet." : ""),
+      text: releasedText(known) + (githubPending ? " GitHub hasn't been updated yet." : ""),
       button: null,
       githubPending,
     };
   }
-  if (!denied && decision.status === "approved") {
+  if (isUndone(known)) {
+    return {
+      state: "undone",
+      text: "Someone denied this, so the release doesn't count. Use Refresh to read the deny.",
+      button: null,
+    };
+  }
+  if (!isDenied(known) && decision.status === "approved") {
     return {
       state: "approved",
       text: "Passed its checks. Nothing to release.",
       button: null,
     };
   }
-  if (decision.recorded_seq === null || decision.status === "deciding") {
+  const checks = checksState(known);
+  if (checks === "finished") {
+    return {
+      state: "finished",
+      text: "The checks have finished. Use Refresh to see the result.",
+      button: null,
+    };
+  }
+  if (checks === "checking") {
     return { state: "deciding", text: "Checks are still running.", button: null };
   }
   if (!detail.current) {
-    return {
-      state: "stale",
-      text: "There's a newer commit, base or policy. Wait for the new checks.",
-      button: null,
-    };
+    return { state: "stale", text: WAIT_FOR_CHECKS, button: null };
   }
   if (!decision.complete || !decision.valid) {
     return {
@@ -492,57 +522,36 @@ function panelState(
       button: null,
     };
   }
-  const scoped = currentHint(detail, explain);
-  const viewer = scoped?.viewer;
+  const hint = readerHint(known);
+  const viewer = hint?.viewer;
+  if (viewer === "already_signed" || ((!viewer || viewer === "can_sign") && hasSignedPage(known))) {
+    return {
+      state: "already_signed",
+      text: SIGNED,
+      button: { label: "Open the request", variant: "secondary", opens: "page" },
+    };
+  }
   switch (viewer) {
     case "can_sign":
-      return {
-        state: "can_sign",
-        text: "You can release it.",
-        button: { label: "Review and release", variant: "primary", opens: "dialog" },
-      };
-    case "already_signed":
-      return {
-        state: "already_signed",
-        text: "You've signed. Waiting for someone else.",
-        button: { label: "Open the request", variant: "secondary", opens: "page" },
-      };
+      return { state: "can_sign", text: "You can release it.", button: REVIEW };
     case "key_waiting":
-      return {
-        state: "key_waiting",
-        text: "Your key is too new to release yet. See My keys for when it's ready.",
-        button: { label: "Open a request for someone else", variant: "secondary", opens: "page" },
-        keysLink: true,
-      };
     case "key_type_refused":
-      return {
-        state: "key_type_refused",
-        text: "The policy doesn't accept your type of key.",
-        button: { label: "Open a request for someone else", variant: "secondary", opens: "page" },
-      };
     case "not_on_release_list":
-      return {
-        state: "not_on_release_list",
-        text: "You're not on the list of people who can release.",
-        button: { label: "Open a request for someone else", variant: "secondary", opens: "page" },
-      };
     case "worked_on_pr":
       return {
-        state: "worked_on_pr",
-        text: "You worked on this pull request, so someone else has to release it.",
-        button: { label: "Open a request for someone else", variant: "secondary", opens: "page" },
+        state: viewer,
+        text: viewerReasonText(viewer)!,
+        button: ASK_SOMEONE,
+        ...(viewer === "key_waiting" ? { keysLink: true } : {}),
       };
     case "authors_unknown":
-      return {
-        state: "authors_unknown",
-        text: "The gate can't tell who worked on this, so nobody can release it. Push a new commit.",
-        button: null,
-      };
+      return { state: viewer, text: viewerReasonText(viewer)!, button: null };
     default:
       return {
         state: "unknown",
-        text: scoped ? "A person with a key can release it." : RELEASE_NOT_KNOWN,
-        button: { label: "Review and release", variant: "primary", opens: "dialog" },
+        text: hint ? "A person with a key can release it." : RELEASE_NOT_KNOWN,
+        // The gate has just refused to start one, and nothing says yet that it would now.
+        button: startWasRefused(known) ? null : REVIEW,
       };
   }
 }
@@ -551,7 +560,7 @@ function panelState(
 export function viewerReasonText(viewer: string | null | undefined): string | null {
   switch (viewer) {
     case "already_signed":
-      return "You've signed. Waiting for someone else.";
+      return SIGNED;
     case "key_waiting":
       return "Your key is too new to release yet. See My keys for when it's ready.";
     case "key_type_refused":
@@ -572,21 +581,19 @@ export function historyBadgeStatus({ status, deny_state }: PRDetail["history"][n
   return deny_state === "stops" ? "denied" : deny_state === "overruled" ? "released" : status;
 }
 
-export function prBadgeStatus(detail: PRDetail): string {
-  const decision = detail.decision;
-  if (isDenied(detail)) {
+export function prBadgeStatus(known: Known): string {
+  const decision = known.detail?.decision;
+  if (isDenied(known)) {
     return "denied";
   }
   if (!decision) {
     return "not_checked";
   }
-  if (isOverruled(detail) || isReleasedDecision(decision)) {
+  if (showsReleased(known)) {
     return "released";
   }
-  if (decision.status === "deciding" || decision.recorded_seq === null) {
-    return "deciding";
-  }
-  return decision.status || "unknown";
+  const checks = checksState(known);
+  return checks === "recorded" ? decision.status || "unknown" : checks === "finished" ? "finished" : "deciding";
 }
 
 /** One check card: AI when the verdict's run carries a provider; unknown without a run. */

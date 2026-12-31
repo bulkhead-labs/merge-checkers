@@ -489,7 +489,10 @@ describe("S-258-3 what the page says about findings and ids", () => {
       <PRDetailScreen
         view={{
           kind: "loaded",
-          detail: detail({ decision: decision({ passes: true }) }),
+          detail: detail({
+            decision: decision({ passes: true }),
+            history: [{ ...detail().history[0]!, decision_id: "e".repeat(64) }],
+          }),
           content: content(),
           explain: explain({ decision_id: "e".repeat(64), summary: "Released: by someone else." }),
         }}
@@ -649,13 +652,20 @@ describe("S-258-4 release panel states", () => {
       variant: "primary",
     },
     {
-      name: "unknown when explain is for another decision",
-      detail: detail(),
+      name: "unknown when explain is for an older decision",
+      detail: detail({ history: [{ ...detail().history[0]!, decision_id: "e".repeat(64) }] }),
       explain: explain({ decision_id: "e".repeat(64), viewer: "can_sign" }),
       state: "unknown",
       text: "Couldn't check who can release it. Use Refresh.",
       button: "Review and release",
       variant: "primary",
+    },
+    {
+      name: "changed when explain is for a newer decision",
+      detail: detail(),
+      explain: explain({ decision_id: "e".repeat(64), viewer: "can_sign" }),
+      state: "changed",
+      text: "There's a newer commit, base or policy. Use Refresh to see it.",
     },
   ];
 
