@@ -99,6 +99,10 @@ const sinceThen = (c: Context): Fact[] => c.facts.filter((fact) => fact.n >= abo
 /** Whether `fact` knows a deny that `than` doesn't. A request knows those that it lists. */
 const knowsMore = (fact: Fact, than: Fact): boolean => fact.denies.some((id) => !than.denies.includes(id));
 
+/** Whether this release overrules a deny that `request` doesn't list. One that it only knows of doesn't count. */
+const overrulesMore = (release: Fact, request: RequestFact): boolean =>
+  (release.kind === "request" ? release.denies : release.overrules).some((id) => !request.denies.includes(id));
+
 /**
  * The newest answer that says this decision was released, and a newer one that says that a
  * deny undid that. Any of the three reads can be the first to say either.
@@ -112,7 +116,7 @@ function release(c: Context): { released: Fact | null; undone: Fact | null } {
   // signed and that no longer counts; unless another one that overrules more denies does.
   const lost = (fact: RequestFact): boolean =>
     fact.status === "open" ||
-    (!fact.complete && fact.signers.length >= fact.needed && !knowsMore(released!, fact));
+    (!fact.complete && fact.signers.length >= fact.needed && !overrulesMore(released!, fact));
   const undone = sinceThen(c).find(
     (fact) => released && fact.asOf > released.asOf && (fact.kind === "request" ? lost(fact) : fact.denied),
   );
@@ -133,14 +137,13 @@ const saysCurrent = (c: Context, fact: Fact): boolean =>
   fact.n === about(c) &&
   (fact.kind === "pr" ? fact.current : fact.kind === "hint" ? fact.allowed : fact.status === "open" || fact.status === "released");
 /**
- * An answer that proves that the change that `fact` tells of was taken back since. An
- * explainHold that says it can't be released now, and a later one that says it passes: the
- * gate records that, or counts a release, only while the decision is the current one. After a
- * getPR it proves nothing: a decision that passed before goes on saying so.
+ * An answer that, when it is the newer one, proves that the change that `fact` tells of was
+ * taken back. An explainHold that says it can't be released now, and a later one that says it
+ * passes: the gate records that, or counts a release, only while the decision is the current
+ * one. After a getPR it proves nothing: a decision that passed before goes on saying so.
  */
 const takesBack = (c: Context, one: Fact, fact: Fact): boolean =>
-  one.asOf > fact.asOf &&
-  (saysCurrent(c, one) || (fact.kind === "hint" && one.kind === "hint" && one.n === fact.n && one.passes));
+  saysCurrent(c, one) || (fact.kind === "hint" && one.kind === "hint" && one.n === fact.n && one.passes);
 /**
  * An answer that says there is something newer than this decision, unless a newer answer says
  * that the change was taken back. A newer decision stays newer here.
@@ -149,7 +152,7 @@ const movedFact = (c: Context): Fact | null =>
   c.facts.find(
     (fact) =>
       saysMoved(c, fact) &&
-      (fact.n > about(c) || !c.facts.some((one) => takesBack(c, one, fact))),
+      (fact.n > about(c) || !c.facts.some((one) => one.asOf > fact.asOf && takesBack(c, one, fact))),
   ) ?? null;
 /** An explainHold that says so, unless one that was asked for since says that a release can start. */
 const maybeStale = (c: Context): Fact | null =>
@@ -168,6 +171,23 @@ const maybeStale = (c: Context): Fact | null =>
  */
 const maybeMoved = (c: Context): Fact | null =>
   c.page.pr.n > about(c) || (c.page.pr.n === about(c) && !c.page.pr.current) ? c.page.pr : maybeStale(c);
+
+/**
+ * The same as movedFact, for a line about denies, which stand again on a newer version. Two
+ * answers can overlap, and one say that there is a newer version and the other that there
+ * isn't. The page can't tell which is newer, so the denies stand until an answer that was asked
+ * for since says that the change was taken back (web-ui.md, What the page knows: the answer
+ * that offers less wins). Of getPR only the one on screen counts.
+ */
+const deniesStand = (c: Context): Fact | null =>
+  movedFact(c) ??
+  c.facts.find(
+    (fact) =>
+      saysMoved(c, fact) &&
+      (fact.kind === "hint" || fact === c.page.pr) &&
+      !c.facts.some((one) => one.asked >= fact.read && takesBack(c, one, fact)),
+  ) ??
+  null;
 
 const signs = (fact: Fact): boolean =>
   fact.kind === "hint" ? fact.viewer === "already_signed" : fact.kind === "request" && fact.signers.includes(PERSON_ID);
@@ -304,8 +324,9 @@ function waitsForRelease(c: Context): Reason {
   return released ? told(released, RELEASED) : moved ? told(moved, MOVED) : null;
 }
 
-/** The gate's 409 to a signature on the request of the open confirmation. */
-const refusal = (c: Context): Refusal | undefined => c.refusals.find((one) => one.request === c.dialog!.request.id);
+/** The gate's newest 409 to a signature on the request of the open confirmation. */
+const refusal = (c: Context): Refusal | undefined =>
+  c.refusals.filter((one) => one.request === c.dialog!.request.id).at(-1);
 /** The same, unless the request can be signed again by an answer from after it. */
 const standingRefusal = (c: Context): Refusal | undefined =>
   c.refusals.find(
@@ -344,9 +365,23 @@ function offersKey(c: Context): Reason {
 const refusedStart = (c: Context): Reason =>
   !lastRefusal(c, c.started) ? NEVER : c.page.changed ? told(c.page.pr, "there is a new decision") : null;
 
+/** The reader's signature, unless its request may be over as far as the page can tell. */
+function signatureStands(c: Context): Fact | null {
+  const signed = signedFact(c);
+  return signed?.kind === "hint" && (unordered(c, signed) || maybeReplaced(c, signed)) ? null : signed;
+}
+
+/**
+ * Whether an explainHold that was asked for since says that this release doesn't count: the
+ * pull request changed before the gate had recorded it.
+ */
+const lapsed = (c: Context, release: Fact): boolean =>
+  known(c).some((fact) => fact.kind === "hint" && fact.stale && fact.asked >= release.read);
+
 /** What an attempt left behind: a newer fact about the pull request beats it. */
-function aboutAttempt(c: Context, signed = signedFact(c)): Reason {
-  const released = releasedFact(c);
+function aboutAttempt(c: Context, signed = signatureStands(c)): Reason {
+  const counted = releasedFact(c);
+  const released = counted && !lapsed(c, counted) ? counted : null;
   const n = c.attempt?.n ?? about(c);
   const decided = c.facts.find((fact) => fact.n > n);
   return released
@@ -386,8 +421,7 @@ const stopped = (c: Context): boolean =>
 
 /** How many people have denied it: every answer can name one that the others don't. */
 function deniedBy(c: Context, people: number): Reason {
-  const moved = movedFact(c);
-  const released = moved ? null : releasedFact(c);
+  const released = deniesStand(c) ? null : releasedFact(c);
   const count = allDenies(c).size;
   return released
     ? told(released, RELEASED)
@@ -419,6 +453,20 @@ const unordered = (c: Context, hint: HintFact): boolean =>
       fact.asked < hint.read &&
       hint.asked < fact.read &&
       fact.denies.length === hint.denies.length,
+  );
+
+/**
+ * Whether an answer says that this hint's request was replaced, and was read after the hint was
+ * asked for, and none that was asked for since says that it is open again. The hint can be the
+ * older of the two.
+ */
+const maybeReplaced = (c: Context, hint: HintFact): boolean =>
+  known(c).some(
+    (fact) =>
+      fact.kind === "request" &&
+      fact.id === hint.request &&
+      fact.status === "superseded" &&
+      !known(c).some((one) => requestOf(one) === fact.id && one.asked >= fact.read && (one.kind === "hint" || saysCurrent(c, one))),
   );
 
 /**
@@ -529,7 +577,7 @@ export const SENTENCES: Sentence[] = [
       const hint = hintNow(c);
       // Nothing says who can sign now after a failed attempt, or once the request that the
       // reader had signed is over.
-      const old = hint && (signs(hint) ? !signedFact(c) || unordered(c, hint) : hint.viewer === "can_sign" && hint.read <= c.doubt);
+      const old = hint && (signs(hint) ? !signatureStands(c) : hint.viewer === "can_sign" && hint.read <= c.doubt);
       return waitsForRelease(c) ?? (hint && !old ? told(hint, "explainHold answered") : null);
     },
   },
@@ -1053,7 +1101,7 @@ function noHint(c: Context): Reason {
 
 /** That a deny stops it, whoever made it. */
 function isStopped(c: Context): Reason {
-  const over = movedFact(c) ? null : releasedFact(c);
+  const over = deniesStand(c) ? null : releasedFact(c);
   return over ? told(over, RELEASED) : unless(stopped(c), "no answer says that a deny stops it");
 }
 
@@ -1072,7 +1120,7 @@ const madeEarlier = (c: Context, id: string): boolean => {
  * the pull request and a release on only one, so all of them stand on a newer version.
  */
 const openDenies = (c: Context): string[] => {
-  const over = !movedFact(c) && releasedFact(c)
+  const over = !deniesStand(c) && releasedFact(c)
     ? known(c).flatMap((fact) => (fact.kind !== "request" ? fact.overrules : fact.complete ? fact.denies : []))
     : [];
   return [...allDenies(c)].filter((id) => !over.includes(id));
@@ -1156,13 +1204,15 @@ function signedCount(c: Context, count: number, people: string[]): Reason {
   const { signers } = request;
   const signed = signedHere(c);
   const released = request.complete ? null : releasedFact(c);
-  const refused = signs(request) ? undefined : refusal(c);
+  const conflict = signs(request)
+    ? undefined
+    : c.refusals.find((one) => one.request === request.id && one.code === "conflict");
   return released
     ? told(released, RELEASED)
     : signed && !signs(request)
       ? told(signed, "the reader has signed too")
-      : refused?.code === "conflict"
-        ? told(refused, "this key has signed it before")
+      : conflict
+        ? told(conflict, "this key has signed it before")
       : unless(
           count === signers.length && people.length === count && people.includes("alice (You)") === signers.includes(PERSON_ID),
           `the page has been told that ${signers.length} people have signed`,
