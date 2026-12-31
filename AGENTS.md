@@ -325,7 +325,7 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   `git merge-tree --write-tree`, and
   has no skip or bypass flag or environment override. When a changed path is
   under `web/`, it also walks new random-step sequences for every
-  `web/src/*_random_steps.test.tsx`, derived from the head commit, through the
+  `web/src/**/*_random_steps.test.{ts,tsx}`, derived from the head commit, through the
   `random-steps` target; a failure stops before `make build` and names the seed,
   its steps and the rerun command, and the walk child gets only `PATH`, `HOME`,
   `TMPDIR` and `LANG`, with its Vitest JSON report required to show every asked

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,11 +15,15 @@ import (
 	"strings"
 )
 
-// A random-step test is a web/src/*_random_steps.test.tsx file. Its cases are
-// built with it.each(withExtraSeeds(SEEDS)) so that MC_WALK_SEEDS adds
-// sequences; make pr-ready walks new ones derived from the head commit.
+// A random-step test is a web/src/**/*_random_steps.test.{ts,tsx} file, the
+// same scope as Vitest's src/**/*.test.{ts,tsx} include that could hold one.
+// Its cases are built with .each(withExtraSeeds(SEEDS)) so that MC_WALK_SEEDS
+// adds sequences; make pr-ready walks new ones derived from the head commit.
 const (
-	walkTestGlob    = "web/src/*_random_steps.test.tsx"
+	walkTestDir     = "web/src"
+	walkTestGlob    = "web/src/**/*_random_steps.test.{ts,tsx}"
+	walkTestSuffix  = "_random_steps.test.ts"
+	walkTestSuffixX = "_random_steps.test.tsx"
 	walkTestModule  = "./testing/randomSteps"
 	walkTestFunc    = "withExtraSeeds"
 	walkSeedVersion = "mc-walk-v1"
@@ -84,21 +89,39 @@ func WalkSeeds(headSHA, testPath string, count int) (uint64, uint64, error) {
 
 var (
 	walkImportRE = regexp.MustCompile(`(?s)import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+["']` + regexp.QuoteMeta(walkTestModule) + `["']`)
-	walkCallRE   = regexp.MustCompile(`\b` + walkTestFunc + `\s*\(`)
+	// A case takes extra sequences only when it iterates withExtraSeeds of a
+	// fixed seed list. Assigning the result, slicing or filtering it, spreading
+	// it into another list, or naming the helper in a string does not count.
+	walkCaseRE = regexp.MustCompile(`\.each\s*\(\s*` + walkTestFunc + `\s*\(\s*(?:\[[^\[\]()]*\]|[A-Za-z_$][A-Za-z0-9_$]*)\s*\)\s*\)\s*\(`)
 )
 
-// DiscoverWalkTests returns every web/src/*_random_steps.test.tsx file under
-// dir, with its walk count, and an error naming each file that does not import
-// and call withExtraSeeds from ./testing/randomSteps. Finding no such file is
-// an error too, so a rename cannot quietly drop the walks.
+// DiscoverWalkTests returns every web/src/**/*_random_steps.test.{ts,tsx} file
+// under dir, with its walk count, and an error naming each file that does not
+// import withExtraSeeds from ./testing/randomSteps and build its cases with
+// .each(withExtraSeeds(<fixed list>))(...). Finding no such file is an error
+// too, so a rename cannot quietly drop the walks.
 func DiscoverWalkTests(dir string) ([]WalkTest, error) {
-	matches, err := filepath.Glob(filepath.Join(dir, filepath.FromSlash(filepath.Dir(walkTestGlob)), filepath.Base(walkTestGlob)))
-	if err != nil {
-		return nil, fmt.Errorf("glob %s: %w", walkTestGlob, err)
+	root := filepath.Join(dir, filepath.FromSlash(walkTestDir))
+	var matches []string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if strings.HasSuffix(d.Name(), walkTestSuffixX) || strings.HasSuffix(d.Name(), walkTestSuffix) {
+			matches = append(matches, path)
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("walk %s: %w", walkTestGlob, err)
 	}
 	if len(matches) == 0 {
 		return nil, fmt.Errorf("no random-step tests found at %s", walkTestGlob)
 	}
+	sort.Strings(matches)
 	var tests []WalkTest
 	var problems []error
 	for _, match := range matches {
@@ -112,13 +135,12 @@ func DiscoverWalkTests(dir string) ([]WalkTest, error) {
 			problems = append(problems, fmt.Errorf("read %s: %w", rel, err))
 			continue
 		}
-		source := stripTSComments(string(data))
-		if !importsWalkFunc(source) {
+		if !importsWalkFunc(stripTS(string(data), false)) {
 			problems = append(problems, fmt.Errorf("%s: random-step test does not import %s from %s", rel, walkTestFunc, walkTestModule))
 			continue
 		}
-		if !walkCallRE.MatchString(source) {
-			problems = append(problems, fmt.Errorf("%s: random-step test does not call %s from %s", rel, walkTestFunc, walkTestModule))
+		if !walkCaseRE.MatchString(stripTS(string(data), true)) {
+			problems = append(problems, fmt.Errorf("%s: random-step test does not build its cases with .each(%s(<fixed list>))(...) from %s", rel, walkTestFunc, walkTestModule))
 			continue
 		}
 		tests = append(tests, WalkTest{Path: rel, Count: WalkCount(rel)})
@@ -148,10 +170,12 @@ func importsWalkFunc(source string) bool {
 	return false
 }
 
-// stripTSComments blanks out // and /* */ comments while leaving string and
-// template literals alone, so a commented-out call does not count and an
-// import path string stays intact.
-func stripTSComments(src string) string {
+// stripTS blanks out // and /* */ comments. When blankStrings is true it also
+// blanks string, template and regex literals, so text inside them (a title, a
+// comment, a regex) cannot count as code. The length and newlines are kept, so
+// it leaves comments alone for an import path string and blanks a commented-out
+// or quoted call alike.
+func stripTS(src string, blankStrings bool) string {
 	b := []byte(src)
 	out := make([]byte, len(b))
 	copy(out, b)
@@ -162,8 +186,15 @@ func stripTSComments(src string) string {
 		single
 		double
 		template
+		regex
 	)
 	state := code
+	charClass := false
+	blank := func(i int) {
+		if blankStrings && b[i] != '\n' {
+			out[i] = ' '
+		}
+	}
 	for i := 0; i < len(b); i++ {
 		c := b[i]
 		var next byte
@@ -181,12 +212,19 @@ func stripTSComments(src string) string {
 				state = blockComment
 				out[i], out[i+1] = ' ', ' '
 				i++
+			case c == '/' && regexStarts(b, i):
+				state = regex
+				charClass = false
+				blank(i)
 			case c == '\'':
 				state = single
+				blank(i)
 			case c == '"':
 				state = double
+				blank(i)
 			case c == '`':
 				state = template
+				blank(i)
 			}
 		case lineComment:
 			if c == '\n' {
@@ -202,17 +240,66 @@ func stripTSComments(src string) string {
 			} else if c != '\n' {
 				out[i] = ' '
 			}
-		case single, double, template:
+		case regex:
 			if c == '\\' && i+1 < len(b) {
+				blank(i)
+				blank(i + 1)
 				i++
 				continue
 			}
+			blank(i)
+			if c == '[' {
+				charClass = true
+			} else if c == ']' {
+				charClass = false
+			} else if c == '/' && !charClass {
+				state = code
+			}
+		case single, double, template:
+			if c == '\\' && i+1 < len(b) {
+				blank(i)
+				blank(i + 1)
+				i++
+				continue
+			}
+			blank(i)
 			if (state == single && c == '\'') || (state == double && c == '"') || (state == template && c == '`') {
 				state = code
 			}
 		}
 	}
 	return string(out)
+}
+
+// regexStarts reports whether the / at i starts a regex literal rather than a
+// division, from the token before it.
+func regexStarts(b []byte, i int) bool {
+	j := i - 1
+	for j >= 0 && (b[j] == ' ' || b[j] == '\t' || b[j] == '\n' || b[j] == '\r') {
+		j--
+	}
+	if j < 0 {
+		return true
+	}
+	switch b[j] {
+	case '(', ',', '=', ':', '[', '!', '&', '|', '?', '{', '}', ';', '~', '+', '-', '*', '%', '^', '<', '>':
+		return true
+	}
+	if isIdentByte(b[j]) {
+		end := j + 1
+		for j >= 0 && isIdentByte(b[j]) {
+			j--
+		}
+		switch string(b[j+1 : end]) {
+		case "return", "typeof", "case", "in", "of", "new", "delete", "void", "throw", "do", "else", "yield", "await", "instanceof":
+			return true
+		}
+	}
+	return false
+}
+
+func isIdentByte(c byte) bool {
+	return c == '_' || c == '$' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 }
 
 // walkMakeEnv keeps only the variables the walk child needs, so an inherited
