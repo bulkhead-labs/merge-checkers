@@ -19,26 +19,53 @@ var e2eWorkflowPaths = []string{
 	"e2e/**",
 	"api/**",
 	"db/**",
-	"internal/webui/**",
+	"internal/alerts/**",
 	"internal/api/**",
+	"internal/audit/**",
 	"internal/authz/**",
+	"internal/blob/**",
+	"internal/changeclass/**",
+	"internal/checkname/**",
+	"internal/checks/**",
 	"internal/demo/**",
+	"internal/devstack/**",
+	"internal/doctor/**",
+	"internal/e2eweb/**",
 	"internal/engine/**",
+	"internal/enforce/**",
 	"internal/enroll/**",
+	"internal/eval/**",
 	"internal/events/**",
 	"internal/facts/**",
 	"internal/flow/**",
+	"internal/ghfake/**",
 	"internal/github/**",
 	"internal/ingest/**",
+	"internal/jcs/**",
 	"internal/keys/**",
+	"internal/llmcheck/**",
 	"internal/mcp/**",
+	"internal/mds3/**",
+	"internal/mirror/**",
+	"internal/models/**",
+	"internal/pgcluster/**",
+	"internal/pgtest/**",
 	"internal/play/**",
 	"internal/policydiff/**",
+	"internal/policystore/**",
+	"internal/prinput/**",
 	"internal/proposals/**",
+	"internal/queue/**",
 	"internal/release/**",
+	"internal/s3/**",
+	"internal/secrets/**",
+	"internal/settings/**",
 	"internal/signer/**",
-	"internal/devstack/**",
-	"internal/ghfake/**",
+	"internal/store/**",
+	"internal/tokenadmin/**",
+	"internal/tools/noskip/**",
+	"internal/webauthn/**",
+	"internal/webui/**",
 	"cmd/mc/**",
 	"Makefile",
 	".nvmrc",
@@ -329,15 +356,7 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 						}
 					}
 					if strings.Contains(uses, "actions/cache/save") {
-						ifExpr, _ := step["if"].(string)
-						for _, want := range []string{"success()", "steps.go-cache.outputs.cache-hit != 'true'"} {
-							if !strings.Contains(ifExpr, want) {
-								t.Errorf("Go cache save if = %q, missing %q", ifExpr, want)
-							}
-						}
-						if cont, ok := step["continue-on-error"].(bool); !ok || !cont {
-							t.Errorf("Go cache save continue-on-error = %v, want true", step["continue-on-error"])
-						}
+						t.Errorf("e2e workflow must restore the Go cache only; ci.yml saves the shared key (#188)")
 					}
 				default:
 					t.Errorf("step %d unexpected cache path %v", i, with["path"])
@@ -437,7 +456,7 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 			for _, want := range []string{
 				`verdict=run`,
 				`git worktree add --quiet --detach "$RUNNER_TEMP/base" HEAD^1`,
-				`timeout 180 go run ./internal/tools/e2escope --repo "$GITHUB_WORKSPACE" --head "$PR_HEAD_SHA"`,
+				`GOMODCACHE="$RUNNER_TEMP/gomod" GOCACHE="$RUNNER_TEMP/gocache" timeout 180 go run ./internal/tools/e2escope --repo "$GITHUB_WORKSPACE" --head "$PR_HEAD_SHA"`,
 				`[ "$out" = skip ]`,
 				`echo "verdict=$verdict" >> "$GITHUB_OUTPUT"`,
 			} {

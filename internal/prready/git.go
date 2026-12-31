@@ -207,7 +207,7 @@ func parseMergeTreeConflicts(out string) []string {
 }
 
 func (r *runner) changedFiles(base string) ([]string, error) {
-	out, errOut, code, err := r.git("diff", "--name-only", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "-z", base+"..HEAD")
+	out, errOut, code, err := r.git("diff", "--name-only", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--ignore-submodules=none", "-z", base+"..HEAD")
 	if err != nil {
 		return nil, fmt.Errorf("run git diff: %w", err)
 	}

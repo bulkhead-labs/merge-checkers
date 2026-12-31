@@ -28,8 +28,8 @@ func TestS_278_4_ParsePathFilterRealWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParsePathFilter(real e2e.yml): %v", err)
 	}
-	if len(patterns) != 30 {
-		t.Fatalf("ParsePathFilter(real e2e.yml) returned %d patterns, want 30: %v", len(patterns), patterns)
+	if len(patterns) != 57 {
+		t.Fatalf("ParsePathFilter(real e2e.yml) returned %d patterns, want 57: %v", len(patterns), patterns)
 	}
 	for _, want := range []string{"web/**", "Makefile", ".github/workflows/**", "go.mod", "cmd/mc/**"} {
 		found := false

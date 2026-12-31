@@ -17,26 +17,53 @@ on:
       - 'e2e/**'
       - 'api/**'
       - 'db/**'
-      - 'internal/webui/**'
+      - 'internal/alerts/**'
       - 'internal/api/**'
+      - 'internal/audit/**'
       - 'internal/authz/**'
+      - 'internal/blob/**'
+      - 'internal/changeclass/**'
+      - 'internal/checkname/**'
+      - 'internal/checks/**'
       - 'internal/demo/**'
+      - 'internal/devstack/**'
+      - 'internal/doctor/**'
+      - 'internal/e2eweb/**'
       - 'internal/engine/**'
+      - 'internal/enforce/**'
       - 'internal/enroll/**'
+      - 'internal/eval/**'
       - 'internal/events/**'
       - 'internal/facts/**'
       - 'internal/flow/**'
+      - 'internal/ghfake/**'
       - 'internal/github/**'
       - 'internal/ingest/**'
+      - 'internal/jcs/**'
       - 'internal/keys/**'
+      - 'internal/llmcheck/**'
       - 'internal/mcp/**'
+      - 'internal/mds3/**'
+      - 'internal/mirror/**'
+      - 'internal/models/**'
+      - 'internal/pgcluster/**'
+      - 'internal/pgtest/**'
       - 'internal/play/**'
       - 'internal/policydiff/**'
+      - 'internal/policystore/**'
+      - 'internal/prinput/**'
       - 'internal/proposals/**'
+      - 'internal/queue/**'
       - 'internal/release/**'
+      - 'internal/s3/**'
+      - 'internal/secrets/**'
+      - 'internal/settings/**'
       - 'internal/signer/**'
-      - 'internal/devstack/**'
-      - 'internal/ghfake/**'
+      - 'internal/store/**'
+      - 'internal/tokenadmin/**'
+      - 'internal/tools/noskip/**'
+      - 'internal/webauthn/**'
+      - 'internal/webui/**'
       - 'cmd/mc/**'
       - 'Makefile'
       - '.nvmrc'
@@ -87,7 +114,7 @@ jobs:
         run: |
           verdict=run
           if git worktree add --quiet --detach "$RUNNER_TEMP/base" HEAD^1 &&
-            out="$(cd "$RUNNER_TEMP/base" && timeout 180 go run ./internal/tools/e2escope --repo "$GITHUB_WORKSPACE" --head "$PR_HEAD_SHA")" &&
+            out="$(cd "$RUNNER_TEMP/base" && GOMODCACHE="$RUNNER_TEMP/gomod" GOCACHE="$RUNNER_TEMP/gocache" timeout 180 go run ./internal/tools/e2escope --repo "$GITHUB_WORKSPACE" --head "$PR_HEAD_SHA")" &&
             [ "$out" = skip ]; then
             verdict=skip
           fi
@@ -171,12 +198,3 @@ jobs:
             .mc/e2e-artifacts/*/*/*.jsonl
           if-no-files-found: ignore
           retention-days: 14
-      - name: Save Go modules and build cache
-        if: success() && steps.scope.outputs.verdict != 'skip' && steps.go-cache.outputs.cache-hit != 'true'
-        continue-on-error: true # cache outage must not fail the run
-        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}
