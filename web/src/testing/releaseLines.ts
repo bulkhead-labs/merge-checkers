@@ -82,7 +82,8 @@ export interface Context {
     key: boolean;
     approve: number | null;
     lookup: boolean;
-    deny: "start" | "signature" | null;
+    denyStart: boolean;
+    denySignature: boolean;
   };
   /** The line on screen that it is part of. */
   whole: string;
@@ -1179,7 +1180,7 @@ export const SENTENCES: Sentence[] = [
     text: "Sending your signature…",
     in: "dialogs",
     falseWhen: ({ place, waiting }) =>
-      unless(place === "deny" ? waiting.deny === "signature" : waiting.approve !== null, "the gate has answered"),
+      unless(place === "deny" ? waiting.denySignature : waiting.approve !== null, "the gate has answered"),
   },
   {
     text: "Checking the latest state…",
@@ -1205,11 +1206,16 @@ export const SENTENCES: Sentence[] = [
   { text: "18 of 500", in: "deny", stands: "The reader always types the same reason." },
   { text: "Everyone who can read this gate can see your reason.", in: "deny", stands: "It is how the gate works." },
   { text: "Continue", in: "deny", stands: "It is a button that always works with a good reason." },
-  { text: "Starting…", in: "deny", falseWhen: ({ waiting }) => unless(waiting.deny === "start", "the gate has answered") },
+  { text: "Starting…", in: "deny", falseWhen: ({ waiting }) => unless(waiting.denyStart, "the gate has answered") },
   { text: "Couldn't reach the gate, so nothing was signed. Try again.", in: "deny", stands: ATTEMPT },
   { text: "This took longer than 5 minutes. Start again.", in: "deny", stands: ATTEMPT },
   // In the past tense. The gate can have recorded the deny all the same, and they don't say.
-  { text: "You had already denied this pull request, and that deny still stood for its latest commit.", in: "denials", falseWhen: saysRecorded },
+  {
+    text: "You had already denied this pull request, and that deny still stood for its latest commit.",
+    in: "denials",
+    // The dialog also says it when the gate doesn't start another deny, and then it is about any earlier one.
+    falseWhen: (c) => (c.place === "deny" ? null : saysRecorded(c)),
+  },
   { text: "The gate refused your signature. Start again.", in: "denials", falseWhen: saysRecorded },
   {
     text: "The gate had no open deny of this pull request from this sign-in. It may have run out, been used or replaced, or the gate may have restarted. Start again.",
@@ -1258,7 +1264,7 @@ export const SENTENCES: Sentence[] = [
         "the gate has had that signature",
       ),
   },
-  { text: "Back", in: "deny", falseWhen: ({ waiting }) => unless(waiting.deny !== "signature", "the signature is on its way") },
+  { text: "Back", in: "deny", falseWhen: ({ waiting }) => unless(!waiting.denySignature, "the signature is on its way") },
 ];
 
 /** The reader can deny it, and the page has read the newest result that it knows of. */
@@ -1444,7 +1450,7 @@ function releaseRecorded(c: Context): Reason {
 
 function stillSent(c: Context): Reason {
   if (c.denyAttempt) {
-    return unless(c.waiting.deny === "signature", "the gate has answered, or the answer was lost") ?? saysRecorded(c);
+    return unless(c.waiting.denySignature, "the gate has answered, or the answer was lost") ?? saysRecorded(c);
   }
   return aboutAttempt(c) ?? unless(c.waiting.approve === c.page.pr.n, "the gate has answered, or the answer was lost");
 }

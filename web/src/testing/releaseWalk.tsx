@@ -47,11 +47,8 @@ import { wholePageProblem } from "./wholePage";
 
 const PR = "/prs/acme/app/7";
 export const STEPS = 40;
-/**
- * The seeds that `make check` walks. The last three reach the sentences that hardly
- * ever come up. A change to the steps changes every walk, so it may need others.
- */
-export const SEEDS = [...Array.from({ length: 250 }, (_, index) => index + 1), 355, 556, 568];
+/** The seeds that `make check` walks. The scripted cases reach the sentences that hardly ever come up. */
+export const SEEDS = Array.from({ length: 250 }, (_, index) => index + 1);
 
 /** mulberry32: the same seed gives the same numbers on every machine. */
 export function randomNumbers(seed: number): () => number {
@@ -805,6 +802,9 @@ export class ReleaseWalk {
     if (other) {
       add("someone denies it", 0.25, () => truth.deny(other), "deny.recorded");
     }
+    if (truth.viewerDeny() === "can_deny") {
+      add("the reader denies it in another browser", 0.1, () => truth.deny(PERSON_ID), "deny.recorded");
+    }
     if (this.deniesUnderway.length > 0) {
       const arrive = () => void truth.finishDeny(this.deniesUnderway.shift()!);
       add("the lost deny arrives after all", 0.8, arrive, "deny.recorded");
@@ -817,7 +817,8 @@ export class ReleaseWalk {
     }
     if (live) {
       options.push(["an event", 0.8, () => this.event("release.requested")]);
-      if (truth.open()) {
+      // It is also what ends a deny that was started: the gate keeps that one for 5 minutes.
+      if (truth.open() || this.deny?.start) {
         const expire = async () => {
           // The gate records what has counted long before that.
           truth.record();
@@ -1013,11 +1014,8 @@ export class ReleaseWalk {
         key: this.gate.prompts.at(-1)?.aborted === false,
         approve: this.signatures().map(({ path }) => this.truth.request(path.split("/")[2]!).n).at(-1) ?? null,
         lookup: [...this.asked.values()].some((read) => read.lookup && (this.deny || read.dialog === this.dialog?.serial)),
-        deny: this.gate.waiting(`${PR}/deny/begin`, "POST").length > 0
-          ? "start"
-          : this.gate.waiting(`${PR}/deny/finish`, "POST").length > 0
-            ? "signature"
-            : null,
+        denyStart: this.gate.waiting(`${PR}/deny/begin`, "POST").length > 0,
+        denySignature: this.gate.waiting(`${PR}/deny/finish`, "POST").length > 0,
       },
     };
     for (const [place, where] of [

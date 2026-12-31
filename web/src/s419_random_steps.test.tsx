@@ -1326,6 +1326,90 @@ describe("random steps on the pull request page and the key confirmation", () =>
     expect(screen[place]).toContain(said);
   });
 
+  const DENY = [...LOADED, "start a deny", "deny start: answered"];
+  const DENY_SENT = [...DENY, "sign the deny", "touch the key"];
+  const DENY_RECORDED = [...DENY_SENT, "deny signature: answered"];
+  const DENY_LOST = [...DENY_SENT, "deny signature: lost"];
+  const REPEATED = "You had already denied this pull request, and that deny still stood for its latest commit.";
+  const NO_ANSWER = "We can't tell if that went through\nYour key signed the deny, but we lost the answer. Use Refresh to see if it is here.";
+  const RECORDED = "Your deny is recorded\nUse Refresh to see what it changed.";
+  it.each<[string, Partial<Record<Context["place"], string>>, WalkOptions & { script: string[] }]>([
+    ["S-436-1 the answer to a deny comes before any read", { panel: RECORDED, banner: "Your deny is recorded" }, { script: DENY_RECORDED }],
+    [
+      "S-436-1 a read from before the deny arrives after it",
+      { panel: RECORDED, banner: "Your deny is recorded" },
+      { script: ["push, no event", "checks passed it, no event", ...DENY, "an event", "sign the deny", "touch the key", "deny signature: answered", "getPR 2: as asked"] },
+    ],
+    ["S-436-1 a read names the deny", { panel: "Denied\n", banner: "Denied by alice" }, { script: [...DENY_RECORDED, "getPR 2: now", "explainHold 2: now"] }],
+    [
+      "S-436-3 the gate no longer has the deny that was started",
+      { deny: "The gate had no open deny of this pull request from this sign-in." },
+      { script: [...DENY_SENT, "the request expires", "deny signature: answered", "getPR 2: now", "explainHold 2: now"] },
+    ],
+    ["S-436-5 one of two", { banner: "1 of 2 denies" }, { deniesNeeded: 2, script: [...DENY_RECORDED, "getPR 2: now", "explainHold 2: now"] }],
+    ["S-436-4 a lost answer", { panel: NO_ANSWER }, { script: DENY_LOST }],
+    ["S-436-4 a read without that deny proves nothing", { panel: NO_ANSWER }, { script: [...DENY_LOST, "getPR 2: now", "explainHold 2: now", "an event", "getPR 3: now", "explainHold 3: now"] }],
+    ["S-436-4 a read with that deny ends it", { banner: "Denied by alice" }, { script: [...DENY_LOST, "the lost deny arrives after all, no event", "getPR 2: now", "explainHold 2: now"] }],
+    ["S-436-4 a whole Refresh ends it", { panel: "Your decision" }, { script: [...DENY_LOST, "Refresh", "getPR 3: now", "explainHold 3: now", "getPRContent 3: now"] }],
+    ["S-436-4 a Refresh without explainHold doesn't", { panel: "We can't tell if that went through" }, { script: [...DENY_LOST, "Refresh", "getPR 3: now", "explainHold 3: 500", "getPRContent 3: now"] }],
+    [
+      "S-436-4 the lost deny arrives while the release is open",
+      { dialog: "so this can't be signed any more." },
+      {
+        script: [
+          ...[...DENY_LOST, "Refresh", "getPR 3: now", "explainHold 3: now", "getPRContent 3: now", "start", "start: answered"],
+          ...["the lost deny arrives after all", "getPR 4: now", "explainHold 4: now"],
+        ],
+      },
+    ],
+    ["S-436-3 five minutes pass", { deny: "This took longer than 5 minutes. Start again." }, { script: [...DENY, "the request expires"] }],
+    ["S-436-3 five minutes pass at the key prompt", { deny: "This took longer than 5 minutes. Start again." }, { script: [...DENY, "sign the deny", "the request expires"] }],
+    [
+      "S-436-3 the gate refuses the signature",
+      { deny: "The gate refused your signature. Start again." },
+      { script: [...DENY_SENT, "deny signature: 403", "getPR 2: now", "explainHold 2: now"] },
+    ],
+    ["S-436-3 the same, closed", { panel: "The gate refused your signature. Start again." }, { script: [...DENY_SENT, "close", "deny signature: 403"] }],
+    [
+      "S-436-3 the gate already has the reader's deny when it is asked to start one",
+      { deny: REPEATED },
+      {
+        script: [
+          ...[...DENY_LOST, "Refresh", "getPR 3: now", "explainHold 3: now", "getPRContent 3: now", "start a deny"],
+          ...["the lost deny arrives after all, no event", "deny start: answered"],
+        ],
+      },
+    ],
+    [
+      "S-436-3 the gate already has the reader's deny when it gets another",
+      { panel: REPEATED },
+      { script: [...DENY, "the reader denies it in another browser, no event", "sign the deny", "touch the key", "close", "deny signature: answered"] },
+    ],
+    [
+      "the next version passes and a person has to decide all the same",
+      { panel: "Every check passes on this one." },
+      { script: ["someone denies it, no event", "push, no event", "checks held it, no event", "push, no event", "checks passed it, no event", ...LOADED] },
+    ],
+    [
+      "it changes while a release starts",
+      { panel: "This pull request changed while the release was starting." },
+      { script: [...LOADED, "start", "start: handled, answer late", "push", "getPR 2: now", "explainHold 2: now", "getPRContent 2: now", "start: the late answer"] },
+    ],
+    ["a release is recorded, and then the event log fails", { panel: "Release recorded." }, { signersNeeded: 1, script: [...SIGNED, "getPR 2: chain_invalid"] }],
+    [
+      "the reader signed the same request in another tab",
+      { panel: "problem conflict" },
+      { script: [...DIALOG, "sign", "touch the key", "the reader signs in another tab, no event", "close", "signature: answered"] },
+    ],
+  ])("%s", async (_, says, options) => {
+    const { problem, walk } = await runWalk(1, coverage, { signersNeeded: 2, deniesNeeded: 1, ...options });
+    expect(problem).toBeNull();
+    const screen = JSON.parse(walk.screens.at(-1)!) as Record<string, string | null>;
+    for (const [place, said] of Object.entries(says)) {
+      expect(screen[place]).toContain(said);
+    }
+  });
+
   // Last, because it is about all the walks above.
   it("reaches every sentence in the table", () => {
     const all = SENTENCES.map((sentence) => [sentence.text, placesOf(sentence)] as const).flatMap(([text, places]) =>
