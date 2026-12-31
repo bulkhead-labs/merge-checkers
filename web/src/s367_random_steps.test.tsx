@@ -31,6 +31,7 @@ import {
   type Told,
   valuesOf,
 } from "./testing/changeModel";
+import { withExtraSeeds } from "./testing/randomSteps";
 import { randomNumbers } from "./testing/releaseWalk";
 import { TEST_IDS } from "./testids";
 
@@ -433,7 +434,7 @@ async function walk(seed: number): Promise<string[]> {
 }
 
 describe("S-367-2 random steps on the approval page", () => {
-  it.each(SEEDS)("say nothing that its row calls false: seed %i", async (seed) => {
+  it.each(withExtraSeeds(SEEDS))("say nothing that its row calls false: seed %i", async (seed) => {
     await walk(seed);
   });
 
