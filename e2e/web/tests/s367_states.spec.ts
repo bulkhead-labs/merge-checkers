@@ -281,6 +281,7 @@ test("S-367-2 every kind of change in every state, by keyboard and at both width
 
       await approve.focus();
       await page.keyboard.press("Enter");
+      await expect(dialog.getByRole("heading", { level: 2 })).toBeFocused();
       await page.getByTestId("key-confirmation-confirm").focus();
       put("rejected");
       await expect(page.getByTestId("key-confirmation-confirm")).toHaveCount(0, {

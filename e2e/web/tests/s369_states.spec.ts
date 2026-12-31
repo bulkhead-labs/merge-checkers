@@ -264,6 +264,7 @@ test("S-369-2 every step of adding a key by keyboard, its focus and its fit", as
     await test.step("Escape ends a prompt, says that no key was added and gives the focus back", async () => {
       await openKeys(page);
       await enter(add);
+      await expect(title(step1)).toBeFocused();
       await enter(useKey);
       await expect(useKey).toHaveText("Waiting for your key…");
       await page.keyboard.press("Escape");

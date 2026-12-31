@@ -300,6 +300,7 @@ test("S-386-9 denied pull requests by keyboard, on a phone and in both themes", 
     await test.step("a new deny takes the key button away and the focus goes to Close", async () => {
       const gate = await openPage(page, PATH, [FIRST]);
       await start.click();
+      await expect(dialog.getByRole("heading", { level: 2 })).toBeFocused();
       await confirm.focus();
       gate.denies = [FIRST, LONG];
       gate.tell();
