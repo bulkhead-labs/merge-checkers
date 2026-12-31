@@ -155,7 +155,7 @@ test("S-259-10 setup errors, reloads and the 24-hour choice", async ({ browser }
       screen: "applied setup starter proposal",
       loaded: page.getByTestId("proposal"),
     });
-    const next = page.getByRole("link", { name: "Next: require the check on GitHub" });
+    const next = page.getByRole("link", { name: "Setup: require the check on GitHub" });
     await expect(next).toBeVisible({ timeout: 15_000 });
     await next.click();
     await expect(page.getByTestId("setup")).toBeVisible({ timeout: 15_000 });

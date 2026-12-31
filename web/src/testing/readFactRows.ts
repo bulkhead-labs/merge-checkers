@@ -432,21 +432,21 @@ const LAST_KEY = "This is your last usable key.";
 const CHANGE_STATE = [
   "0 of 1 approval so far.",
   "1 more admin needs to approve this.",
-  "It starts once enough admins approve.",
+  "It can start as soon as enough admins approve.",
   "It runs out 2027-01-16 08:00 UTC.",
 ];
 const NEW_ADMIN = [
   "Add dana as an admin",
-  "An invite link needs its own approval.",
-  "This makes the gate easier to change.",
+  "This change covers no invite link: a link needs its own approval.",
+  "This lets one more person approve changes.",
 ];
-const NEW_KEY = [`Let ${UNNAMED_BOB} add a key`, "This gives one new key"];
+const NEW_KEY = [`Let ${UNNAMED_BOB} add a key`, "This change is for one new key."];
 const UNSIGNED_NAMES =
-  "Names come from the People list and are not part of what you sign. The person's id is. You'll find it under Technical details.";
+  "Names come from the People list and are not part of what a key signs. The person's id is. You'll find it under Technical details.";
 /** Which key it is and whose come from the key list. */
 const WHOSE_KEY = [
-  "Hardware or device key, added 2026-12-20 12:00 UTC. It stops working for good.",
-  "Whose key this is comes from the key list and is not part of what you sign. The key's id is. You'll find it under Technical details.",
+  "Hardware or device key, added 2026-12-20 12:00 UTC. Removing it is for good.",
+  "Whose key this is comes from the key list and is not part of what a key signs. The key's id is. You'll find it under Technical details.",
 ];
 
 const ONLY_YOU = "It's only you so far";

@@ -153,7 +153,7 @@ describe("why a key can't be added yet", () => {
   const EFFECT = "Approved, but not in effect yet.";
   const OVER = "This request can't be used any more.";
   const rejected: Partial<Proposal> = { status: "rejected", rejection: REJECTION };
-  const REJECTED = "rejected this change on 2026-12-28T11:50:00Z. It was not applied and the rules stay the same.";
+  const REJECTED = "rejected this change on 2026-12-28T11:50:00Z. It was not applied.";
 
   it.each([
     ["pending, admin", request(PENDING), admin, NEEDS, [LEAD, SIGN], true],

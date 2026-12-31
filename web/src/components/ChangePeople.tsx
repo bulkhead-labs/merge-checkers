@@ -95,17 +95,17 @@ export interface ChangePeopleProps {
 /** Which names on the page aren't signed, and where the id that is signed stands. */
 function unsignedNames(action: Proposal["action"], keyContext: KeyContext, listed: boolean): string | null {
   if (listed) {
-    return "Names come from the People list and are not part of what you sign. The ids beside them are.";
+    return "Names come from the People list and are not part of what a key signs. The ids beside them are.";
   }
   // An action with something unknown in it has no name in its words, and its ids stand elsewhere.
   if (!knowsAction(action)) {
     return null;
   }
   if (action.action === "key.enroll") {
-    return "Names come from the People list and are not part of what you sign. The person's id is. You'll find it under Technical details.";
+    return "Names come from the People list and are not part of what a key signs. The person's id is. You'll find it under Technical details.";
   }
   return revokedKey(action, keyContext)
-    ? "Whose key this is comes from the key list and is not part of what you sign. The key's id is. You'll find it under Technical details."
+    ? "Whose key this is comes from the key list and is not part of what a key signs. The key's id is. You'll find it under Technical details."
     : null;
 }
 

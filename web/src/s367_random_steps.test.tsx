@@ -2,8 +2,9 @@
  * S-367-2: random walks over the approval page and its key confirmation, with a gate that
  * changes meanwhile (testing/changeModel.ts) and answers that come late, fail or get lost.
  * After each step the whole page is read, with the dialog and the closed sections:
- * - every line has a row that says when it is true, and is true, for an Admin and for a
- *   Member, whose signature the gate always refuses;
+ * - every line has a row that says when it is true, and is true, for an admin that the rules
+ *   list, and for an Admin that they don't and a Member, whose signatures the gate always refuses;
+ * - it is also true of what no answer says: whether the change's invite link was made or used;
  * - all of it fits one single answer about the change, never older than the one before, and
  *   not older than the newest read once that has succeeded;
  * - the box, the button and the dialog agree;
@@ -13,6 +14,8 @@ import { byTestId, buttonNamed, click, findAll, visibleText } from "./testing/mi
 import { FakeGate, PERSON_ID, type PendingRequest, SESSION } from "./testing/gate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  BOB,
+  CAROL,
   CHANGE,
   ChangeModel,
   DIGEST,
@@ -42,6 +45,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const LINK = {
+  invite_id: "inv_1",
+  url: "https://gate.example.com/enroll#token=x",
+  expires_at: "2030-01-01T00:00:00Z",
+  person: { person_id: BOB, github_login: "the invited person" },
+};
+
 /** A read of the change: what the gate had when it was asked, and which Refresh it belongs to. */
 interface Read {
   request: PendingRequest;
@@ -59,6 +69,8 @@ const WEIGHTS: Array<[step: RegExp, weight: number]> = [
   [/superseded|rejects/, 0.3],
   [/restarts|refresh|gains or loses|lost|no event/, 0.6],
   [/refused|used before/, 1.5],
+  [/^make the link$/, 4],
+  [/makes the link|used for a key/, 0.1],
   [/: answered$/, 4],
 ];
 const weightOf = (name: string) => WEIGHTS.find(([words]) => words.test(name))?.[1] ?? 1;
@@ -72,11 +84,20 @@ async function walk(seed: number): Promise<string[]> {
     return items.find(([name]) => (left -= weightOf(name)) < 0) ?? items.at(-1)!;
   };
   const among = <T,>(items: readonly T[]) => items[Math.floor(random() * items.length)]!;
-  const kind = among(["key.revoke", "key.revoke", "key.revoke", "policy.change", "policy.change", "policy.change", "key.enroll", "person.add"] as const);
-  const model = new ChangeModel(kind, chance(0.35) ? 1 : 2, chance(0.5), chance(0.4), among(Object.keys(RULE_CHANGES)));
-  const reader = seed % 3 === 0 ? "member" : "admin";
-  model.readerIsAdmin = reader === "admin";
-  const people = { items: PEOPLE.items.map((one) => (one.person_id === PERSON_ID ? { ...one, roles: [reader] } : one)) };
+  const kind = among(["key.revoke", "key.revoke", "key.revoke", "policy.change", "policy.change", "policy.change", "key.enroll", "key.enroll", "person.add", "person.add"] as const);
+  const own = kind === "key.enroll" && chance(0.5) ? { person_id: PERSON_ID } : {};
+  const first = kind === "person.add" && chance(0.7) ? { first_key: true } : {};
+  const model = new ChangeModel(kind, chance(0.35) ? 1 : 2, chance(0.5), chance(0.4), among(Object.keys(RULE_CHANGES)), { ...own, ...first });
+  const reader = (["member", "listed admin", "unlisted admin"] as const)[seed % 3]!;
+  model.reader = reader;
+  // The page is shown for good, so it can also be opened long after the change was applied.
+  if ((kind === "key.enroll" || kind === "person.add") && chance(0.5)) {
+    model.appliedBefore(among(["not made", "made", "used"] as const), chance(0.3));
+  }
+  const roles: Array<"admin" | "member"> = [reader === "member" ? "member" : "admin"];
+  const people = { items: PEOPLE.items.map((one) => (one.person_id === PERSON_ID ? { ...one, roles } : one)) };
+  const governance = { admins: reader === "listed admin" ? [PERSON_ID, BOB, CAROL] : [BOB, CAROL], admin_quorum: 1 };
+  const today = { ...TODAY, policy: { ...TODAY.policy, governance } };
   const values = valuesOf(model);
   const gate = new FakeGate();
   gate.holdPeople = true;
@@ -99,6 +120,7 @@ async function walk(seed: number): Promise<string[]> {
   let attempt: Known["attempt"] = "none";
   /** A signature was lost and no read has succeeded since. */
   let unsure = false;
+  let invite = "none" as Known["invite"];
 
   const el = (id: string) => byTestId(gate.page, id);
   const press = (id: string) => gate.act(() => click(el(id)));
@@ -106,7 +128,7 @@ async function walk(seed: number): Promise<string[]> {
     const button = el(id);
     return button !== null && !button.hasAttribute("disabled") && button.getAttribute("aria-disabled") !== "true";
   };
-  const post = () => gate.pending.find((request) => request.method === "POST");
+  const post = (path: string) => gate.waiting(path, "POST")[0];
   const fail = (request: PendingRequest) => (chance(0.5) ? request.drop() : request.problem(500, "internal"));
 
   /** Notes what the page asks for, answers the reads that no step is about, and finds the ones it gave up on. */
@@ -132,7 +154,7 @@ async function walk(seed: number): Promise<string[]> {
         for (const [request, read] of keyReads) {
           if (read.load === load && gate.pending.includes(request)) read.rules = good;
         }
-        await (good ? next.json(TODAY) : next.problem(500, "internal"));
+        await (good ? next.json(today) : next.problem(500, "internal"));
       }
     }
     for (const read of reads.filter(({ request }) => !gate.pending.includes(request))) {
@@ -160,7 +182,7 @@ async function walk(seed: number): Promise<string[]> {
 
   const problem = (): string | null => {
     const prompt = gate.prompts.at(-1);
-    const locked = attempt === "prompt" || attempt === "sent";
+    const locked = attempt === "prompt" || attempt === "sent" || invite === "busy" || invite === "shown";
     const read = locked || !last ? null : last.ok ? "ok" : "failed";
     const page = findAll(gate.page, (one) => one.tagName === "SECTION" && one.getAttribute("class")?.includes("proposal-screen") === true)[0]!;
     const lines = [
@@ -168,14 +190,14 @@ async function walk(seed: number): Promise<string[]> {
       ...findAll(page, ({ tagName }) => tagName === "BUTTON").map((button) => button.textContent),
     ];
     if (!el(TEST_IDS.proposal)) {
-      return lines.length <= 6 && !el(TEST_IDS.proposalState) && !el(TEST_IDS.keyConfirmation) && !/Remove|Change the rules|Let bob|Add carol/.test(lines.join())
+      return lines.length <= 6 && !el(TEST_IDS.proposalState) && !el(TEST_IDS.keyConfirmation) && !/Remove|Change the rules|Let bob|Add dave|Add a key/.test(lines.join())
         ? null
         : `says something about a change that isn't loaded: ${lines.join(" | ")}`;
     }
     const details = findAll(page, (one) => one.tagName === "DETAILS" && one.textContent.startsWith("Technical details"))
       .map((one) => visibleText(one, { closed: true }))
       .join("\n");
-    const known = (one: Told): Known => ({ reader, change: one.change, keys, full, now: Date.now(), attempt, read, details });
+    const known = (one: Told): Known => ({ reader, gate: model, invite, change: one.change, keys, full, now: Date.now(), attempt, read, details });
     const floor = Math.max(shownAtLeast, read === "ok" ? last!.askedAt : 0);
     const problems = told
       .filter(({ version }) => version >= floor)
@@ -187,7 +209,7 @@ async function walk(seed: number): Promise<string[]> {
     shownAtLeast = Math.min(...fits.map(({ version }) => version));
     const { change } = fits.at(-1)!;
     const isOpen = change.status === "pending" && !change.approvals.some(({ person_id }) => person_id === PERSON_ID);
-    const count = lines.filter((line) => /^(?:alice \(You\)|bob), \d/.test(line)).length;
+    const count = lines.filter((line) => /^(?:alice \(You\)|bob|carol), \d/.test(line)).length;
     const readable = model.kind !== "policy.change" || full === "loaded";
     const rows: Array<[string, boolean]> = [
       ["the state is not the one of the box", el(TEST_IDS.proposalState)!.getAttribute("data-state") === change.status],
@@ -248,7 +270,7 @@ async function walk(seed: number): Promise<string[]> {
       can.refresh = async () => {
         load += 1;
         [told, last, shownAtLeast, unsure] = [[], null, 0, false];
-        [keys, full, attempt] = [{ other: "loading", rules: true }, "loading", "none"];
+        [keys, full, attempt, invite] = [{ other: "loading", rules: true }, "loading", "none", "none"];
         await gate.act(() => click(refresh));
       };
     }
@@ -297,7 +319,32 @@ async function walk(seed: number): Promise<string[]> {
         await fail(request);
       };
     }
-    const sent = post();
+    if (enabled(TEST_IDS.proposalInviteCreateButton)) {
+      can["make the link"] = async () => {
+        invite = "busy";
+        await press(TEST_IDS.proposalInviteCreateButton);
+      };
+    }
+    if (invite === "shown") {
+      can["dismiss the link"] = async () => {
+        invite = "none";
+        await press(TEST_IDS.proposalInviteDismissButton);
+      };
+    }
+    const asked = post("/enroll/invites");
+    if (asked) {
+      can["the link: answered"] = async () => {
+        const status = model.makeLink();
+        invite = status === 201 ? "shown" : status === 403 ? "refused" : "409";
+        await (status === 201 ? asked.json(LINK, 201) : asked.problem(status, status === 403 ? "forbidden" : "invalid_state"));
+      };
+      can["the link: fails"] = async () => {
+        if (chance(0.5)) model.makeLink();
+        invite = "failed";
+        await fail(asked);
+      };
+    }
+    const sent = post(`${CHANGE}/approve`);
     if (sent) {
       if (JSON.stringify(sent.body) !== JSON.stringify({ assertion: { signed: DIGEST } })) {
         throw new Error("something else was sent than the signature of this change");
@@ -320,7 +367,7 @@ async function walk(seed: number): Promise<string[]> {
       can["the signature is lost"] = settle("lost", () => fail(sent));
       can["the signature is refused"] = settle("refused", () => sent.problem(403, "forbidden"));
       can["the signature was used before"] = settle("conflict", () => sent.problem(409, "conflict"));
-      if (!model.readerIsAdmin) {
+      if (reader !== "listed admin") {
         delete can["the signature counts"];
         delete can["the signature was used before"];
       }
@@ -336,6 +383,7 @@ async function walk(seed: number): Promise<string[]> {
     can["the gate restarts"] = async () => {
       for (const read of reads) ended(read, null);
       if (attempt === "sent") [attempt, unsure] = ["lost", true];
+      if (invite === "busy") invite = "failed";
       for (const request of [...gate.pending]) {
         if (request.path === "/keys") keysEnded(request, keyReads.get(request)!.load === load ? "failed" : null);
         if (fullReads.get(request) === load) full = "failed";
@@ -356,7 +404,7 @@ async function walk(seed: number): Promise<string[]> {
   };
 
   try {
-    await gate.open(CHANGE, { session: { ...SESSION, person: { ...SESSION.person, roles: [reader] } } });
+    await gate.open(CHANGE, { session: { ...SESSION, person: { ...SESSION.person, roles } } });
     await gate.feedOpen();
     await look();
     for (let count = 0; count < STEPS; count++) {
@@ -366,13 +414,16 @@ async function walk(seed: number): Promise<string[]> {
     if (["prompt"].includes(attempt)) await step("close", options().close!);
     // After a Refresh that failed, only another one helps.
     if (!el(TEST_IDS.proposal) && reads.every((read) => read.load !== load)) await step("refresh", options().refresh!);
+    if (invite === "busy") await step("the link: answered", options()["the link: answered"]!);
+    if (invite === "shown") await step("dismiss the link", options()["dismiss the link"]!);
     await step("an event", event);
     for (let count = 0; count < 20; count++) {
-      const [next] = Object.entries(options()).filter(([name]) => /: (?:answered|a late answer)$|^the signature counts$|^the signature is refused$/.test(name));
+      const [next] = Object.entries(options()).filter(([name]) => /^the (?!link).*: (?:answered|a late answer)$|^the signature counts$|^the signature is refused$/.test(name));
       if (!next) break;
       await step(...next);
     }
-    if (told.at(-1)?.version !== model.version) {
+    // An answer that was asked for earlier can come last; the page drops it.
+    if (Math.max(...told.map(({ version }) => version)) !== model.version) {
       throw new Error(`seed ${seed}: the page never learned the last state\n${steps.join(" > ")}`);
     }
     return steps;

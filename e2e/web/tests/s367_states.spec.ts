@@ -42,7 +42,7 @@ const approval = (person_id: string) => ({
 
 /** Every state: how the box begins, and whether the reader can approve. */
 const STATES = {
-  "not signed": { status: "pending", approvals: [BOB], title: "Your decision", opens: true },
+  "not signed": { status: "pending", approvals: [BOB], title: "Waiting for approval", opens: true },
   "signed by the reader": { status: "pending", approvals: [ALICE], title: "You approved this" },
   approved: { status: "approved", approvals: [ALICE, BOB], title: "Approved, not in effect yet" },
   applied: { status: "applied", approvals: [ALICE, BOB], title: "Applied" },

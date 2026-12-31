@@ -58,17 +58,17 @@ const RISKS: Array<[name: string, shown: Case, says: string[], never?: string]> 
   ["any loosening", { kind: "policy.change" }, ["This may loosen the gate."]],
   ["a loosening whose summary didn't load", { kind: "policy.change", change: { policy_diff: undefined } }, ["This may loosen the gate."]],
   ["a loosening of a kind that has no words of its own", { kind: "key.enroll", change: { effect: LOOSENING } }, ["This may loosen the gate."]],
-  ["a new admin", { kind: "person.add", change: { action: addAdmin, effect: LOOSENING } }, ["This may loosen the gate.", "This makes the gate easier to change.", "Admins can approve changes to the rules, people and keys."]],
-  ["an admin that the rules don't list", { kind: "person.add", change: { action: addAdmin, effect: NEUTRAL } }, ["This alone doesn't let them approve changes: the rules list who can, and this doesn't add them."], "easier to change"],
+  ["a new admin", { kind: "person.add", change: { action: addAdmin, effect: LOOSENING } }, ["This may loosen the gate.", "This lets one more person approve changes.", "That means changes to the rules, people and keys."]],
+  ["an admin that the rules don't list", { kind: "person.add", change: { action: addAdmin, effect: NEUTRAL } }, ["It doesn't let them approve changes either: the rules it was made for list who can, and it doesn't add them."], "one more person"],
   ["code or keys to a new place", { kind: "policy.change", change: { effect: { ...LOOSENING, egress: true } } }, ["Sends code or keys to a new destination.", "This may loosen the gate."]],
   ["code to a new place in one record only", { kind: "policy.change", change: { policy_diff: { ...diff, changes: [{ ...diff.changes[0]!, egress: true }] } } }, ["Sends code or keys to a new destination."]],
   ["hidden characters anywhere in the rules", { kind: "policy.change", full: hidden }, ["The rules contain hidden or direction-changing characters."]],
-  ["a last key", { kind: "key.revoke", keys: [keyOf("K1"), keyOf("K3", true, PERSON_ID)] }, ["This is bob's last usable key. Without it bob can't sign in, release or approve anything.", "To get a new key, bob will need a new invite link"]],
+  ["a last key", { kind: "key.revoke", keys: [keyOf("K1"), keyOf("K3", true, PERSON_ID)] }, ["This is bob's last usable key. Without it bob can't sign in, release or approve anything.", "To get a new key, bob will need an admin to approve it."]],
   ["a last key while another one waits", { kind: "key.revoke", keys: [keyOf("K1"), later] }, ["This is bob's last usable key. Without it bob can't release or approve anything until another key becomes usable at 2026-12-28 00:00 UTC."]],
   ["the only active key, without the rules", { kind: "key.revoke", rules: "fail" }, ["This is bob's only active key. Without it bob can't sign in, release or approve anything."]],
   ["another key that may be refused", { kind: "key.revoke", keys: [keyOf("K1"), synced], rules: "fail" }, ["This page doesn't have the release rules, so it can't tell whether bob's other keys can release or approve."]],
   ["the reader's own last key", { kind: "key.revoke", change: { action: ofAlice }, keys: [keyOf("K1", true, PERSON_ID)] }, ["This is your last usable key. Without it you can't sign in, release or approve anything.", "Not enough other admins have a usable key"]],
-  ["keys that didn't load", { kind: "key.revoke", keys: "fail" }, ["The keys didn't load, so this page can't tell whether this is somebody's last usable key. Use Refresh to check again."]],
+  ["keys that didn't load", { kind: "key.revoke", keys: "fail" }, ["This page can't tell whether this is somebody's last usable key. Use Refresh to check again."]],
 ];
 
 describe("S-367-3 what a change risks", () => {
@@ -91,7 +91,7 @@ describe("S-367-3 what a change risks", () => {
       await gate.close();
       gate = new FakeGate();
       await open({ kind, keys: [...keys] });
-      for (const words of ["loosen", "easier to change", "new destination", "hidden", "last usable", "can't tell"]) {
+      for (const words of ["loosen", "one more person", "new destination", "hidden", "last usable", "can't tell"]) {
         expect(gate.text, `${kind}: ${words}`).not.toContain(words);
       }
     }
@@ -146,13 +146,13 @@ describe("S-367-3 what the page can't show or vouch for", () => {
     ["a value that isn't in the rules", { kind: "policy.change", change: { policy_diff: unknown } }, ["Some values do not map to one policy field", "Full base policy (old)"], true],
     ["hidden characters in one value", { kind: "policy.change", full: hiddenPrompt }, ["The old value contains hidden or direction-changing characters."], true],
     ["hidden characters in a full document", { kind: "policy.change", change: { policy_diff: omitted }, full: hidden }, ["The full new policy contains hidden or direction-changing characters."], true],
-    ["no summary", { kind: "policy.change", change: { policy_diff: undefined } }, ["Couldn't load the list of changes. Approve stays off until it loads.", "The list of changes didn't load.", "Retry"], false],
-    ["a summary without its list", { kind: "policy.change", change: { policy_diff: { ...diff, changes: null as never } } }, ["Couldn't load the list of changes.", "Retry"], false],
-    ["a summary of something else", { kind: "policy.change", change: { policy_diff: { ...diff, policy_hash: "f".repeat(64) } } }, ["Couldn't load the list of changes.", "Retry"], false],
+    ["no summary", { kind: "policy.change", change: { policy_diff: undefined } }, ["The list of changes is missing or doesn't match.\n", "The list of changes is missing or doesn't match. Approve stays off until all of the change has loaded.", "Retry"], false],
+    ["a summary without its list", { kind: "policy.change", change: { policy_diff: { ...diff, changes: null as never } } }, ["The list of changes is missing or doesn't match.", "Retry"], false],
+    ["a summary of something else", { kind: "policy.change", change: { policy_diff: { ...diff, policy_hash: "f".repeat(64) } } }, ["The list of changes is missing or doesn't match.", "Retry"], false],
     ["the full text on its way", { kind: "policy.change", full: "loading" }, ["Loading the full change… Approve stays off until all of it has loaded.", "Retry"], false],
-    ["names that aren't signed", { kind: "key.enroll" }, ["Names come from the People list and are not part of what you sign. The person's id is. You'll find it under Technical details."], true],
-    ["a key's owner, who isn't signed", { kind: "key.revoke" }, ["Whose key this is comes from the key list and is not part of what you sign. The key's id is. You'll find it under Technical details."], true],
-    ["names on a changed list", { kind: "policy.change", change: { policy_diff: approvers }, full: "loading" }, ["bob, added to the release list " + BOB, "Names come from the People list and are not part of what you sign. The ids beside them are."], false],
+    ["names that aren't signed", { kind: "key.enroll" }, ["Names come from the People list and are not part of what a key signs. The person's id is. You'll find it under Technical details."], true],
+    ["a key's owner, who isn't signed", { kind: "key.revoke" }, ["Whose key this is comes from the key list and is not part of what a key signs. The key's id is. You'll find it under Technical details."], true],
+    ["names on a changed list", { kind: "policy.change", change: { policy_diff: approvers }, full: "loading" }, ["bob, added to the release list " + BOB, "Names come from the People list and are not part of what a key signs. The ids beside them are."], false],
     ["whose key and account count", { kind: "person.add" }, ["Only admins can approve. The gate checks when you sign, and it must be the key you signed in with.", "Sign out and sign in with a different key"], true],
   ])("is said in view: %s", async (_, shown, says, approvable) => {
     await open(shown);

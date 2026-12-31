@@ -79,7 +79,7 @@ test("S-195-15 policy diff loosening shows callout and applies at once", async (
       "May loosen the gate.",
     );
     await expect(page.getByTestId("proposal-state")).toContainText(
-      "It starts once enough admins approve.",
+      "It can start as soon as enough admins approve.",
     );
     const callout = page.getByTestId("proposal-loosening-callout");
     await expect(callout).toBeVisible();

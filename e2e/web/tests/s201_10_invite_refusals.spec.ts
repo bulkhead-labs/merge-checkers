@@ -68,8 +68,11 @@ test("S-201-10 invite links refuse the wrong account, reuse and age", async ({ b
     await row.getByTestId("people-get-invite-link").click();
     await alice.page.getByTestId("proposal-invite-create-button").click();
     await expect(alice.page.getByTestId("error-banner")).toContainText(
-      "New invite link on People",
+      "No invite link was made: the gate said that this change can't give one.",
       { timeout: 15_000 },
+    );
+    await expect(alice.page.getByTestId("proposal")).toContainText(
+      "An admin can suggest one on People: New invite link is there for somebody with no open link",
     );
     await expectScreenFits(alice.page, {
       screen: "proposal invite error",

@@ -20,7 +20,7 @@ export function proposalRejectedSentence(
   const rejection = proposal.rejection;
   const who = (rejection && lookup(names, rejection.person_id)) ?? "An admin";
   const when = rejection ? ` on ${formatTimestamp(rejection.signed_at)}` : "";
-  return `${who} rejected this change${when}. It was not applied and the rules stay the same.`;
+  return `${who} rejected this change${when}. It was not applied.`;
 }
 
 export function signedBy(proposal: Pick<Proposal, "approvals">, personId: string): boolean {
@@ -29,7 +29,8 @@ export function signedBy(proposal: Pick<Proposal, "approvals">, personId: string
 
 /**
  * The state of a change in words, from one answer of the gate. What each status
- * means, and what it doesn't, is in api/openapi.yaml.
+ * means, and what it doesn't, is in api/openapi.yaml. No answer says whether the reader
+ * may approve, and an Admin whom the rules don't list may not, so nothing here says who may.
  */
 export function changeState(
   proposal: Proposal,
@@ -47,16 +48,15 @@ export function changeState(
     case "pending": {
       const missing = Math.max(1, quorum.required_people - quorum.approved_people);
       return {
-        title: signed ? "You approved this" : "Your decision",
+        title: signed ? "You approved this" : "Waiting for approval",
         text: [
           `${missing} more ${missing === 1 ? "admin needs" : "admins need"} to approve this.`,
           effect.waits && applies > now
             ? `It can't start before ${appliesAt}.`
-            : "It starts once enough admins approve.",
+            : "It can start as soon as enough admins approve.",
           Date.parse(proposal.expires_at) > now
             ? `It runs out ${expiresAt}.`
             : `It was due to run out ${expiresAt}.`,
-          ...(signed ? [] : ["An admin who starts a change can also approve it."]),
         ],
         open: !signed,
         signed,
@@ -66,7 +66,7 @@ export function changeState(
       return closed(
         "Approved, not in effect yet",
         applies > now
-          ? `Planned for ${appliesAt}, unless it is rejected or the rules change first.`
+          ? `It can't start before ${appliesAt}. It won't start if it is rejected or the rules change first.`
           : `It was due ${appliesAt}. The gate hasn't applied it yet.`,
       );
     case "applied":

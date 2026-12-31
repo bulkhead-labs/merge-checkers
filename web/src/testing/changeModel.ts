@@ -8,6 +8,8 @@ import { PERSON_ID } from "./gate";
 
 export const NOW = Date.UTC(2026, 11, 27);
 export const BOB = "per_" + "b".repeat(32);
+/** An admin, too. */
+export const CAROL = "per_" + "c".repeat(32);
 export const CHANGE_ID = "prp_" + "a".repeat(32);
 export const CHANGE = `/proposals/${CHANGE_ID}`;
 export const DIGEST = "d".repeat(43);
@@ -17,6 +19,7 @@ export const PEOPLE = {
   items: [
     { person_id: PERSON_ID, github_login: "alice", roles: ["admin"] },
     { person_id: BOB, github_login: "bob", roles: ["admin"] },
+    { person_id: CAROL, github_login: "carol", roles: ["admin"] },
   ],
 };
 const at = (seconds: number) => new Date(NOW + seconds * 1000).toISOString().replace(".000Z", "Z");
@@ -32,7 +35,7 @@ const SIGNED = {
 };
 export const ACTIONS = {
   "policy.change": { action: "policy.change", ...SIGNED, policy_hash: NEXT_HASH },
-  "person.add": { action: "person.add", ...SIGNED, github_login: "carol", roles: ["member"] },
+  "person.add": { action: "person.add", ...SIGNED, github_login: "dave", roles: ["member"] },
   "key.enroll": { action: "key.enroll", ...SIGNED, person_id: BOB },
   "key.revoke": { action: "key.revoke", ...SIGNED, credential_id: "K1" },
 } as const satisfies Record<string, Proposal["action"] | object>;
@@ -130,7 +133,7 @@ export function changeOf(kind: Kind, overrides: Partial<Proposal> = {}): Proposa
 
 export const approvalBy = (person_id: string, seconds = 60): Proposal["approvals"][number] => ({
   person_id,
-  credential_id: person_id === BOB ? "cred-bob" : "cred-alice",
+  credential_id: person_id === BOB ? "cred-bob" : person_id === CAROL ? "cred-carol" : "cred-alice",
   signed_at: at(seconds),
   seq: seconds + 1000,
 });
@@ -163,12 +166,17 @@ export class ChangeModel {
   version = 0;
   change: Proposal;
   otherKey = true;
-  /** The gate takes approvals from admins only. */
-  readerIsAdmin = true;
+  /** The gate takes approvals only from the admins that the rules count (CheckApprover). */
+  reader: Reader = "listed admin";
+  /** The one invite link of this change. No answer that the page reads says how it stands. */
+  link: "not made" | "made" | "used" = "not made";
+  /** The rules now ask for a second approval for a new person's first key. */
+  twoRounds = false;
   readonly rules: (typeof RULE_CHANGES)[string];
-  constructor(readonly kind: Kind, required: number, readonly waits: boolean, runsOut: boolean, rules = "a prompt") {
+  constructor(readonly kind: Kind, required: number, readonly waits: boolean, runsOut: boolean, rules = "a prompt", action: object = {}) {
     this.rules = RULE_CHANGES[rules]!;
     this.change = changeOf(kind, {
+      action: { ...ACTIONS[kind], ...action } as unknown as Proposal["action"],
       ...(kind === "policy.change" ? { policy_diff: this.rules.diff } : {}),
       quorum: { required_people: required, approved_people: 0, satisfied: false },
       effect: { ...changeOf(kind).effect, waits, delay_seconds: waits ? 30 : 0 },
@@ -196,7 +204,7 @@ export class ChangeModel {
 
   /** False when it takes no more approvals. */
   approve(person: string): boolean {
-    if (!this.open || this.has(person) || (person === PERSON_ID && !this.readerIsAdmin)) {
+    if (!this.open || this.has(person) || (person === PERSON_ID && this.reader !== "listed admin")) {
       return false;
     }
     const approvals = [...this.change.approvals, approvalBy(person, Math.round((Date.now() - NOW) / 1000) + (person === BOB ? 60 : 0))];
@@ -211,6 +219,27 @@ export class ChangeModel {
     return true;
   }
 
+  get givesLink(): boolean {
+    return this.kind === "key.enroll" || firstKey(this.change);
+  }
+
+  /** What CreateEnrollInvite answers the reader; it makes the link when that is 201. */
+  makeLink(): 201 | 403 | 409 {
+    const { action } = this.change;
+    if (this.reader !== "listed admin" && !("person_id" in action && action.person_id === PERSON_ID)) return 403;
+    if (this.link !== "not made" || (this.kind === "person.add" && this.twoRounds)) return 409;
+    this.link = "made";
+    return 201;
+  }
+
+  /** It was applied some time ago, and its link may have been made, used or ruled out since. */
+  appliedBefore(link: ChangeModel["link"], twoRounds: boolean): void {
+    const { required_people } = this.change.quorum;
+    const approvals = [approvalBy(BOB), approvalBy(CAROL, 70)].slice(0, required_people);
+    this.put({ status: "applied", approvals, quorum: { required_people, approved_people: required_people, satisfied: true } });
+    [this.link, this.twoRounds] = [link, twoRounds];
+  }
+
   /** What else can happen to it now, by name. */
   events(): Record<string, () => void> {
     const { status } = this.change;
@@ -218,21 +247,32 @@ export class ChangeModel {
     const live = status === "pending" || status === "approved";
     return {
       ...(this.open && !this.has(BOB) ? { "bob approves": () => void this.approve(BOB) } : {}),
-      ...(this.open && this.readerIsAdmin && !this.has(PERSON_ID) ? { "the reader approves in another tab": () => void this.approve(PERSON_ID) } : {}),
+      ...(this.open && this.reader === "listed admin" && !this.has(PERSON_ID) ? { "the reader approves in another tab": () => void this.approve(PERSON_ID) } : {}),
       ...(status === "approved" && now >= Date.parse(this.change.applies_at) ? { "it is applied": () => this.put({ status: "applied" }) } : {}),
       ...(status === "pending" && !this.open ? { "it runs out": () => this.put({ status: "expired" }) } : {}),
       ...(live ? { "it is superseded": () => this.put({ status: "superseded" }) } : {}),
       ...(live
         ? { "bob rejects it": () => this.put({ status: "rejected", rejection: { person_id: BOB, credential_id: "cred-reject", signed_at: at(30), seq: 5000 } }) }
         : {}),
+      ...(status === "applied" && this.givesLink && this.link === "not made" ? { "somebody else makes the link": () => void (this.link = "made") } : {}),
+      ...(status === "applied" && this.givesLink && this.link !== "used" ? { "the approval is used for a key": () => void (this.link = "used") } : {}),
+      ...(status === "applied" && this.kind === "person.add" ? { "the rules ask for one approval or two": () => void (this.twoRounds = !this.twoRounds) } : {}),
       ...(this.kind === "key.revoke" ? { "bob gains or loses a key": () => void (this.otherKey = !this.otherKey) } : {}),
     };
   }
 }
 
+/** An Admin whom the rules leave off their list of admins may start changes, and not approve them. */
+export type Reader = "listed admin" | "unlisted admin" | "member";
+const firstKey = ({ action }: Proposal) => action.action === "person.add" && action.first_key === true;
+
 /** Everything the page has been told that a sentence can be about. */
 export interface Known {
-  reader: "admin" | "member";
+  reader: Reader;
+  /** What is so on the gate, though no answer says it: no sentence may be false because of it. */
+  gate: Pick<ChangeModel, "link" | "twoRounds" | "givesLink">;
+  /** How the reader's last try to make the link stands. */
+  invite: "none" | "busy" | "shown" | "refused" | "409" | "failed";
   change: Proposal;
   keys: KeysTold;
   full: "loading" | "failed" | "loaded";
@@ -255,32 +295,49 @@ const is = (status: Proposal["status"]) => (known: Known) => known.change.status
 /** The page looks at the clock again a second after a time has passed. */
 const ahead = (iso: string, now: number) => Date.parse(iso) > now - 1000;
 const past = (iso: string, now: number) => Date.parse(iso) <= now;
-const by = (login: string) => (login === "alice (You)" ? PERSON_ID : BOB);
+const by = (login: string) => (login === "alice (You)" ? PERSON_ID : login === "carol" ? CAROL : BOB);
 const missing = ({ change }: Known) => change.quorum.required_people - change.quorum.approved_people;
 const records = ({ change }: Known) => change.policy_diff?.changes ?? [];
 const listed = (known: Known) => records(known).find(({ path }) => path === APPROVERS.path);
 const isKind = ({ change }: Known, kind: Kind) => change.action.action === kind;
 /** The people whose names a line about names is about. */
-const named = (known: Known) => (isKind(known, "policy.change") ? [PERSON_ID, BOB] : [BOB]);
+const named = (known: Known) => {
+  const { action } = known.change;
+  return action.action === "key.enroll" ? [action.person_id] : isKind(known, "policy.change") ? [PERSON_ID, BOB] : [BOB];
+};
+const forReader = (known: Known) => isKind(known, "key.enroll") && named(known)[0] === PERSON_ID;
+const givesLink = (known: Known) => is("applied")(known) && known.gate.givesLink;
+/** People has the button New invite link for them: they have no open link and no key that works. */
+const hasButton = ({ gate }: Known) => gate.link === "not made";
 const lastKey = (known: Known) => pending(known) && known.keys.other === false;
 
-/** Words that say that the reader may approve, start or create something: false for a Member, whatever a row says. */
+/** Words that say that the reader may approve, start or create something: false for a Member, and for an Admin whom the rules don't list, whatever a row says. */
 export const READER_MAY =
   /\byou (?:can|may)\b(?!'t)|\byour approval counts|(?<!an admin can )\b(?:create it when|start (?:it|one) with)|\buse New invite link/i;
+
+/**
+ * What a sentence can claim in any words, and when that is so on the gate. These come before
+ * the rows, because the page can't be told any of it.
+ */
+const CLAIMS: Array<[claim: RegExp, isTrue: (known: Known) => boolean]> = [
+  [/\badmins? who start\w*\b.*\bcan\b.*\bapprove|^(?:Any|Every|An) admin can approve/i, ({ reader }) => reader === "listed admin"],
+  [/\ban admin can (?:create|make) (?:it|one|the link)/i, ({ reader, gate }) => reader === "listed admin" && gate.link === "not made" && !gate.twoRounds],
+  [/\b(?:includes|gives) one (?:first-key )?(?:enrollment )?invite\b(?!.*\b(?:only if|hasn't been used))|comes with it/i, ({ gate }) => gate.link === "not made" && !gate.twoRounds],
+  [/\bwith New invite link on People/i, hasButton],
+];
 
 /** Each sentence about the change's state, the keys, a try or a read, and when it is true. */
 export const SENTENCES: Row[] = [
   // The box, and the dialog's reason why it can't be signed.
-  [/^Your decision$/, open],
+  [/^Waiting for approval$/, open],
   [/^You approved this$/, (known) => pending(known) && mine(known)],
   [/^(\d) more admins? needs? to approve this\.$/, (known, count) => pending(known) && missing(known) === Number(count)],
-  [/^It starts once enough admins approve\.$/, (known) => pending(known) && !(known.change.effect.waits && Date.parse(known.change.applies_at) > known.now)],
-  [/^It can't start before (.+)\.$/, (known, time) => pending(known) && known.change.effect.waits && time === when(known.change.applies_at) && ahead(known.change.applies_at, known.now)],
+  [/^It can start as soon as enough admins approve\.$/, (known) => pending(known) && !(known.change.effect.waits && Date.parse(known.change.applies_at) > known.now)],
+  [/^It can't start before ([^.]+)\.$/, (known, time) => pending(known) && known.change.effect.waits && time === when(known.change.applies_at) && ahead(known.change.applies_at, known.now)],
   [/^It runs out (.+)\.$/, (known, time) => pending(known) && time === when(known.change.expires_at) && ahead(known.change.expires_at, known.now)],
   [/^It was due to run out (.+)\.$/, (known) => pending(known) && past(known.change.expires_at, known.now)],
-  [/^An admin who starts a change can also approve it\.$/, open],
   [/^Approved, not in effect yet$/, is("approved")],
-  [/^Planned for (.+), unless it is rejected or the rules change first\.$/, (known) => is("approved")(known) && ahead(known.change.applies_at, known.now)],
+  [/^It can't start before (.+)\. It won't start if it is rejected or the rules change first\.$/, (known, time) => is("approved")(known) && time === when(known.change.applies_at) && ahead(known.change.applies_at, known.now)],
   [/^It was due (.+)\. The gate hasn't applied it yet\.$/, (known) => is("approved")(known) && past(known.change.applies_at, known.now)],
   [/^Applied$/, is("applied")],
   [/^This change was applied\. A later change may have replaced it\.$/, is("applied")],
@@ -289,19 +346,19 @@ export const SENTENCES: Row[] = [
   [/^Out of date$/, is("superseded")],
   [/^The rules changed, a newer copy replaced it, or it couldn't be applied when it was due\. It hasn't been applied\.$/, is("superseded")],
   [/^Rejected$/, is("rejected")],
-  [/^bob rejected this change on .+\. It was not applied and the rules stay the same\.$/, is("rejected")],
+  [/^bob rejected this change on .+\. It was not applied\.$/, is("rejected")],
   [/^(\d) of (\d) approvals? so far([.:])$/, ({ change }, count, needed, end) =>
     Number(count) === change.approvals.length && Number(needed) === change.quorum.required_people && (end === ":") === (change.approvals.length > 0)],
-  [/^(alice \(You\)|bob), (\d.+ UTC)$/, ({ change }, name, time) =>
+  [/^(alice \(You\)|bob|carol), (\d.+ UTC)$/, ({ change }, name, time) =>
     change.approvals.some((approval) => approval.person_id === by(name!) && when(approval.signed_at) === time)],
-  [/^(cred-(?:alice|bob))$/, ({ change }, id) => change.approvals.some((approval) => approval.credential_id === id)],
+  [/^(cred-(?:alice|bob|carol))$/, ({ change }, id) => change.approvals.some((approval) => approval.credential_id === id)],
   [/^Only admins can approve\. The gate checks when you sign, and it must be the key you signed in with\.$/, open],
   [/^(?:Not your key\?|Sign out and sign in with a different key)$/, open],
   [/^Approve$/, open],
   // The rules in full.
   [/^Loading the full change…(?: Approve stays off until all of it has loaded\.)?$/, ({ full }) => full === "loading"],
   [/^The full change didn't load\. Approve stays off until all of it has loaded\.$/, (known) => open(known) && known.full === "failed"],
-  [/^(?:problem internal|network request failed: failed to fetch)$/, ({ full }) => full === "failed"],
+  [/^(?:problem internal|network request failed: failed to fetch)$/, ({ full, invite }) => full === "failed" || invite === "failed"],
   [/^Retry$/, (known) => open(known) && known.full !== "loaded"],
   [/^Full (?:old|new|base|proposed) policy.*$/, ({ full }) => full === "loaded"],
   [/^(?:Old|New) value \(full\)$/, ({ full }) => full === "loaded"],
@@ -323,19 +380,36 @@ export const SENTENCES: Row[] = [
   [/^Names come from the People list .* The ids beside them are\.$/, (known) => listed(known) !== undefined],
   [/^Names come from the People list .* under Technical details\.$/, (known) => named(known).every((id) => known.details.includes(id))],
   // What an applied change gives.
-  [/^This change gives no invite link\. An admin can start one with New invite link on People\.$/, (known) => is("applied")(known) && isKind(known, "person.add")],
-  [/^(?:Enrollment invite|Create enrollment invite|If this approval hasn't been used yet, it gives one invite link\. .*|The invite is shown once and is never stored .*)$/, (known) =>
-    is("applied")(known) && isKind(known, "key.enroll")],
+  // Whether the link was made or used isn't told, so these say when the gate makes one (CreateEnrollInvite).
+  [/^This change covers no invite link\. Another link needs a new approval\. An admin can suggest one on People: New invite link is there for somebody with no open link and no usable or waiting key\.$/, (known) =>
+    is("applied")(known) && isKind(known, "person.add") && !known.gate.givesLink],
+  [/^This change covers one invite link for their first key\. The gate makes it only once, only for an admin, and only if they never had a key\. It makes none if the rules now ask for a second approval\. The link works once and runs out 15 minutes after it is made\.$/, (known) =>
+    givesLink(known) && firstKey(known.change)],
+  [/^This change is for one new key\. The gate makes one invite link for it, only once, only for an admin or the person it is for, and only if no key was added with it yet\. The link works once and runs out 15 minutes after it is made\.$/, (known) =>
+    givesLink(known) && isKind(known, "key.enroll")],
+  [/^The invite is shown once and is never stored or logged\. Another link needs a new approval\. An admin can suggest one on People: New invite link is there for somebody with no open link and no usable or waiting key\.$/, givesLink],
+  [/^My keys can use this change too, without a link, unless it was already used or the key you signed in with is still waiting\.$/, (known) => givesLink(known) && forReader(known)],
+  [/^Enrollment invite$/, givesLink],
+  [/^Create enrollment invite$/, (known) => givesLink(known) && known.invite !== "busy" && known.invite !== "shown"],
+  [/^(?:Creating invite…|Enrollment invite creation is in progress\. .*)$/, ({ invite }) => invite === "busy"],
+  [/^No invite link was made: the gate refused your account\. problem forbidden$/, ({ invite }) => invite === "refused"],
+  [/^No invite link was made: the gate said that this change can't give one\. problem invalid_state$/, ({ invite }) => invite === "409"],
+  [/^(?:This invite URL is shown once and is not stored or logged\. .* it expires at 2030-01-01T00:00:00Z \(15 minutes after creation\) and cannot be shown again\.|One-time enrollment invite URL|Invite ID|inv_1|Expires \(UTC\)|2030-01-01T00:00:00Z|the invited person|Dismiss)$/, ({ invite }) => invite === "shown"],
+  // What an added person gets, and whose account a new key is for.
+  [/^This change covers one invite link for their first key\. It doesn't let them release pull requests\.$/, ({ change }) => firstKey(change)],
+  [/^This change covers no invite link: a link needs its own approval\. It doesn't let them release pull requests\.$/, (known) => isKind(known, "person.add") && !firstKey(known.change)],
+  [/^Let bob add a key\??$/, (known) => isKind(known, "key.enroll") && !forReader(known)],
+  [/^Add a key to your account\??$/, forReader],
   // Whose key it is, and whether it is their last one.
   [/^Remove a key\??$/, ({ keys }) => typeof keys.other !== "boolean"],
-  [/^This key stops working for good\.$/, ({ keys }) => typeof keys.other !== "boolean"],
+  [/^Removing a key is for good\.$/, ({ keys }) => typeof keys.other !== "boolean"],
   [/^Remove a key of bob\??$/, (known) => typeof known.keys.other === "boolean" && !lastKey(known)],
   [/^Remove bob's last key\??$/, lastKey],
-  [/^Hardware or device key, added 2026-12-20 12:00 UTC\. It stops working for good\.$/, ({ keys }) => typeof keys.other === "boolean"],
+  [/^Hardware or device key, added 2026-12-20 12:00 UTC\. Removing it is for good\.$/, ({ keys }) => typeof keys.other === "boolean"],
   [/^Whose key this is comes from the key list .* You'll find it under Technical details\.$/, ({ keys, details }) =>
     typeof keys.other === "boolean" && details.includes(ACTIONS["key.revoke"].credential_id)],
   [/^Checking whether this is somebody's last usable key…$/, (known) => pending(known) && known.keys.other === "loading"],
-  [/^The keys didn't load, so this page can't tell .*$/, (known) => pending(known) && known.keys.other === "failed"],
+  [/^This page can't tell whether this is somebody's last usable key\. Use Refresh to check again\.$/, (known) => pending(known) && known.keys.other === "failed"],
   [/^This is bob's last usable key\. .*$/, (known) => lastKey(known) && known.keys.rules],
   [/^This is bob's only active key\. .*$/, (known) => lastKey(known) && !known.keys.rules],
   [/^This page doesn't have the release rules, so it can't tell whether bob's other keys .*$/, (known) =>
@@ -372,10 +446,10 @@ const FIXED = [
   /^(?:Rule change|Key removal|New key|New person)\. Suggested 2026-12-26 23:00 UTC$/,
   /^(?:Refresh|Cancel|Close|Copy|Technical details|Exactly what your key signs|What (?:a key|you are|your key) sign.*|Exact signed action \(JSON\)|Digest|Proposal|Field|Value|Person|Credential ID|Signed at|Seq|(?:Created|Applies at|Expires at) \(UTC\))$/,
   /^Signing uses a fresh WebAuthn assertion over the digest above with user verification required\.$/,
-  /^(?:Change the rules\??|This replaces the rules with a changed copy\.|This may loosen the gate\.|What changes|Full text|Before.*|After.*)$/,
-  /^(?:Let bob add a key\??|This gives one new key, with an invite link or, for your own account, on My keys\.)$/,
-  /^(?:Add carol as a member\??|An invite link needs its own approval\. They can't release pull requests until your rules list them\.)$/,
-  /^(?:\d{4}|per_[ab]{32}|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)$/,
+  /^(?:Change the rules\??|This change is a new copy of the rules\.|This may loosen the gate\.|What changes|Full text|Before.*|After.*)$/,
+  /^This change is for one new key\.$/,
+  /^Add dave as a member\??$/,
+  /^(?:\d{4}|per_[abc]{32}|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)$/,
 ];
 
 function linesOf(value: unknown): string[] {
@@ -408,8 +482,11 @@ export function falseLine(lines: readonly string[], known: Known, values: Return
     // "Rejected. bob rejected this change…": why the confirmation has stopped.
     const stopped = /^(You approved this|Approved, not in effect yet|Applied|This ran out|Out of date|Rejected)\. (.+)$/.exec(line);
     for (const part of stopped ? stopped.slice(1) : [line]) {
-      if (known.reader === "member" && READER_MAY.test(part)) {
-        return `"${part}" isn't true for a Member`;
+      if (known.reader !== "listed admin" && READER_MAY.test(part)) {
+        return `"${part}" isn't true for ${known.reader === "member" ? "a Member" : "an Admin whom the rules don't list"}`;
+      }
+      if (CLAIMS.some(([claim, isTrue]) => claim.test(part) && !isTrue(known))) {
+        return `"${part}" isn't so on the gate: the link is ${known.gate.link}, the reader a ${known.reader}`;
       }
       const row = SENTENCES.find(([words]) => words.test(part));
       if (row) {

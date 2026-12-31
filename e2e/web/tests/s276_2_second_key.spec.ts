@@ -61,7 +61,7 @@ test("S-276-2 a second key from My keys ends the last-key warnings", async ({ br
       timeout: 15_000,
     });
     await expect(page.getByTestId("proposal-people-sentence")).toContainText(
-      "It stops working for good.",
+      "Removing it is for good.",
     );
     await expect(page.getByTestId("proposal-last-key-warning")).toHaveCount(0);
     await expectScreenFits(page, {

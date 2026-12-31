@@ -144,7 +144,7 @@ sign** in the first tab, and on the change's page click **Approve**, then
 "This may loosen the gate." because **No wait** removes the 24-hour delay for keys
 added later. After signing it says "Applied" and the terminal prints
 `Step 4 complete: alice signed the starter rules (policy …) for
-acme/storefront.` Click **Next: require the check on GitHub** under the
+acme/storefront.` Click **Setup: require the check on GitHub** under the
 summary (or open **Setup**, next to **My keys**). The **Require the check on
 GitHub** card shows "The check is required on GitHub and pinned to this
 App." It also shows "Command to run on the server"

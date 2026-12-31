@@ -21,9 +21,9 @@ const PEOPLE = {
     { person_id: REJECTER, github_login: "bob", roles: ["admin"] },
   ],
 };
-const BY_BOB = "bob rejected this change on 2026-12-26T12:05:00Z. It was not applied and the rules stay the same.";
+const BY_BOB = "bob rejected this change on 2026-12-26T12:05:00Z. It was not applied.";
 const BY_AN_ADMIN =
-  "An admin rejected this change on 2026-12-26T12:05:00Z. It was not applied and the rules stay the same.";
+  "An admin rejected this change on 2026-12-26T12:05:00Z. It was not applied.";
 
 function change(overrides: object = {}): Proposal {
   return {
@@ -89,7 +89,7 @@ function showsRejected(sentence: string): void {
   expect(shown(TEST_IDS.proposalInviteCreateButton)).toBe(false);
   expect(byTestId(gate.page, TEST_IDS.proposalState)!.getAttribute("data-state")).toBe("rejected");
   expect(gate.text).not.toMatch(/more admins? needs? to approve/);
-  expect(gate.text).not.toContain("Planned for");
+  expect(gate.text).not.toContain("It won't start if");
   expect(gate.text).not.toContain("It starts once");
 }
 

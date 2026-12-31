@@ -104,7 +104,9 @@ export function revokedKey(action: Action, keyContext: KeyContext): CredentialSu
 
 /**
  * What a change does, in words. They come from the signed action, the effect the
- * gate worked out for it, and the key list. None of them says how the change stands.
+ * gate worked out for it, and the key list. None of them says how the change stands. The
+ * page is shown for good, so they say what is in the change, not what will happen or what
+ * somebody can do now.
  */
 export function changeWords(facts: ChangeFacts): ChangeWords {
   const { proposal, policy, names, keyContext, session, now } = facts;
@@ -148,8 +150,8 @@ export function changeWords(facts: ChangeFacts): ChangeWords {
         });
       }
       return policy && matchStarterChange(policy.base, policy.proposed, you)
-        ? words("Start with these rules", "This sets up the gate's first rules.")
-        : words("Change the rules", "This replaces the rules with a changed copy.");
+        ? words("Start with these rules", "This change is a new copy of the rules a new gate has, with the starter choices filled in.")
+        : words("Change the rules", "This change is a new copy of the rules.");
     }
     case "person.add": {
       const admin = action.roles.includes("admin");
@@ -157,20 +159,22 @@ export function changeWords(facts: ChangeFacts): ChangeWords {
         risks.push({
           id: "admin",
           tone: "bad",
-          title: "This makes the gate easier to change.",
-          text: "Admins can approve changes to the rules, people and keys.",
+          // Not "easier to change": when every admin has to approve, one more makes it harder.
+          title: "This lets one more person approve changes.",
+          text: "That means changes to the rules, people and keys.",
         });
       }
       return words(
         `Add ${action.github_login} as ${admin ? "an admin" : "a member"}`,
         [
           action.first_key === true
-            ? "One invite link for their first key comes with it."
-            : "An invite link needs its own approval.",
-          "They can't release pull requests until your rules list them.",
+            ? "This change covers one invite link for their first key."
+            : "This change covers no invite link: a link needs its own approval.",
+          // The gate gives them a new person id, which no rules can list yet (proposals.Apply).
+          "It doesn't let them release pull requests.",
           // Not a loosening only when the rules have their own list of admins (policydiff.Classify).
           ...(admin && effect.kind !== "loosening"
-            ? ["This alone doesn't let them approve changes: the rules list who can, and this doesn't add them."]
+            ? ["It doesn't let them approve changes either: the rules it was made for list who can, and it doesn't add them."]
             : []),
         ].join(" "),
       );
@@ -180,7 +184,7 @@ export function changeWords(facts: ChangeFacts): ChangeWords {
         action.person_id === you
           ? "Add a key to your account"
           : `Let ${personName(action.person_id, names)} add a key`,
-        "This gives one new key, with an invite link or, for your own account, on My keys.",
+        "This change is for one new key.",
       );
     case "key.revoke": {
       const key = revokedKey(action, keyContext);
@@ -197,7 +201,7 @@ export function changeWords(facts: ChangeFacts): ChangeWords {
           risks.push({
             id: "last-key",
             tone: "warning",
-            text: "The keys didn't load, so this page can't tell whether this is somebody's last usable key. Use Refresh to check again.",
+            text: "This page can't tell whether this is somebody's last usable key. Use Refresh to check again.",
           });
         } else {
           const warning = lastKeyWarning(action.credential_id, keyContext.facts, now);
@@ -214,7 +218,7 @@ export function changeWords(facts: ChangeFacts): ChangeWords {
         }
       }
       if (!key) {
-        return words("Remove a key", "This key stops working for good.");
+        return words("Remove a key", "Removing a key is for good.");
       }
       return words(
         mine
@@ -224,7 +228,7 @@ export function changeWords(facts: ChangeFacts): ChangeWords {
           : last
             ? `Remove ${owner}'s last key`
             : `Remove a key of ${owner}`,
-        `${backupKind(key.backup_eligible)}, added ${formatWhen(key.enrolled_at)}. It stops working for good.`,
+        `${backupKind(key.backup_eligible)}, added ${formatWhen(key.enrolled_at)}. Removing it is for good.`,
       );
     }
   }

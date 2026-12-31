@@ -190,7 +190,8 @@ describe("S-59-1 proposal approval screen", () => {
       expect(html).toContain("2027-01-16T08:00:00Z");
       expect(html).toContain("1 of 2 approvals so far");
       expect(html).toContain("1 more admin needs to approve this.");
-      expect(html).toContain("An admin who starts a change can also approve it.");
+      // An Admin whom the rules don't list can start a change and not approve it.
+      expect(html).not.toMatch(/who starts|can also approve/);
       expect(html).toContain(OTHER_PERSON_ID);
       expect(html).not.toContain("(You)");
       expect(html).toContain("CredentialIdOne");
@@ -290,16 +291,16 @@ describe("S-59-1 proposal approval screen", () => {
     const met = { required_people: 2, approved_people: 2, satisfied: true };
     const delayed = { kind: "loosening", egress: false, waits: true, delay_seconds: 600 } as const;
     const cases: Array<[name: string, item: Proposal, title: string, says: string[], open: boolean]> = [
-      ["pending", proposal(), "Your decision", ["1 more admin needs to approve this.", "It starts once enough admins approve.", "It runs out 2027-01-16 08:00 UTC."], true],
-      ["pending with a delay", proposal({ effect: delayed }), "Your decision", ["It can&#x27;t start before 2027-01-15 08:00 UTC."], true],
-      ["three needed", proposal({ quorum: { required_people: 3, approved_people: 1, satisfied: false } }), "Your decision", ["2 more admins need to approve this."], true],
+      ["pending", proposal(), "Waiting for approval", ["1 more admin needs to approve this.", "It can start as soon as enough admins approve.", "It runs out 2027-01-16 08:00 UTC."], true],
+      ["pending with a delay", proposal({ effect: delayed }), "Waiting for approval", ["It can&#x27;t start before 2027-01-15 08:00 UTC."], true],
+      ["three needed", proposal({ quorum: { required_people: 3, approved_people: 1, satisfied: false } }), "Waiting for approval", ["2 more admins need to approve this."], true],
       ["the reader approved", proposal({ approvals: [mine] }), "You approved this", ["1 more admin needs to approve this.", "(You)"], false],
-      ["approved", proposal({ status: "approved", quorum: met, approvals: both }), "Approved, not in effect yet", ["Planned for 2027-01-15 08:00 UTC, unless it is rejected or the rules change first.", "2 of 2 approvals so far", "CredA"], false],
+      ["approved", proposal({ status: "approved", quorum: met, approvals: both }), "Approved, not in effect yet", ["It can&#x27;t start before 2027-01-15 08:00 UTC. It won&#x27;t start if it is rejected or the rules change first.", "2 of 2 approvals so far", "CredA"], false],
       ["approved, due", proposal({ status: "approved", quorum: met, applies_at: "2026-12-26T08:00:00Z" }), "Approved, not in effect yet", ["It was due 2026-12-26 08:00 UTC. The gate hasn&#x27;t applied it yet."], false],
       ["applied", proposal({ status: "applied", quorum: met }), "Applied", ["This change was applied. A later change may have replaced it."], false],
       ["expired", proposal({ status: "expired" }), "This ran out", ["Not enough admins approved it by 2027-01-16 08:00 UTC. It wasn&#x27;t applied."], false],
       ["superseded", proposal({ status: "superseded" }), "Out of date", ["It hasn&#x27;t been applied."], false],
-      ["rejected", proposal({ status: "rejected" }), "Rejected", ["It was not applied and the rules stay the same."], false],
+      ["rejected", proposal({ status: "rejected" }), "Rejected", ["It was not applied."], false],
       ["unknown", proposal({ status: "paused" as Proposal["status"] }), "We don&#x27;t know how this stands", [], false],
     ];
     for (const [name, item, title, says, open] of cases) {
@@ -317,7 +318,7 @@ describe("S-59-1 proposal approval screen", () => {
         expect(html, name).toContain(sentence);
       }
       expect(html.includes(`data-testid="${TEST_IDS.proposalApproveButton}"`), name).toBe(open);
-      expect(html.includes("An admin who starts a change can also approve it."), name).toBe(open);
+      expect(html, name).not.toMatch(/who starts|can also approve/);
       expect(changeState(item, PERSON_ID, null, NOW).open, name).toBe(open);
       // Nobody can say whether this reader may approve, or that an approved change can still be stopped.
       expect(html, name).not.toMatch(/You can (?:approve|reject)/i);
@@ -384,19 +385,19 @@ describe("S-126-3 proposal enrollment invite action", () => {
     expect(visible).toContain("Create enrollment invite");
     expect(visible).toContain("shown once");
     expect(visible).toContain("never stored or logged");
-    expect(visible).toContain("expires in 15 minutes");
+    expect(visible).toContain("runs out 15 minutes after it is made");
     expect(visible).toContain("The link works once");
-    expect(visible).toContain("new key.enroll approval is needed");
+    expect(visible).toContain("Another link needs a new approval.");
     expect(visible).not.toContain(`data-testid="${TEST_IDS.proposalInvitePanel}"`);
     // The page can't know whether My keys has used the approval already.
-    expect(visible).toContain("If this approval hasn&#x27;t been used yet, it gives one invite link.");
-    expect(visible).toContain('If it hasn&#x27;t been used, it also lets the key be added on <a href="/keys">My keys</a>, without a link.');
+    expect(visible).toContain("only if no key was added with it yet");
+    expect(visible).toContain('<a href="/keys">My keys</a> can use this change too, without a link, unless it was already used or the key you signed in with is still waiting.');
     const forOther = proposal({ status: "applied", action: keyEnrollAction({ person_id: OTHER_PERSON_ID }) });
     expect(
       renderToStaticMarkup(
         <ProposalScreen view={{ kind: "loaded", proposal: forOther }} session={SESSION} onCreateInvite={() => undefined} />,
       ),
-    ).not.toContain("lets the key be added on");
+    ).not.toContain("can use this change too");
 
     const firstKeyProposal = proposal({
       status: "applied",
@@ -411,8 +412,8 @@ describe("S-126-3 proposal enrollment invite action", () => {
     );
     expect(firstKeyHTML).toContain(`data-testid="${TEST_IDS.proposalInviteCreateButton}"`);
     expect(firstKeyHTML).toContain("Create enrollment invite");
-    expect(firstKeyHTML).toContain("One invite link for their first key comes with it.");
-    expect(firstKeyHTML).toContain("This applied person proposal includes one first-key enrollment invite");
+    expect(firstKeyHTML).toContain("This change covers one invite link for their first key.");
+    expect(firstKeyHTML).toContain("The gate makes it only once, only for an admin, and only if they never had a key.");
 
     const oldPersonAdd = renderToStaticMarkup(
       <ProposalScreen
@@ -422,7 +423,7 @@ describe("S-126-3 proposal enrollment invite action", () => {
       />,
     );
     expect(oldPersonAdd).not.toContain(TEST_IDS.proposalInviteCreateButton);
-    expect(oldPersonAdd).toContain("This change gives no invite link.");
+    expect(oldPersonAdd).toContain("This change covers no invite link.");
     expect(oldPersonAdd).toContain('href="/people"');
 
     const cases: Array<{ label: string; item: Proposal; withHandler: boolean }> = [
@@ -528,13 +529,13 @@ describe("S-126-3 proposal enrollment invite action", () => {
         session={SESSION}
         inviteState={{
           kind: "error",
-          message: "No invite was created: an invite was already issued or this proposal is not applied.",
+          message: "No invite link was made: the gate said that this change can't give one.",
         }}
         onCreateInvite={() => undefined}
       />,
     );
     expect(failed).toContain(TEST_IDS.errorBanner);
-    expect(failed).toContain("No invite was created");
+    expect(failed).toContain("No invite link was made");
     expect(failed).not.toContain(TEST_IDS.proposalInvitePanel);
     expect(failed).not.toContain(TEST_IDS.proposalInviteUrl);
     expect(failed).toContain(TEST_IDS.proposalInviteCreateButton);
@@ -828,7 +829,7 @@ describe("S-195-10 policy diff on the proposal approval screen", () => {
     );
     expect(html).toContain("May loosen the gate. <a");
     expect(html).not.toContain("in all");
-    expect(html).toContain("It starts once enough admins approve.");
+    expect(html).toContain("It can start as soon as enough admins approve.");
     expect(html).toContain(`data-testid="${TEST_IDS.proposalEffect}"`);
     expect(approveButtonTag(html)).not.toContain("disabled");
   });
@@ -1469,7 +1470,7 @@ describe("S-195-10 policy diff on the proposal approval screen", () => {
       expect(html, status).toContain("May loosen the gate. <a");
       expect(html, status).not.toContain("It starts once");
       expect(html, status).not.toContain("It can&#x27;t start before");
-      expect(html, status).not.toContain("Planned for");
+      expect(html, status).not.toContain("It won&#x27;t start if");
     }
   });
 
@@ -1486,9 +1487,9 @@ describe("S-195-10 policy diff on the proposal approval screen", () => {
       />,
     );
     expect(html).toContain(`data-testid="${TEST_IDS.proposalLooseningCallout}"`);
-    expect(html).toContain("This makes the gate easier to change.");
-    expect(html).toContain("Admins can approve changes to the rules, people and keys.");
-    expect(html).toContain("It starts once enough admins approve.");
+    expect(html).toContain("This lets one more person approve changes.");
+    expect(html).toContain("That means changes to the rules, people and keys.");
+    expect(html).toContain("It can start as soon as enough admins approve.");
     expect(html).not.toContain(`data-testid="${TEST_IDS.proposalDiff}"`);
   });
 
@@ -1536,11 +1537,11 @@ describe("starter summary only when every sentence is true for the reader", () =
     expect(html).toContain("Repo: acme/storefront");
     expect(html).toContain("Workflow edits need a person to release them.");
     expect(html).toContain("People needed to release a pull request: 1 (you).");
-    expect(html).not.toContain("Next: require the check on GitHub");
+    expect(html).not.toContain("Setup: require the check on GitHub");
 
     const applied = renderStarter(starterBase(), SESSION, "applied");
     expect(applied).toContain(`data-testid="${TEST_IDS.proposalStarterSummary}"`);
-    expect(applied).toContain("Next: require the check on GitHub");
+    expect(applied).toContain("Setup: require the check on GitHub");
   });
 
   it("omits the summary when the base is not a starter policy or the reader is not its approver", () => {
@@ -1598,7 +1599,7 @@ describe("starter summary only when every sentence is true for the reader", () =
         expect(html, `${tc.name} ${status}`).not.toContain(
           `data-testid="${TEST_IDS.proposalStarterSummary}"`,
         );
-        expect(html, `${tc.name} ${status}`).not.toContain("Next: require the check on GitHub");
+        expect(html, `${tc.name} ${status}`).not.toContain("Setup: require the check on GitHub");
         expect(html, `${tc.name} ${status}`).not.toContain("People needed to release a pull request");
       }
     }

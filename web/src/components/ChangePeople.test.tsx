@@ -67,7 +67,7 @@ function render(
   );
 }
 
-const UNSIGNED = "not part of what you sign";
+const UNSIGNED = "not part of what a key signs";
 
 describe("S-201-8 who a change is about", () => {
   it("names the person in plain words and says which names are unsigned", () => {
@@ -76,7 +76,7 @@ describe("S-201-8 who a change is about", () => {
     expect(add).not.toContain(UNSIGNED);
     const enroll = render({ action: "key.enroll", person_id: BOB });
     expect(enroll).toContain("Let bob add a key");
-    expect(enroll).toContain("This gives one new key, with an invite link");
+    expect(enroll).toContain("This change is for one new key.");
     expect(enroll).toContain(UNSIGNED);
     expect(enroll).toContain(`>${BOB}<`);
     expect(render({ action: "key.enroll", person_id: ALICE })).toContain("Add a key to your account");
@@ -167,7 +167,7 @@ describe("S-276-3 last key on the approval page", () => {
   it("names the owner and warns only about a last usable key", () => {
     const last = revoke("K1", loaded([key("K1", BOB), key("K2", BOB, { backup_eligible: true }), key("A", ALICE)]));
     expect(last).toContain("Remove a key of bob");
-    expect(last).toContain("Hardware or device key, added 2026-12-20 12:00 UTC. It stops working for good.");
+    expect(last).toContain("Hardware or device key, added 2026-12-20 12:00 UTC. Removing it is for good.");
     expect(last).toContain(TEST_IDS.proposalLastKeyWarning);
     expect(last).toContain("This is bob&#x27;s last usable key.");
     expect(revoke("K1", loaded([key("K1", BOB), key("K2", BOB)]))).not.toContain(
@@ -177,7 +177,7 @@ describe("S-276-3 last key on the approval page", () => {
     expect(own).toContain("This is your last usable key.");
     expect(own).toContain("you can&#x27;t sign in, release or approve anything");
     expect(own).toContain("Not enough other admins have a usable key");
-    expect(last).toContain("bob will need a new invite link that an admin approves.");
+    expect(last).toContain("bob will need an admin to approve it.");
     expect(revoke("K1", loaded([key("K1", BOB)]), { status: "applied" })).not.toContain(
       TEST_IDS.proposalLastKeyWarning,
     );

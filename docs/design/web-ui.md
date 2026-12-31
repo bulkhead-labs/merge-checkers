@@ -896,18 +896,17 @@ returns)
   `lib/changestate.ts`), so they can't disagree.
 - The title says what the change does: "Add carol as a member", "Let bob add a key",
   "Add a key to your account", "Remove a key of bob", "Remove bob's last key", "Start
-  with these rules" or "Change the rules". One sentence under it says what follows
-  from it, and the warnings come next (`ChangeRisks`).
+  with these rules" or "Change the rules". The lines under it say what is
+  in the change, and the warnings come next (`ChangeRisks`).
 - The decision box (`ChangeBox`) says how it stands, how many more admins are needed,
   when it starts or runs out, and who approved it. It is laid out as on the pull
   request page: a second column from 1100 px. On narrower screens the whole box is
   pinned to the bottom of the window, covers up to 40% of its height and scrolls inside,
   with its buttons always in view. There, why Approve is off and what a failed try came to
   stand first in the box. What it covers, warnings too, is reached by scrolling the page.
-- States: "Your decision", "You approved this", "Approved, not in effect yet",
+- States: "Waiting for approval", "You approved this", "Approved, not in effect yet",
   "Applied", "This ran out", "Out of date" and "Rejected" ("bob rejected this change on
-  <time>. It was not applied and the rules stay the same.", with "An admin" while
-  bob's name isn't loaded). They say no more than `api/openapi.yaml` does: an applied change may
+  <time>. It was not applied.", with "An admin" while bob's name isn't loaded). They say no more than `api/openapi.yaml` does: an applied change may
   have been replaced since, and an out-of-date one may have failed when it was due.
   A status the page doesn't know says so and offers nothing.
 - Approve opens the key confirmation (`ChangeConfirmation`), which asks the title as a question,
@@ -925,8 +924,15 @@ returns)
     outside Technical details;
   - after a read that would sign something else, until the page is loaded again;
   - while a try is running, and after a lost answer until the next read that succeeds.
-- No answer says whether this reader may approve. So the page says what it does and what
-  admins can do, never that the reader may approve, start or create something.
+- No answer says whether this reader may approve, and an Admin whom the rules leave out of
+  their admin list may not. So the page says "Only admins can approve", never that the
+  reader, or whoever started the change, may.
+- The page is shown for good, long after the change was applied too. So its sentences say
+  what is in the change, not what will happen next or what somebody can do now. No answer it
+  reads says whether an invite link was made or used, so the invite section says when the
+  gate makes one: once, only for an admin (or, for `key.enroll`, the person it is for), and
+  not once the person has a key, the approval was used for one, or the rules ask for two
+  rounds. It shows for good as well.
 - **What changes**, for a rule change, has the gate's own list grouped by risk, with
   the old and new values. "Also in this change" lists every value that differs between
   the two rules documents and that no record of that list shows (`unlistedChanges` in
@@ -957,15 +963,19 @@ returns)
   (`useRevokeFacts`), because another change can make this the last key while
   the page is open. The last answer stays until the next one arrives, and a
   failed read replaces it.
-- An applied `person.add` without a first key points to New invite link on
-  People, as do the invite help text and the 409 message.
+- An applied `person.add` without a first key, and the invite section, say that another
+  link needs a new approval, and for whom People has New invite link: somebody with no open
+  link and no usable or waiting key. A 409 says only that no link was made and that
+  the gate said this change can't give one.
 - A change that runs out or becomes due sends no event at that moment, so the page
   rereads it just after `expires_at` and `applies_at`, and every 30 seconds while the
   gate still has to catch up.
 - `web/src/s367_random_steps.test.tsx` takes the page through random steps, with lost,
-  late and old answers, other admins and a reader, an Admin or a Member, who signs, cancels
-  or fails. It fails when a sentence on the page or in the key confirmation is false for
-  what the page has been told, or has no row in `web/src/testing/changeModel.ts`.
+  late and old answers, other admins and a reader who signs, makes the invite link, cancels
+  or fails. The reader is an admin that the rules list, an Admin that they don't, or a Member,
+  and sometimes the person the key is for. The change may have been applied before the page
+  opens, with its link not made, made or used. It fails when a sentence on the page or in the
+  key confirmation is false for what the page has been told or for the link, or has no row in `web/src/testing/changeModel.ts`.
 
 **People** (`/people`)
 
@@ -1224,7 +1234,7 @@ returns)
   unknown field fails the match. A Go test enrolls a first key and requires
   `GET /v1/policy` to equal the file, so the seed and the web can't drift
   apart. Only on a match do Setup and the approval page show the plain starter
-  summary (and the applied "Next: require the check on GitHub" link), and only
+  summary (and the applied "Setup: require the check on GitHub" link), and only
   for that policy does Setup say "Your first key works now" and what happens to
   the reader's own workflow edits; otherwise Setup uses wording that is true
   for any policy and says no plain summary is available, and the approval page
@@ -1242,7 +1252,7 @@ returns)
   callback route, and an invite link pasted into that tab afterwards replaces
   the old invite on the page as well as in storage. The approval page shows the same plain summary above the
   sign button only when `matchStarterChange` matches, and once applied
-  "Next: require the check on GitHub" -> `/setup`; key labels are shared in
+  "Setup: require the check on GitHub" -> `/setup`; key labels are shared in
   `components/KeyType.tsx` (Synced passkey / Hardware or device key, plus
   Approved key model when allowlisted).
 - **Status:** the protected `/posture` UI screen opens with "Does
@@ -1378,7 +1388,7 @@ returns)
   `audit-load-older-button`, `audit-load-newer-button` and `audit-empty`.
 - **Invites and key revocation:** on `/proposals/{proposal_id}`, an applied `key.enroll` or
   `person.add` proposal with signed `first_key: true` shows "Create enrollment invite" when status is
-  `applied`; the page's sentence says beforehand that one comes with it. The invite help text says the link works once and expires in 15 minutes and that an already-used/expired link needs a new `key.enroll` approval. Clicking calls `createEnrollInvite`
+  `applied`; the page's sentence says beforehand that the change covers one. The invite help text says when the gate makes the link, that it works once and runs out after 15 minutes, and that another link needs a new `key.enroll` approval. Clicking calls `createEnrollInvite`
   with only `{proposal_id}` (session cookie, same-origin credentials and the
   server's exact-Origin CSRF gate), keeps the returned invite URL in
   component-only React state (a reducer that drops it on dismiss, refresh,
@@ -1386,8 +1396,8 @@ returns)
   read-only field with a Copy button, with invite id, person and UTC expiry plus an
   explicit shown-once/not-stored-or-logged/15-minute warning, never puts it
   in storage, cookies, URL/history, console/logs, analytics or error text,
-  and handles 401, 403 refusal, 404, 409 (reload the proposal
-  and "invite already issued or not applied"), 500/network failures with
+  and handles 401, 403 refusal, 404, 409 ("the gate said
+  that this change can't give one"), 500/network failures with
   invite URL/token material redacted from error text. On `/keys`, each active
   own-key row has a "Revoke key" action (revoked rows show no action) that
   calls `revokeKey` with the encoded credential id and navigates only to the
@@ -1478,7 +1488,7 @@ returns)
   it on dismiss, refresh, unmount, proposal change or failure (never written
   to storage, cookies, URL/history, console/logs or error text; errors redact
   any invite fragment/token material), with 403 refusal, 404, 409
-  `invalid_state` refresh/retry message, 401 session and generic failure
+  `invalid_state` message, 401 session and generic failure
   handling; sign-out failures other than 401 keep the local session so the
   user can retry, and session-boot failures other than 401 show a retryable
   error instead of the sign-in screen.

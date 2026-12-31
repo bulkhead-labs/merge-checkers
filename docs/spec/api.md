@@ -611,9 +611,9 @@ base64url) are `400 invalid_parameter`.
   exposed by this endpoint. UI note (#126 PR 2, #201 PR 1): the existing
   proposal approval page (`/proposals/{proposal_id}`) shows "Create enrollment
   invite" for an applied `key.enroll` proposal or an applied `person.add` with
-  signed `first_key: true` (its sentence says "One invite link for their first key
-  comes with it.", and the help text that the link lasts 15 minutes and that an
-  already-used/expired one needs a new `key.enroll` approval); the returned URL is rendered once in
+  signed `first_key: true` (its sentence says "This change covers one invite link for
+  their first key.", and the help text when the gate makes the link, that it lasts 15 minutes
+  and that another one needs a new `key.enroll` approval); the returned URL is rendered once in
   a read-only field from component-only state, cleared on
   dismiss/refresh/unmount/proposal change/failure, and never stored, logged,
   navigated to or echoed in errors (errors redact invite fragment/token

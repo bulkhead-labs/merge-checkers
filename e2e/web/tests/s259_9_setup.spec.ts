@@ -101,7 +101,7 @@ test("S-259-9 fresh stack setup to a released PR without opening the policy edit
     await expect(approvalSummary).toBeVisible({ timeout: 15_000 });
     await expect(approvalSummary).toContainText("No wait");
     await approveOnScreen(page);
-    await page.getByRole("link", { name: "Next: require the check on GitHub" }).click();
+    await page.getByRole("link", { name: "Setup: require the check on GitHub" }).click();
     await expect(page.getByTestId("setup")).toBeVisible({ timeout: 15_000 });
 
     // Step 5: amber until the ruleset exists, then required and pinned.

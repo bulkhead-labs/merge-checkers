@@ -84,10 +84,10 @@ describe("S-367-5 the change itself", () => {
   it("S-367-5c keeps nothing old when Refresh fails", async () => {
     await open();
     await refresh();
-    expect(shown()).not.toContain("carol");
+    expect(shown()).not.toContain("dave");
     await gate.request(CHANGE).drop();
     expect(el(TEST_IDS.errorBanner)).not.toBeNull();
-    expect(shown()).not.toContain("carol");
+    expect(shown()).not.toContain("dave");
     expect(el(TEST_IDS.proposalState)).toBeNull();
   });
 
@@ -98,7 +98,7 @@ describe("S-367-5 the change itself", () => {
     await gate.request(CHANGE).problem(500, "internal");
     expect(text(TEST_IDS.staleNote)).toBe(STALE);
     expect(text(TEST_IDS.keyConfirmation)).toContain("Couldn't check for changes. The gate checks again when you sign.");
-    expect(title()).toBe("Add carol as a member");
+    expect(title()).toBe("Add dave as a member");
     await event();
     await answer(change);
     expect(el(TEST_IDS.staleNote)).toBeNull();
@@ -116,7 +116,7 @@ describe("S-367-5 the change itself", () => {
     expect(el(TEST_IDS.keyConfirmationConfirm)).toBeNull();
     expect(text(TEST_IDS.keyConfirmation)).toContain(`${box}. `);
     expect(text(TEST_IDS.keyConfirmation)).not.toContain("it is recorded as");
-    expect(text(TEST_IDS.keyConfirmation)).not.toContain("can also approve it");
+    expect(text(TEST_IDS.keyConfirmation)).not.toMatch(/who starts|can also approve/);
   });
 
   it("S-367-5f reads the change again when the gate comes back", async () => {
@@ -135,7 +135,7 @@ describe("S-367-5 the change itself", () => {
     const change = await open("person.add", { applies_at: "2026-12-27T00:10:00Z", expires_at: "2026-12-27T01:00:00Z", effect: { kind: "loosening", egress: false, waits: true, delay_seconds: 600 } });
     expect(text(TEST_IDS.proposalState)).toContain("It can't start before 2026-12-27 00:10 UTC.");
     await gate.act(() => void vi.advanceTimersByTime(601_000));
-    expect(text(TEST_IDS.proposalState)).toContain("It starts once enough admins approve.");
+    expect(text(TEST_IDS.proposalState)).toContain("It can start as soon as enough admins approve.");
     await answer({ ...change, approvals: [BOBS, MINE], quorum: both, status: "approved" });
     expect(text(TEST_IDS.proposalState)).toContain("It was due 2026-12-27 00:10 UTC. The gate hasn't applied it yet.");
     // A gate that hasn't got to it yet is asked again.
@@ -212,7 +212,7 @@ describe("S-367-6 the full rules", () => {
   it.each(["base_policy_hash", "policy_hash"])("S-367-6e shows nothing of rules with another %s", async (hash) => {
     await load();
     await gate.request(FULL_TEXT).json({ ...FULL, [hash]: "f".repeat(64) });
-    blocked("The full text doesn't match this change, so it can't be approved.");
+    blocked("The full text doesn't match this change, so it can't be approved here.");
     expect(shown()).not.toContain("Pass everything.\n");
     expect(gate.text).not.toContain("input_micros_per_mtok");
   });
@@ -220,7 +220,7 @@ describe("S-367-6 the full rules", () => {
 
 describe("S-367-7 whose key it is", () => {
   const LAST = "This is bob's last usable key.";
-  const CANT_TELL = "The keys didn't load, so this page can't tell whether this is somebody's last usable key.";
+  const CANT_TELL = "This page can't tell whether this is somebody's last usable key.";
 
   it("S-367-7a names nobody while the keys load", async () => {
     await gate.open(CHANGE);

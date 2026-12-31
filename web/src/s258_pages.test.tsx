@@ -538,17 +538,20 @@ describe("S-258-6 an open invite survives live updates", () => {
     expect(findAll(gate.page, (el) => el.value === INVITE_URL)).toEqual([]);
   });
 
-  it("says the proposal was reloaded after a refused invite only when it was", async () => {
+  it("reads the change again after a refused invite, and the refusal says nothing of that read", async () => {
     await gate.open(path);
     await gate.request(path).json(applied);
     for (const works of [false, true]) {
       await clickId(TEST_IDS.proposalInviteCreateButton);
       await createInvite().problem(409, "invalid_state");
-      const reload = gate.request(path);
-      await (works ? reload.json(applied) : reload.drop());
-      expect(gate.text.includes("The latest state is shown.")).toBe(works);
-      expect(gate.text.includes("We couldn't load the latest state.")).toBe(!works);
-      await gate.request(path).json(applied);
+      const refused = "No invite link was made: the gate said that this change can't give one.";
+      expect(gate.text).toContain(refused);
+      expect(gate.waiting(path)).toHaveLength(1);
+      await (works ? gate.request(path).json(applied) : gate.request(path).drop());
+      expect(gate.text).toContain(refused);
+      expect(gate.text).not.toContain("latest state");
+      // An older answer on screen is said once, by the page's own note.
+      expect(gate.text.includes("Couldn't refresh. This may be out of date.")).toBe(!works);
     }
   });
 });

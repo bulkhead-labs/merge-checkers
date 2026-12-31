@@ -285,13 +285,13 @@ export function proposalApproveBlock(
     return null;
   }
   if (!proposalPolicyDiffLoaded(proposal)) {
-    return "The list of changes didn't load. Approve stays off until all of it has loaded.";
+    return "The list of changes is missing or doesn't match. Approve stays off until all of the change has loaded.";
   }
   switch (policyState.kind) {
     case "loaded":
       return proposalPolicyMatches(proposal, policyState.policy)
         ? null
-        : "The full text doesn't match this change, so it can't be approved.";
+        : "The full text doesn't match this change, so it can't be approved here.";
     case "error":
       return "The full change didn't load. Approve stays off until all of it has loaded.";
     default:
@@ -442,7 +442,7 @@ function PolicyChangeDetails({
       >
         <h3 id="proposal-diff-title">What changes</h3>
         <p className="warning-banner" role="status">
-          Couldn&apos;t load the list of changes. Approve stays off until it loads.
+          The list of changes is missing or doesn&apos;t match.
         </p>
       </section>
     );
@@ -846,9 +846,10 @@ function LoadedProposal({
           {starterChoices ? (
             <div data-testid={TEST_IDS.proposalStarterSummary}>
               <StarterSummary choices={starterChoices} />
+              <p className="hint">These lines are about the rules in this change. Today&apos;s rules may differ.</p>
               {proposal.status === "applied" ? (
                 <p>
-                  <Link to="/setup">Next: require the check on GitHub</Link>
+                  <Link to="/setup">Setup: require the check on GitHub</Link>
                 </p>
               ) : null}
             </div>
@@ -925,6 +926,31 @@ function LoadedProposal({
   );
 }
 
+/**
+ * How somebody gets another link. It names the people for whom People has the button
+ * (personStatus "no-link" and "no-key"), because no answer here says how this one stands.
+ */
+function AnotherLink({ linked }: { linked: boolean }) {
+  return (
+    <>
+      Another link needs a new approval. An admin can suggest one on{" "}
+      {linked ? <Link to="/people">People</Link> : "People"}: New invite link is there for somebody
+      with no open link and no usable or waiting key.
+    </>
+  );
+}
+
+/**
+ * The conditions of the gate's CreateEnrollInvite. No answer says whether the link was made
+ * or used, or what the rules ask now, so these say when the gate makes one, not that it will.
+ */
+const LINK_CONDITIONS = {
+  firstKey:
+    "This change covers one invite link for their first key. The gate makes it only once, only for an admin, and only if they never had a key. It makes none if the rules now ask for a second approval.",
+  newKey:
+    "This change is for one new key. The gate makes one invite link for it, only once, only for an admin or the person it is for, and only if no key was added with it yet.",
+};
+
 /** The one invite link that some applied changes give; nothing for the others. */
 function InviteSection({
   proposal,
@@ -944,8 +970,7 @@ function InviteSection({
   if (action.action === "person.add" && !includesFirstKey) {
     return (
       <p>
-        This change gives no invite link. An admin can start one with New invite link on{" "}
-        <Link to="/people">People</Link>.
+        This change covers no invite link. <AnotherLink linked />
       </p>
     );
   }
@@ -992,21 +1017,18 @@ function InviteSection({
         <>
           <ProblemBanner message={inviteState.kind === "error" ? inviteState.message : null} />
           <p>
-            {includesFirstKey
-              ? "This applied person proposal includes one first-key enrollment invite. The link works once and expires in 15 minutes. An admin can create it when they are ready."
-              : "If this approval hasn't been used yet, it gives one invite link. The link works once and expires in 15 minutes. An admin can create it when they are ready."}
+            {includesFirstKey ? LINK_CONDITIONS.firstKey : LINK_CONDITIONS.newKey} The link works once
+            and runs out 15 minutes after it is made.
           </p>
           {action.action === "key.enroll" &&
           action.person_id === session.person.person_id ? (
             <p>
-              If it hasn&apos;t been used, it also lets the key be added on{" "}
-              {inviteBusy ? "My keys" : <Link to="/keys">My keys</Link>}, without a link.
+              {inviteBusy ? "My keys" : <Link to="/keys">My keys</Link>} can use this change too, without
+              a link, unless it was already used or the key you signed in with is still waiting.
             </p>
           ) : null}
           <p className="hint">
-            The invite is shown once and is never stored or logged. If the link was already
-            used or expired, a new key.enroll approval is needed. An admin can start it with New
-            invite link on {inviteBusy ? "People" : <Link to="/people">People</Link>}.
+            The invite is shown once and is never stored or logged. <AnotherLink linked={!inviteBusy} />
           </p>
           {inviteBusy ? (
             <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
@@ -1380,7 +1402,7 @@ export function ProposalPage({
       const { kind } = failed;
       const message =
         kind === "refused"
-          ? `${failed.message} Your account or key is not allowed to approve this proposal. Sign out and sign in with a different key that can approve it.`
+          ? `${failed.message} Your account or key is not allowed to approve this proposal. To try a different key, sign out and sign in with it.`
           : kind === "conflict"
             ? `This approval was already submitted (replay refused). ${failed.message}`
             : kind === "invalid_state"
@@ -1453,19 +1475,13 @@ export function ProposalPage({
       if (failure === "refused") {
         dispatchInvite({
           type: "failed",
-          message: `Your account is not allowed to create an enrollment invite for this proposal. ${message}`,
+          message: `No invite link was made: the gate refused your account. ${message}`,
         });
       } else if (failure === "invalid-state") {
-        const reloaded = await reloadAfterFailure(current);
-        if (seq !== inviteSeq.current) {
-          return;
-        }
+        // Applied is final and says nothing about the link, so there is nothing to read again.
         dispatchInvite({
           type: "failed",
-          message: withReloadResult(
-            `No invite was created: an invite was already issued or used, a key may already have been added with this approval, the link expired, or this proposal is not applied. A new key.enroll approval is needed for a replacement link: an admin can start it with New invite link on People. ${message}`,
-            reloaded,
-          ),
+          message: `No invite link was made: the gate said that this change can't give one. ${message}`,
         });
       } else if (failure === "not-found") {
         dispatchInvite({
@@ -1479,7 +1495,7 @@ export function ProposalPage({
       inviteInFlight.current = false;
       gate.unlock();
     }
-  }, [view, invite.kind, client, onUnauthorized, dispatchInvite, reloadAfterFailure, gate]);
+  }, [view, invite.kind, client, onUnauthorized, dispatchInvite, gate]);
 
   const onDismissInvite = useCallback(() => {
     inviteSeq.current += 1;
