@@ -102,7 +102,7 @@ The API is the product: the UI, the CLI and the MCP server should all be its cli
 ### Pull requests, decisions and policy
 
 - **Denies:** `getPR`, `getDecision` and `explainHold` return `denies` (state,
-  people, number needed, and who denied and why) and every decision summary has
+  people, number needed, and who denied which commit and why) and every decision summary has
   `deny_state`: `none`, `below`, `stops` or `overruled`. They are read from the
   log on each request, so they are right before `decision.combine` has recorded
   a deny. A decision keeps its `status`, so it can be `approved` and `stops`.

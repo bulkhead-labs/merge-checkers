@@ -1024,6 +1024,11 @@ export interface components {
              * @description The PR it was made on, which may be another one on the same commit.
              */
             pr: number;
+            /**
+             * @description The PR's latest commit when the deny was made, from the signed
+             *     action. The deny covers the PR's later commits too.
+             */
+            head_sha: string;
             person_id: string;
             /**
              * @description Untrusted text written by the person who denied. Render it as text

@@ -195,6 +195,7 @@ export function ReleaseConfirmation({
         <>
           It is recorded as <bdi>{person.github_login}</bdi>.
         </>,
+        ...(denies > 0 ? [<>Both decisions stay in the activity log.</>] : []),
       ]}
       signs={{
         rows: releaseActionRows(action),
@@ -204,7 +205,7 @@ export function ReleaseConfirmation({
       error={error}
       message={message}
       phase={block ? "blocked" : (stage ?? (unconfirmed ? "blocked" : "ready"))}
-      actionLabel="Release with your key"
+      actionLabel={denies > 0 ? "Overrule with your key" : "Release with your key"}
       onConfirm={onConfirm}
       onClose={onClose}
       returnFocus={returnFocus}

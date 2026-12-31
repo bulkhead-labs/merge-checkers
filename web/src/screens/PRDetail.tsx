@@ -23,21 +23,23 @@ import {
 } from "../auth/flows";
 import type { WebAuthnClient } from "../auth/webauthn";
 import { CheckContext } from "../components/CheckContext";
-import { CodeText } from "../components/CodeText";
+import { DecisionBox } from "../components/DecisionBox";
 import { DenyCards } from "../components/DenyCards";
 import { Details } from "../components/Details";
 import { DiffView } from "../components/DiffView";
-import { LIVE_UNHEALTHY_MESSAGE, LiveStatus } from "../components/LiveStatus";
+import { LiveStatus } from "../components/LiveStatus";
 import { FieldList } from "../components/FieldList";
 import { ProblemBanner } from "../components/ProblemBanner";
+import { PRState } from "../components/PRState";
 import { ReleaseConfirmation } from "../components/ReleaseConfirmation";
-import { ReleasePanel } from "../components/ReleasePanel";
 import { StaleNote } from "../components/StaleNote";
 import { StatusBadge } from "../components/StatusBadge";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { TextBlock } from "../components/TextBlock";
+import { decisionBox, stateBanners, type BoxView } from "../lib/decisionbox";
 import { overruledIds } from "../lib/denywords";
-import { LIVE_REQUEST_TIMEOUT_MS, useEvents } from "../lib/useEvents";
+import { textHasHiddenCharacters } from "../lib/text";
+import { LIVE_REQUEST_TIMEOUT_MS, useEvents, type LiveFeedStatus } from "../lib/useEvents";
 import { usePeopleNames } from "../lib/usePeopleNames";
 import { useReleaseSigning, type RequestReadResult } from "../lib/useReleaseSigning";
 import {
@@ -54,11 +56,11 @@ import {
 import {
   checkKindLabel,
   historyBadgeStatus,
+  holdingChecks,
   prBadgeStatus,
-  prSummarySentence,
-  releasePanelState,
 } from "../lib/prwords";
 import {
+  checksState,
   decisionDenyState,
   isComplete,
   isDenied,
@@ -69,13 +71,13 @@ import {
   learn,
   missesDeny,
   nothingKnown,
+  pageDenies,
   requestFacts,
   startOver,
   type Answer,
   type Known,
 } from "../lib/releasefacts";
 import {
-  insteadOfState,
   lineEnds,
   releaseApprovalNotice,
   releaseBlock,
@@ -119,8 +121,11 @@ export interface PRDetailScreenProps {
   view: PRDetailView;
   releaseBusy?: boolean;
   releaseError?: string | null;
-  releaseNotice?: string | null;
-  releaseSigned?: ReleaseLine | null;
+  /** The last thing that is known about an attempt to release it. */
+  releaseLine?: ReleaseLine | null;
+  /** A read or the live feed says that the event log failed its check. */
+  badLog?: boolean;
+  titleRef?: Ref<HTMLHeadingElement>;
   releasePanelRef?: Ref<HTMLElement>;
   releaseButtonRef?: Ref<HTMLButtonElement>;
   /** The decision changed while the reader had the page open. */
@@ -132,6 +137,8 @@ export interface PRDetailScreenProps {
   onShowAll?: () => void;
   onStartRelease?: () => void;
   onRefresh?: () => void;
+  /** The button of the decision box that reads the whole page again. */
+  onReload?: () => void;
   liveSlot?: ReactNode;
 }
 
@@ -146,8 +153,9 @@ export function PRDetailScreen({
   view,
   releaseBusy = false,
   releaseError = null,
-  releaseNotice = null,
-  releaseSigned = null,
+  releaseLine = null,
+  badLog = false,
+  titleRef,
   releasePanelRef,
   releaseButtonRef,
   changed = false,
@@ -156,6 +164,7 @@ export function PRDetailScreen({
   onShowAll,
   onStartRelease,
   onRefresh,
+  onReload = onRefresh,
   liveSlot,
 }: PRDetailScreenProps) {
   const [showAllState, setShowAllState] = useState(false);
@@ -181,6 +190,7 @@ export function PRDetailScreen({
   );
   const badge = known && prBadgeStatus(known);
   const names = loaded?.names ?? null;
+  const boxView: BoxView = { names, line: releaseLine, changed, badLog };
   const title = detail ? prTitle(detail, content) : "Pull request";
   return (
     <section
@@ -190,7 +200,7 @@ export function PRDetailScreen({
     >
       <div className="screen-heading pr-detail-heading">
         <div className="pr-detail-heading-text">
-          <h2 id="pr-detail-title" className="pr-detail-title">
+          <h2 id="pr-detail-title" className="pr-detail-title" ref={titleRef} tabIndex={-1}>
             <bdi>{title}</bdi>
           </h2>
           {detail ? (
@@ -202,11 +212,6 @@ export function PRDetailScreen({
             </div>
           ) : null}
           {warnings?.titleHidden ? <p className="hint">{warnings.titleHidden.page}</p> : null}
-          {known && content ? (
-            <p className="pr-summary" data-testid={TEST_IDS.prSummary}>
-              <CodeText text={prSummarySentence(known, content)} />
-            </p>
-          ) : null}
         </div>
         <div className="screen-actions">
           {liveSlot}
@@ -236,18 +241,19 @@ export function PRDetailScreen({
       ) : null}
       {view.kind === "error" ? <ProblemBanner message={view.message} /> : null}
 
+      {known && content ? <PRState banners={stateBanners(known, content, boxView)} /> : null}
+
       {loaded && known && content && diff && warnings ? (
         <div className="pr-detail-layout">
-          <ReleasePanel
+          <DecisionBox
             known={known}
-            names={names}
+            view={boxView}
             busy={releaseBusy}
             error={releaseError}
-            notice={releaseNotice}
-            signed={releaseSigned}
-            panelRef={releasePanelRef}
+            boxRef={releasePanelRef}
             buttonRef={releaseButtonRef}
             onStartRelease={onStartRelease}
+            onReload={onReload}
           />
           <div className="pr-detail-main">
             <LoadedPRDetail
@@ -340,29 +346,42 @@ function LoadedPRDetail({
       </ul>
     );
   };
-  const heldVerdicts = decision
+  const otherVerdicts = decision
     ? decision.verdicts.filter((verdict) => verdict.kind !== "pass")
     : [];
   const passingVerdicts = decision
     ? decision.verdicts.filter((verdict) => verdict.kind === "pass")
     : [];
+  const passedFindings = allFindings.filter((finding) =>
+    passingVerdicts.some((verdict) => verdict.check === finding.check),
+  ).length;
+  const passedSummary = `Passed checks (${passingVerdicts.length}${
+    passedFindings > 0 ? `, with ${passedFindings} ${passedFindings === 1 ? "finding" : "findings"}` : ""
+  })`;
+
+  // The section has everything that didn't pass, and not all of that has to hold anything.
+  const holding = holdingChecks(decision);
+  const denied = isDenied(known);
+  const denies = pageDenies(known).items.length > 0;
+  const allHeldIt =
+    (otherVerdicts.length > 0 || denied) &&
+    otherVerdicts.every((verdict) => holding.includes(verdict.check)) &&
+    denies === denied &&
+    content.otherRuns.length === 0;
+  const checksFinished = checksState(known) === "recorded" && decision?.complete;
 
   return (
     <>
-      {!detail.current && decision ? (
-        <div className="warning-banner" role="status" data-testid={TEST_IDS.statusBanner}>
-          This decision is stale. A newer commit, base or policy exists; release needs a fresh decision.
-        </div>
-      ) : null}
-
       <section className="detail-section" aria-labelledby="pr-held-title" data-testid={TEST_IDS.prHeldReasons}>
-        <h3 id="pr-held-title">Why it&#x27;s held</h3>
+        <h3 id="pr-held-title">
+          {allHeldIt ? "What held it" : denies ? "What people and checks said" : "What the checks found"}
+        </h3>
         <DenyCards detail={detail} known={known} names={names} />
         {decision ? (
-          heldVerdicts.length === 0 ? (
-            <p className="status-text">No check objected.</p>
+          otherVerdicts.length === 0 ? (
+            <p className="status-text">{checksFinished ? "No check objected." : "No check has objected so far."}</p>
           ) : (
-            heldVerdicts.map((verdict) => {
+            otherVerdicts.map((verdict) => {
               const runContent = content.runs.get(verdict.check);
               const checkFindings = findingsOf(verdict.check);
               const checkWord =
@@ -389,12 +408,50 @@ function LoadedPRDetail({
                   {runContent?.findings_truncated && warnings.findingsTruncated ? (
                     <p className="hint">{warnings.findingsTruncated.page}</p>
                   ) : null}
+                  {verdict.run?.error ? <RunError text={verdict.run.error} /> : null}
                 </article>
               );
             })
           )
         ) : (
           <p className="status-text">No decision has been recorded for this pull request yet.</p>
+        )}
+        {content.otherRuns.map((item) => (
+          <article className="check-card held-card" key={`other-${item.check}`}>
+            <p>
+              <code>{item.check}</code> also left output, but this decision has no result from it. The
+              output may be from another decision. It is in Technical details.
+            </p>
+          </article>
+        ))}
+      </section>
+
+      <section className="detail-section" aria-labelledby="pr-diff-title">
+        <h3 id="pr-diff-title">What changed</h3>
+        {diff ? (
+          <>
+            <p className="hint">
+              Commit <span className="mono">{shortSha(diff.head)}</span>
+            </p>
+            {warnings.diffState ? <p className="hint">{warnings.diffState.page}</p> : null}
+            {diff.diff.state === "ok" ? (
+              <DiffView
+                text={diff.diff.text}
+                findings={allFindings}
+                markingsEnabled={markingsEnabled}
+                markingsWarning={warnings.otherCommit?.page}
+                showAll={showAll}
+                onShowAll={onShowAll}
+              />
+            ) : null}
+            {warnings.diffTruncated ? (
+              <p className="hint">{warnings.diffTruncated.page}</p>
+            ) : null}
+          </>
+        ) : (
+          <p className="status-text">
+            {warnings.noInput?.page ?? "The diff isn't loaded. Use Refresh."}
+          </p>
         )}
       </section>
 
@@ -426,100 +483,79 @@ function LoadedPRDetail({
         </Details>
       </section>
 
-      <section className="detail-section" aria-labelledby="pr-diff-title">
-        <h3 id="pr-diff-title">Diff</h3>
-        {diff ? (
-          <>
-            <p className="hint">
-              Commit <span className="mono">{shortSha(diff.head)}</span>
-            </p>
-            {warnings.diffState ? <p className="hint">{warnings.diffState.page}</p> : null}
-            {diff.diff.state === "ok" ? (
-              <DiffView
-                text={diff.diff.text}
-                findings={allFindings}
-                markingsEnabled={markingsEnabled}
-                markingsWarning={warnings.otherCommit?.page}
-                showAll={showAll}
-                onShowAll={onShowAll}
-              />
-            ) : null}
-            {warnings.diffTruncated ? (
-              <p className="hint">{warnings.diffTruncated.page}</p>
-            ) : null}
-          </>
-        ) : (
-          <p className="status-text">
-            {warnings.noInput?.page ?? "The diff isn't loaded. Use Refresh."}
-          </p>
-        )}
-      </section>
-
       <section
         className="detail-section"
         aria-labelledby="pr-passing-title"
         data-testid={TEST_IDS.prPassingChecks}
       >
-        <h3 id="pr-passing-title">Passing checks</h3>
+        <h3 id="pr-passing-title" className="visually-hidden">
+          Passed checks
+        </h3>
         {passingVerdicts.length === 0 ? (
           <p className="status-text">No checks passed yet.</p>
         ) : (
-          <ul className="passing-checks">
-            {passingVerdicts.map((verdict) => (
-              <li key={verdict.check} className="passing-check">
-                <div className="check-card-heading">
-                  <span>{verdict.check}</span>
-                  <span className="check-kind-tag">{checkKindLabel(detail, verdict.check)}</span>
-                  <StatusBadge status={verdict.kind} />
-                </div>
-                {findingsOf(verdict.check)}
-                {content.missingRuns.has(verdict.check) ? (
-                  <p className="hint">Its findings aren&apos;t loaded. Use Refresh.</p>
-                ) : null}
-              </li>
-            ))}
-          </ul>
+          <Details summary={passedSummary}>
+            <ul className="passing-checks">
+              {passingVerdicts.map((verdict) => (
+                <li key={verdict.check} className="passing-check">
+                  <div className="check-card-heading">
+                    <span>{verdict.check}</span>
+                    <span className="check-kind-tag">{checkKindLabel(detail, verdict.check)}</span>
+                    <StatusBadge status={verdict.kind} />
+                  </div>
+                  {findingsOf(verdict.check)}
+                  {content.missingRuns.has(verdict.check) ? (
+                    <p className="hint">Its findings aren&apos;t loaded. Use Refresh.</p>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </Details>
         )}
       </section>
 
       <section className="detail-section" aria-labelledby="pr-history-title">
-        <h3 id="pr-history-title">History</h3>
-        {detail.history.length === 0 ? (
-          <p className="status-text">No decisions recorded yet.</p>
-        ) : (
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th scope="col">Commit</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Class</th>
-                  <th scope="col">Order</th>
-                </tr>
-              </thead>
-              <tbody>
-                {detail.history.map((item) => {
-                  const latest = decision?.decision_id === item.decision_id;
-                  return (
-                    <tr key={item.decision_id}>
-                      <td className="mono">{shortSha(item.head_sha)}</td>
-                      <td>
-                        <StatusBadge status={historyBadgeStatus(latest ? { ...item, deny_state: decisionDenyState(known) } : item)} />
-                      </td>
-                      <td>
-                        <StatusBadge status={item.class} />
-                      </td>
-                      <td>{latest ? (detail.current ? "current" : "latest (stale)") : "older"}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-        {detail.history_truncated ? (
-          <p className="hint">Showing the newest 20 decisions; older decisions exist.</p>
-        ) : null}
+        <h3 id="pr-history-title" className="visually-hidden">
+          History
+        </h3>
+        <Details summary={`History (${detail.history.length}${detail.history_truncated ? "+" : ""})`}>
+          {detail.history.length === 0 ? (
+            <p className="status-text">No decisions recorded yet.</p>
+          ) : (
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Commit</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Class</th>
+                    <th scope="col">Order</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {detail.history.map((item) => {
+                    const latest = decision?.decision_id === item.decision_id;
+                    return (
+                      <tr key={item.decision_id}>
+                        <td className="mono">{shortSha(item.head_sha)}</td>
+                        <td>
+                          <StatusBadge status={historyBadgeStatus(latest ? { ...item, deny_state: decisionDenyState(known) } : item)} />
+                        </td>
+                        <td>
+                          <StatusBadge status={item.class} />
+                        </td>
+                        <td>{latest ? (detail.current ? "current" : "latest (stale)") : "older"}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {detail.history_truncated ? (
+            <p className="hint">Showing the newest 20 decisions; older decisions exist.</p>
+          ) : null}
+        </Details>
       </section>
 
       <TechnicalDetails testId="pr-technical-details">
@@ -783,6 +819,26 @@ function LoadedPRDetail({
   );
 }
 
+/** How much of a check's recorded error the page shows; Technical details has all of it. */
+const ERROR_LENGTH = 300;
+
+/** The error that a check's run recorded. It can come from outside, so it is only text. */
+function RunError({ text }: { text: string }) {
+  const characters = Array.from(text);
+  const cut = characters.length > ERROR_LENGTH;
+  return (
+    <>
+      <p className="held-finding-message">
+        It reported: <bdi>{cut ? `${characters.slice(0, ERROR_LENGTH).join("")}…` : text}</bdi>
+        {cut ? " The rest is in Technical details." : null}
+      </p>
+      {textHasHiddenCharacters(text) ? (
+        <p className="hint">This error has hidden or direction-changing characters.</p>
+      ) : null}
+    </>
+  );
+}
+
 /** Changes exactly when the recorded content of a pull request may have changed. */
 function contentKey(detail: PRDetail): string {
   return JSON.stringify({
@@ -842,6 +898,11 @@ type RereadResult = "ok" | "partial" | "failed" | "chain_invalid" | "dropped";
 /** How the last reread went, for the page and for the request. */
 type Rereads = Record<"page" | "request", "ok" | "failed" | "chain_invalid">;
 
+/** True until what reported a failed event log answers well again. */
+function logFailed(rereads: Rereads, live: LiveFeedStatus): boolean {
+  return rereads.page === "chain_invalid" || rereads.request === "chain_invalid" || live === "unhealthy";
+}
+
 /** What the reader had on the page when they chose Release. */
 interface ReleaseReading {
   title: string | null;
@@ -896,7 +957,10 @@ export function PRDetailPage({
   const { names, refreshNames } = usePeopleNames(client);
   const [releaseBusy, setReleaseBusy] = useState(false);
   const [releaseError, setReleaseError] = useState<StartError | null>(null);
-  const [changed, setChanged] = useState(false);
+  const [changed, setChangedState] = useState(false);
+  const changedRef = useRef(false);
+  /** Raised to connect the live feed again after it ended on a failed event log. */
+  const [feedAttempt, setFeedAttempt] = useState(0);
   /** Set while the key confirmation is open. */
   const [reading, setReading] = useState<ReleaseReading | null>(null);
   const [rereads, setRereadsState] = useState<Rereads>({ page: "ok", request: "ok" });
@@ -911,6 +975,7 @@ export function PRDetailPage({
   const runRef = useRef<ReleaseRun | null>(null);
   const panelRef = useRef<HTMLElement>(null);
   const startButtonRef = useRef<HTMLButtonElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const viewRef = useRef<PRDetailView>(view);
   const knownRef = useRef<Known>(nothingKnown(personId));
   /** While a load runs: what is known if every read in it works. */
@@ -924,6 +989,11 @@ export function PRDetailPage({
   const show = useCallback((next: PRDetailView) => {
     viewRef.current = next;
     setView(next);
+  }, []);
+
+  const setChanged = useCallback((next: boolean) => {
+    changedRef.current = next;
+    setChangedState(next);
   }, []);
 
   const setResult = useCallback((next: ReleaseLine | null) => {
@@ -946,7 +1016,7 @@ export function PRDetailPage({
     [],
   );
 
-  /** Hands the panel a line, unless what is known already contradicts it. */
+  /** Hands the box a line, unless what is known already contradicts it. */
   const carry = useCallback(
     (line: ReleaseLine) => {
       if (viewRef.current.kind !== "loaded" || !lineEnds(line, knownRef.current, "older")) {
@@ -958,7 +1028,7 @@ export function PRDetailPage({
     [setResult],
   );
 
-  /** Shows what is known now, and ends the panel's line when that contradicts it. */
+  /** Shows what is known now, and ends the box's line when that contradicts it. */
   const settle = useCallback(
     (next: Known, read: "older" | "live" | "refresh") => {
       knownRef.current = next;
@@ -1106,7 +1176,7 @@ export function PRDetailPage({
   const { gate, request, reset, latest } = signing;
 
   /**
-   * Closes the confirmation, whatever it was doing. The panel then says the last
+   * Closes the confirmation, whatever it was doing. The box then says the last
    * thing it knew, and the page is read again.
    */
   const closeConfirmation = useCallback(() => {
@@ -1132,7 +1202,7 @@ export function PRDetailPage({
       // Ending it has started a reread.
       return ended === "sent"
         ? line("sent", "Your signature was sent. Waiting for the gate's answer.")
-        : line("notice", "Nothing was signed.");
+        : line("cancelled", "Nothing was signed.");
     }
     const block = releaseBlock(request, { changed, known: knownRef.current });
     if (ended === "unconfirmed") {
@@ -1140,7 +1210,7 @@ export function PRDetailPage({
     } else if (block?.panel && block.panel !== "failure") {
       line(block.panel, block.panel === "stale" ? `${block.text} ${SEE_CHANGES}` : block.text);
     } else if (block?.panel !== null && failure) {
-      line("failed", failure.message);
+      line(failure.kind === "cancelled" ? failure.kind : "failed", failure.message);
     }
     if (rereadsRef.current.page === "failed") {
       listen()({ kind: "doubt" });
@@ -1157,6 +1227,8 @@ export function PRDetailPage({
     },
     [],
   );
+
+  const liveRef = useRef<LiveFeedStatus>("connecting");
 
   /** Loads the whole page; true when it is on screen. */
   const load = useCallback(async (): Promise<boolean> => {
@@ -1204,6 +1276,9 @@ export function PRDetailPage({
       if (side === "ok") {
         // Every read of the page checks the event log, and there is no request.
         noteReread("request", "shown");
+        if (liveRef.current === "unhealthy") {
+          setFeedAttempt((attempt) => attempt + 1);
+        }
       }
       show({
         kind: "loaded",
@@ -1250,7 +1325,25 @@ export function PRDetailPage({
       "signer.settled",
     ],
     onRefresh: () => gate.refresh(),
+    attempt: feedAttempt,
   });
+  liveRef.current = liveStatus;
+
+  /** What a click finds, which may be newer than what was last drawn. */
+  const viewNow = (): BoxView => ({
+    line: resultRef.current,
+    changed: changedRef.current,
+    badLog: logFailed(rereadsRef.current, liveRef.current),
+  });
+
+  /** The box and its button go while the page loads, so the reader is taken to the title. */
+  const loadFromBox = async (): Promise<boolean> => {
+    const loaded = await load();
+    if (!document.activeElement || document.activeElement === document.body) {
+      titleRef.current?.focus();
+    }
+    return loaded;
+  };
 
   const openConfirmation = (next: ReleaseRequest, missed: boolean, take: (answer: Answer) => void) => {
     const current = viewRef.current;
@@ -1284,9 +1377,8 @@ export function PRDetailPage({
     if (current.kind !== "loaded" || !current.detail.decision || startRef.current) {
       return;
     }
-    const signed = resultRef.current?.state;
-    const opens = releasePanelState(knownRef.current).button?.opens;
-    if (!opens || (resultRef.current && insteadOfState(resultRef.current))) {
+    const opens = decisionBox(knownRef.current, viewNow()).button?.does;
+    if (!opens || opens === "reload") {
       return;
     }
     const { decision_id: decision } = current.detail.decision;
@@ -1295,9 +1387,7 @@ export function PRDetailPage({
     startRef.current = start;
     setReleaseBusy(true);
     setReleaseError(null);
-    if (signed !== "unconfirmed") {
-      setResult(null);
-    }
+    setResult(null);
     try {
       const next = await startReleaseRequest(decision, { client });
       if (startRef.current !== start) {
@@ -1320,7 +1410,7 @@ export function PRDetailPage({
       if (error instanceof FlowError && error.status === 409) {
         take({ kind: "start refused", decision });
         // A failed reload replaces the page with its own error.
-        if (await load()) {
+        if (await loadFromBox()) {
           setReleaseError({ refused: true, text: message });
         }
       } else {
@@ -1404,9 +1494,6 @@ export function PRDetailPage({
     return [...new Set([...reading.warnings, ...now])];
   }, [reading, request, view, showAll]);
   const lastReads = [rereads.page, rereads.request];
-  // A failed live feed says the same next to Refresh.
-  const badLog = lastReads.includes("chain_invalid") && liveStatus !== "unhealthy";
-  const lostAnswer = result?.state === "unconfirmed" ? result.text : null;
   const failed = releaseError
     ? startErrorText(releaseError, knownRef.current)
     : (result?.state === "failed" ? result.text : null);
@@ -1416,9 +1503,10 @@ export function PRDetailPage({
       <PRDetailScreen
         view={view.kind === "loaded" ? { ...view, names } : view}
         releaseBusy={releaseBusy}
-        releaseError={[badLog && LIVE_UNHEALTHY_MESSAGE, lostAnswer, failed].filter(Boolean).join(" ") || null}
-        releaseNotice={result?.state === "notice" ? result.text : null}
-        releaseSigned={result && insteadOfState(result) ? result : null}
+        releaseError={failed}
+        releaseLine={result}
+        badLog={logFailed(rereads, liveStatus)}
+        titleRef={titleRef}
         releasePanelRef={panelRef}
         releaseButtonRef={startButtonRef}
         changed={changed}
@@ -1427,6 +1515,7 @@ export function PRDetailPage({
         onShowAll={() => setShowAll(true)}
         onStartRelease={() => void onStartRelease()}
         onRefresh={() => void load()}
+        onReload={() => void loadFromBox()}
         liveSlot={<LiveStatus status={liveStatus} />}
       />
       {request && reading && view.kind === "loaded" ? (

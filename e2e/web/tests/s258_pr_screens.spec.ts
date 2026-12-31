@@ -180,8 +180,11 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
         loaded: page.getByTestId("pr-detail"),
       });
       await expect(page.locator("#pr-detail-title")).toContainText("Workflow edit one");
-      await expect(page.getByTestId("pr-summary")).toContainText(
-        "It edits a workflow. Needs 1 person to release it.",
+      await expect(page.getByTestId("pr-summary")).toHaveText(
+        /^Held: it edits a workflow\s*Workflow files can run code with your secrets, so your rules ask a person\.$/,
+      );
+      await expect(page.getByTestId("release-panel")).toContainText(
+        "One person needs to release it. You can.",
       );
       await expect(page.getByTestId("pr-diff")).toContainText("Showing 2,000 of");
       await expect(page.getByTestId("pr-diff")).toContainText("Show all");
@@ -411,14 +414,14 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
       try {
         await page.goto(origin + "/prs/local/app/2", { waitUntil: "domcontentloaded" });
         await expect(page.getByTestId("pr-detail")).toBeVisible({ timeout: 15_000 });
-        await expect(page.getByTestId("pr-summary")).toContainText("It edits a workflow.");
+        await expect(page.getByTestId("pr-summary")).toHaveText("Held");
         const sections = [
           "#pr-detail-title",
           '[data-testid="pr-summary"]',
           '[data-testid="release-panel"]',
           '[data-testid="pr-held-reasons"]',
-          'section[aria-labelledby="pr-description-title"]',
           'section[aria-labelledby="pr-diff-title"]',
+          'section[aria-labelledby="pr-description-title"]',
           '[data-testid="pr-passing-checks"]',
           'section[aria-labelledby="pr-history-title"]',
           '[data-testid="pr-technical-details"]',
@@ -430,7 +433,8 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
           ).toBe(true);
         }
         const held = page.getByTestId("pr-held-reasons");
-        await expect(held).toContainText("Why it's held");
+        // Two checks object, and the page can't know whether one of them is advisory.
+        await expect(held).toContainText("What the checks found");
         await expect(held).toContainText("AI check");
         await expect(held).toContainText("Rule check");
         await expect(held).toContainText("Model found a risky line");

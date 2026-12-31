@@ -144,6 +144,7 @@ every spec passed by a runner is in the matrix.
 | `s52_2_virtual_authenticator` (S-52-2) | runs | out | out | runs | CDP WebAuthn virtual authenticator |
 | `s357_lost_code` (S-357-1), `s357_lost_invite` (S-357-4) | runs | out | out | runs | setup/invite flows enroll through the CDP virtual authenticator (`newHuman`) |
 | `s364_dialog` (S-364-6) | runs | runs | runs | runs | mocked API; the key prompt is a stand-in that only counts and waits, so nothing is signed |
+| `s365_page` (S-365-5) | runs | out | out | runs | mocked API and no key prompt |
 | `s386_denied` (S-386-9) | runs | out | out | runs | mocked API and no key prompt; the dialog's focus rules are already checked in every browser by `s364_dialog` |
 | all other S-60/S-125/S-195/S-201/S-258/S-259/S-260/S-276/S-277/S-304/S-305/S-307/S-363/S-364 specs, `s386_deny` (S-386-11) and `s438_reject` (S-377-1) | runs | out | out | runs | passkey sign-in, approval or release through the CDP virtual authenticator |
 
@@ -211,11 +212,11 @@ of daily work.
    as fact while the read behind it failed or hasn't answered; a new screen adds
    a row with its path, its good answers, the sentences that need each read and
    what may stay on the page without it.
-   They also take the release panel and the key confirmation of the pull request
-   page through fixed sequences of random steps (`web/src/testing/releaseWalk.tsx`),
+   They also take the state banner, the decision box and the key confirmation of the
+   pull request page through fixed sequences of random steps (`web/src/testing/releaseWalk.tsx`),
    with answers that come late, old or not at all. `web/src/testing/releaseLines.ts`
    has a row for each sentence with the newer answers that make it false. They fail
-   when either of the two says something that its row calls false, or shows a
+   when one of the three says something that its row calls false, or shows a
    sentence without a row; a new sentence adds one. The rows are written by hand, so
    an answer that a row doesn't look at isn't noticed. `MC_WALK_SEEDS=1000-3999` adds
    those seeds to the fixed ones for a longer run by hand. The rest of the page

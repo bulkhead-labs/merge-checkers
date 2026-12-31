@@ -11,8 +11,8 @@ import { overruledIds, type DenyState } from "./denywords";
  * one had arrived. Where neither helps, the answer that offers less wins, until a later
  * answer settles it.
  *
- * `learn` is the only way in. The release panel, the key confirmation, the sentence at
- * the top, the badge and the deny cards all read what it keeps, so they can't disagree.
+ * `learn` is the only way in. The state banner, the decision box, the key confirmation,
+ * the badge and the deny cards all read what it keeps, so they can't disagree.
  * It only decides what is offered: the gate decides what counts.
  */
 export interface Known {
@@ -34,7 +34,11 @@ export interface Known {
   readonly requests: Readonly<Record<string, RequestFacts>>;
 }
 
-export type DenyItem = DenyView["items"][number];
+/** `head_sha` is missing until a DenyView names the deny: a request only lists it. */
+export type DenyItem = Omit<DenyView["items"][number], "head_sha"> & { head_sha?: string };
+
+/** What a DenyView says, by all that the page knows. */
+export type KnownDenies = Omit<DenyView, "items"> & { items: DenyItem[] };
 
 interface DecisionFacts {
   /** Every deny that any answer named, by id. */
@@ -232,6 +236,7 @@ function withDenies(facts: DecisionFacts, items: readonly DenyItem[]): DecisionF
   const denies = new Map(facts.denies.map((deny) => [deny.deny_id, deny]));
   for (const item of items) {
     denies.set(item.deny_id, {
+      ...denies.get(item.deny_id),
       ...item,
       overruled: item.overruled || (denies.get(item.deny_id)?.overruled ?? false),
     });
@@ -539,9 +544,8 @@ function allDenies(known: Known): DenyItem[] {
     ...(known.detail?.denies.items ?? []),
     ...factsOf(known, known.newer).denies,
   ]) {
-    if (!byId.has(item.deny_id)) {
-      byId.set(item.deny_id, item);
-    }
+    const seen = byId.get(item.deny_id);
+    byId.set(item.deny_id, seen ? { ...seen, head_sha: seen.head_sha ?? item.head_sha } : item);
   }
   return [...byId.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
@@ -560,13 +564,13 @@ export function isDenied(known: Known): boolean {
 }
 
 /** Whether the decision on screen is the pull request's current one: a change can be taken back since getPR. */
-function isCurrent(known: Known): boolean {
+export function isCurrent(known: Known): boolean {
   const { current } = shown(known);
   return known.detail?.current === true || (current !== null && current >= known.detailAt);
 }
 
 /** The denies to show on the pull request page, and how many people made them. */
-export function pageDenies(known: Known): DenyView {
+export function pageDenies(known: Known): KnownDenies {
   const items = allDenies(known);
   const { view, released } = shown(known);
   const own = decisionDenyState(known);

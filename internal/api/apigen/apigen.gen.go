@@ -1265,6 +1265,10 @@ type DenyItem struct {
 	At     time.Time `json:"at"`
 	DenyId string    `json:"deny_id"`
 
+	// HeadSha The PR's latest commit when the deny was made, from the signed
+	// action. The deny covers the PR's later commits too.
+	HeadSha string `json:"head_sha"`
+
 	// Overruled Whether a counted release lists this deny.
 	Overruled bool   `json:"overruled"`
 	PersonId  string `json:"person_id"`

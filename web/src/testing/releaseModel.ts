@@ -36,6 +36,8 @@ interface Deny {
   id: string;
   person: string;
   at: string;
+  /** The commit that it was made on, as its decision's number. */
+  n: number;
 }
 
 /** What is true at the gate. `time` counts every change, to say how new an answer is. */
@@ -150,7 +152,7 @@ export class GateModel {
 
   deny(person: string): void {
     const id = hex(this.denies.length + 0xd000);
-    this.denies.push({ id, person, at: new Date().toISOString() });
+    this.denies.push({ id, person, at: new Date().toISOString(), n: this.moved ? this.n + 1 : this.n });
   }
 
   decide(checks: "held" | "passed" | "running"): void {
@@ -185,6 +187,7 @@ export class GateModel {
       items: this.denies.map((deny) => ({
         deny_id: deny.id,
         pr: 7,
+        head_sha: hex(deny.n, 40),
         person_id: deny.person,
         reason: DENY_REASON,
         at: deny.at,
@@ -211,6 +214,21 @@ export class GateModel {
     }));
   }
 
+  /**
+   * What the checks said. Every second decision that passes has an advisory check that
+   * objected: that never holds it, so it isn't a reason to say that every check passed.
+   */
+  private verdicts(): NonNullable<PRDetail["decision"]>["verdicts"] {
+    const said = (check: string, kind: "pass" | "deny") => ({ check, kind, at: 1, seq: 3, run: null });
+    return !this.decided
+      ? []
+      : [said("first-check", this.n % 2 === 0 ? "pass" : "deny"), said("ci-workflow-edits", this.approved ? "pass" : "deny")];
+  }
+
+  private allPass(): boolean {
+    return this.verdicts().every(({ kind }) => kind === "pass");
+  }
+
   detail(): PRDetail {
     return {
       ...DETAIL,
@@ -224,6 +242,8 @@ export class GateModel {
         decision_id: hex(this.n),
         head_sha: hex(this.n, 40),
         input_hash: hex(this.n),
+        verdicts: this.verdicts(),
+        reasons: this.decided ? [{ code: this.approved ? "pass_threshold" : "deny_threshold" }] : null,
         status: !this.decided ? "deciding" : this.approved ? "approved" : "held",
         recorded_seq: this.decided ? 15 : null,
         complete: this.decided,
@@ -258,6 +278,7 @@ export class GateModel {
       release: {
         ...EXPLAIN.release,
         allowed: this.releasable(),
+        required_approvals: this.signersNeeded,
         // Only a decision that can be released names its open request.
         ...(this.releasable() && this.open() ? { approve_url: `/release-requests/${this.open()!.id}` } : {}),
       },
@@ -307,39 +328,130 @@ export class GateModel {
     };
   }
 
-  /**
-   * All that the panel says after a Refresh in which every read worked, one block a
-   * line. It is written out here and never asks the page's own releasePanelState.
-   */
-  panelAfterRefresh(): string {
+  /** A deny stops the latest commit, and no release overrules it. */
+  private denied(): boolean {
+    return this.stopped() && (this.moved || !this.released());
+  }
+
+  /** The release that let it through, when it needed one. */
+  private showsRelease(): Request | null {
     const released = this.released();
-    const stops = this.stopped() && (this.moved || !released);
-    const many = this.denies.length > 1;
-    const panel = (text: string, button?: string) => {
-      const denied = stops ? `Denied by ${many ? `${this.denies.length} people` : "a person"}. ` : "";
-      const overrules = stops && button ? `Releasing it overrules ${many ? "the denies" : "the deny"}. ` : "";
-      return ["Release", denied + overrules + text, ...(button ? [button] : [])].join("\n");
-    };
-    if (!stops && released && (this.stopped() || (this.recordedPass && !this.approved))) {
-      const text = this.stopped() ? "Released for this commit, overruling a deny." : "Released for this commit.";
-      const mine = released.signers.every((person) => person === PERSON_ID);
-      const by = mine ? this.releasedSummary(released, () => "alice") : "Released with a key.";
-      return `${panel(this.settled ? text : `${text} GitHub hasn't been updated yet.`)}\n${by}`;
+    const needed = this.stopped() || (this.recordedPass && !this.approved);
+    return released && needed && !this.denied() ? released : null;
+  }
+
+  /**
+   * All that the decision box says after a Refresh in which every read worked, one block
+   * a line. It is written out here and never asks the page's own decisionBox.
+   */
+  boxAfterRefresh(): string {
+    const denied = this.denied();
+    const lines = (...all: Array<string | false>) => all.filter(Boolean).join("\n");
+    const waits = denied && "It can't be released until its checks finish.";
+    if (this.moved) {
+      return lines(
+        denied ? "Denied" : "A newer version is waiting",
+        "There's a newer commit, base or set of rules. Wait for the new checks.",
+        waits,
+      );
     }
-    if (!stops && this.approved) {
-      return panel("Passed its checks. Nothing to release.");
+    const released = this.showsRelease();
+    if (released) {
+      const mine = released.signers.every((person) => person === PERSON_ID);
+      const at = new Date(released.created * 1000).toISOString().slice(0, 16).replace("T", " ");
+      return lines(
+        "Released",
+        mine ? `Signed by alice at ${at} UTC.` : "Signed with a key.",
+        !this.settled && "GitHub hasn't been updated yet.",
+      );
+    }
+    if (!denied && this.approved) {
+      return lines("Passed", "The gate lets it merge.");
     }
     if (!this.decided) {
-      return panel(stops ? "It can't be released until its checks finish." : "Checks are still running.");
+      return lines(denied ? "Denied" : "Checking now", "Usually takes a minute. There's nothing to decide yet.", waits);
+    }
+    if (this.viewer() === "already_signed") {
+      return lines(
+        "1 of 2 people released this",
+        "You've signed. One more person on the release list has to.",
+        "Open the request",
+      );
+    }
+    const both = this.signersNeeded === 2;
+    const key = "You'll need your release key.";
+    if (!denied) {
+      const needs = both
+        ? "2 people need to release it. You can be one of them."
+        : "One person needs to release it. You can.";
+      return lines("Your decision", needs, "Release", key);
+    }
+    if (this.denies.every((deny) => deny.n !== this.n)) {
+      return lines(
+        "Denied before, so a person decides",
+        ...this.denies.map(({ person }) => `${nameOf(person)} denied an earlier version: “${DENY_REASON}”`),
+        this.allPass() ? "Every check passes on this one." : "Not every check passes on this one.",
+        both && "It takes 2 people to release it.",
+        "Overrule and release",
+        key,
+      );
+    }
+    const what = this.denies.length > 1 ? "the denies" : "the deny";
+    return lines(
+      "Denied",
+      both
+        ? `It takes 2 people to overrule ${what} and release it. You can be one of them.`
+        : `You can overrule ${what} and release it.`,
+      "Overrule and release",
+      key,
+    );
+  }
+
+  /** The same for the banners at the top, which never say who can release it. */
+  bannerAfterRefresh(): string {
+    const released = this.showsRelease();
+    const lines: string[] = [];
+    if (this.denied()) {
+      const github = this.settled && !this.moved ? " GitHub hasn't been updated yet, so it may still show as passed." : "";
+      lines.push(
+        this.denies.length === 1 ? `Denied by ${nameOf(this.denies[0]!.person)}` : `Denied by ${this.denies.length} people`,
+        ...this.denies.map(() => `“${DENY_REASON}”`),
+        `The gate won't let it merge. After a new push it is checked again, and still needs a person to release it.${github}`,
+      );
+      return lines.join("\n");
     }
     if (this.moved) {
-      return panel("There's a newer commit, base or policy. Wait for the new checks.");
+      lines.push("A newer version is waiting");
+    } else if (released) {
+      const mine = released.signers.every((person) => person === PERSON_ID);
+      const over = this.stopped() ? "This overruled the earlier deny. " : "";
+      lines.push(
+        mine ? "Released by alice" : "Released",
+        `${over}The gate lets it merge into main. A new push is checked again.`,
+      );
+    } else {
+      lines.push(this.approved ? "Passed" : this.decided ? "Held" : "Checking now");
     }
-    return this.viewer() === "already_signed"
-      ? panel("You've signed. Waiting for someone else.", "Open the request")
-      : panel("You can release it.", "Review and release");
+    // On a newer commit the release doesn't count, and every deny does.
+    const open = this.denies.filter((deny) => this.moved || !released?.lists.includes(deny.id));
+    if (open.length === 1 && this.deniesNeeded === 2) {
+      const until = this.moved || !this.decided
+        ? ""
+        : this.approved || released
+          ? " Until then the gate still lets it merge."
+          : " Until then it stays held.";
+      lines.push(
+        "1 of 2 denies",
+        `${nameOf(open[0]!.person)} denied this: “${DENY_REASON}”`,
+        `One more person has to deny it.${until}`,
+      );
+    }
+    return lines.join("\n");
   }
 }
+
+/** The page knows no name but the reader's. */
+const nameOf = (person: string): string => `Unknown person (${person.slice(0, 8)}…)`;
 
 /** When an answer was true (`asOf`), asked for and read, in GateModel's `time`. */
 interface Read {
@@ -358,6 +470,8 @@ export interface PRFact extends Read {
   current: boolean;
   decided: boolean;
   approved: boolean;
+  /** Every check passed. */
+  allPass: boolean;
   released: boolean;
   overruled: boolean;
   settled: boolean;
@@ -366,6 +480,10 @@ export interface PRFact extends Read {
   /** A deny stops the decision, or the newest commit. */
   stopped: boolean;
   denies: string[];
+  /** Those of them that a release overrules. */
+  overrules: string[];
+  /** The decision on whose commit each deny was made. */
+  madeOn: Record<string, number>;
 }
 
 /** One explainHold answer that the page used. */
@@ -375,6 +493,10 @@ export interface HintFact extends Read {
   denied: boolean;
   overruled: boolean;
   denies: string[];
+  overrules: string[];
+  madeOn: Record<string, number>;
+  /** How many people have to sign a release. */
+  needed: number;
   summary: string;
   /** A release or the checks let it pass, recorded or not. */
   passes: boolean;
@@ -423,6 +545,11 @@ export interface Refusal extends Read {
 export type When = Omit<Read, "n">;
 
 const denyIds = (view: DenyView) => view.items.map((deny) => deny.deny_id);
+const overruledIn = (view: DenyView) => denyIds({ ...view, items: view.items.filter((deny) => deny.overruled) });
+const madeOn = (...views: DenyView[]) =>
+  Object.fromEntries(views.flatMap(({ items }) => items.map((deny) => [deny.deny_id, decisionNumber(deny.head_sha)])));
+/** Who made a deny: the first is always by bob and the second by carol. */
+export const personOf = (id: string): string => ((parseInt(id, 16) - 1) % 2 === 0 ? BOB : CAROL);
 
 export function prFact(detail: PRDetail, when: When): PRFact {
   const decision = detail.decision!;
@@ -435,12 +562,15 @@ export function prFact(detail: PRDetail, when: When): PRFact {
     current: detail.current,
     decided: decision.recorded_seq !== null,
     approved: decision.status === "approved",
+    allPass: decision.verdicts.length > 0 && decision.verdicts.every(({ kind }) => kind === "pass"),
     released: overruled || (!denied && decision.status === "held" && decision.passes === true),
     overruled,
     settled: decision.settlement !== null,
     denied,
     stopped: denied || detail.denies.state === "stops",
     denies: [...new Set([...denyIds(detail.denies), ...denyIds(decision.denies)])],
+    overrules: overruledIn(decision.denies),
+    madeOn: madeOn(detail.denies, decision.denies),
   };
 }
 
@@ -455,6 +585,9 @@ export function hintFact(explain: ExplainHold, when: When, reason = false): Hint
     denied: explain.denies.state === "stops",
     overruled,
     denies: denyIds(explain.denies),
+    overrules: overruledIn(explain.denies),
+    madeOn: madeOn(explain.denies),
+    needed: explain.release.required_approvals,
     summary: explain.summary,
     passes: explain.passes,
     released: overruled || (explain.passes && explain.summary.startsWith("Released")),

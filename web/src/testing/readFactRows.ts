@@ -28,7 +28,7 @@ export const ROWS_NOW = Date.UTC(2026, 11, 28, 12);
 
 export const BOB = "per_" + "b".repeat(32);
 export const DECISION = "d".repeat(64);
-const HEAD = "1".repeat(40);
+export const HEAD = "1".repeat(40);
 const BASE = "2".repeat(40);
 const BASE_POLICY = "a".repeat(64);
 const PROPOSAL = "prp_" + "c".repeat(32);
@@ -281,7 +281,7 @@ export const DENIED: DenyView = {
   state: "stops",
   needed: 1,
   people: 1,
-  items: [{ ...DENY, overruled: false }],
+  items: [{ ...DENY, head_sha: HEAD, overruled: false }],
 };
 const DENIED_PR: PRSummary = { ...HELD_PR, decision: { ...HELD_PR.decision, deny_state: "stops" } };
 const DENIED_DETAIL: PRDetail = {
@@ -373,7 +373,7 @@ const CLOSED_NOTE =
 const NO_HOLDS = "Nothing needs a release.";
 const NO_PRS = "No pull requests with a decision yet.";
 
-const PR_EMPTY = ["No check objected.", "No checks passed yet.", "No decisions recorded yet."];
+const PR_EMPTY = ["No check objected.", "No checks passed yet.", "History (0)"];
 const NO_DIFF = "The diff was unavailable when this input was recorded.";
 
 const HELD_URL = "/prs?status=needs_release&limit=100";
@@ -453,6 +453,10 @@ const DENIED_PAGE = [`${UNNAMED_BOB} denied this at 2026-12-27 09:30 UTC`, "It l
 /** The same deny in the key confirmation, from the request it opened with. */
 const OVERRULED = `${UNNAMED_BOB} denied it at 2026-12-27 09:30 UTC: “It logs the token.”`;
 
+/** What the decision box says, and offers, once explainHold has answered. */
+const MAY_RELEASE = "One person needs to release it. You can.";
+const MAY_OVERRULE = "You can overrule the deny and release it.";
+
 /** The pull request page's reads; `dialog` is what stands on it from its own request. */
 const prReads = (dialog: string[], detail = DETAIL): Record<string, ReadFacts> => ({
   "/prs/acme/app/7": {
@@ -465,28 +469,42 @@ const prReads = (dialog: string[], detail = DETAIL): Record<string, ReadFacts> =
   },
   "/prs/acme/app/7/explain": {
     answer: { ...EXPLAIN, denies: detail.denies },
-    needs: [CAN_RELEASE],
+    needs: [detail === DETAIL ? MAY_RELEASE : MAY_OVERRULE],
     // The page waits for this read, then shows everything else without it.
     stands: [
       ...PR_EMPTY,
       NO_DIFF,
       "Add workflow",
       "app #7",
-      ...(detail === DETAIL ? ["held"] : ["denied", ...DENIED_PAGE]),
-      "Release",
-      "Why it's held",
+      ...(detail === DETAIL
+        ? ["held", "Held", "What the checks found"]
+        : [
+            "denied",
+            ...DENIED_PAGE,
+            `Denied by ${UNNAMED_BOB}`,
+            "The gate won't let it merge. After a new push it is checked again, and still needs a person to release it.",
+            "What held it",
+          ]),
+      // Someone may still try, whoever can: the gate decides.
+      "You'll need your release key.",
+      "What changed",
+      "Commit 1111111",
       "Author's description",
       "Author's description (untrusted)",
-      "Diff",
-      "Commit 1111111",
-      "Passing checks",
+      "Passed checks",
       "History",
       TECHNICAL,
       ...dialog,
     ],
   },
   "/people": names,
-  "/events": feed,
+  "/events": {
+    ...feed,
+    refresh: {
+      none: "the feed retries by itself; Refresh reads the page's own data",
+      after: "500 chain_invalid",
+    },
+  },
 });
 
 export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
@@ -733,7 +751,7 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
       { name: "held", reads: prReads([]) },
       {
         name: "release confirmation open",
-        opens: { button: "Review and release", answer: RELEASE_REQUEST },
+        opens: { button: "Release", answer: RELEASE_REQUEST },
         reads: prReads([
           "Release “Add workflow”?",
           "You're letting acme/app #7 merge into main.",
@@ -743,7 +761,7 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
       {
         name: "confirmation, one of two has signed",
         opens: {
-          button: "Review and release",
+          button: "Release",
           answer: {
             ...RELEASE_REQUEST,
             approvals: [{ person_id: BOB, credential_id: "K", signed_at: "2026-12-28T11:00:00Z", seq: 9 }],
@@ -760,11 +778,12 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
       { name: "denied", reads: prReads([], DENIED_DETAIL) },
       {
         name: "denied, release confirmation open",
-        opens: { button: "Review and release", answer: OVERRULING },
+        opens: { button: "Overrule and release", answer: OVERRULING },
         reads: prReads(
           [
             "Release “Add workflow” and overrule the deny?",
             "You're letting acme/app #7 merge into main. This overrules 1 deny.",
+            "Both decisions stay in the activity log.",
             ...CONFIRMED,
           ],
           DENIED_DETAIL,

@@ -17,19 +17,18 @@ export function overruledIds(action: ReleaseAction): string[] {
   return action.overrules ? action.overrules.split(",") : [];
 }
 
-/** "Denied by a person." or "Denied by 2 people." */
-export function deniedBy(view: DenyView): string {
-  return `Denied by ${view.people > 1 ? `${view.people} people` : "a person"}.`;
-}
-
-/** "the deny" or "the denies", for a release that overrules them all. */
-export function theDenies(view: DenyView): string {
-  return view.items.length > 1 ? "the denies" : "the deny";
-}
-
 /** "1 deny" or "2 denies". */
 export function denyCount(count: number): string {
   return `${count} ${count === 1 ? "deny" : "denies"}`;
 }
 
 export const REASON_HIDDEN = "The reason for a deny has hidden or direction-changing characters.";
+
+/**
+ * Who signed a release and when the last one did, from the summary of explainHold; null
+ * when it isn't about a release. An explanation from before the release describes the hold.
+ */
+export function releaseSigners(summary: string | null | undefined): { ids: string[]; at: string } | null {
+  const [, who, at] = /^Released: .* \(by (per_[0-9a-f]{32}(?:, per_[0-9a-f]{32})*) at ([^ ()]+)\)\.$/.exec(summary ?? "") ?? [];
+  return who && at ? { ids: who.split(", "), at } : null;
+}

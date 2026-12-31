@@ -1295,9 +1295,10 @@ paths.
   complete}|null, input: {input_hash, readable, reasons}|null, current: bool,
   decision: Decision|null, denies: DenyView, history: [DecisionSummary],
   history_truncated: bool}`.
-- `DenyView = {state, needed, people, items:[{deny_id, pr, person_id, reason, at,
-  overruled}]}`: the verified denies on a commit, oldest first, from every PR
-  that has pointed at it. `state` is as `deny_state`, `people` counts distinct
+- `DenyView = {state, needed, people, items:[{deny_id, pr, head_sha, person_id,
+  reason, at, overruled}]}`: the verified denies on a commit, oldest first, from
+  every PR that has pointed at it. `head_sha` is the commit that the deny was
+  signed for. `state` is as `deny_state`, `people` counts distinct
   people and `needed` is how many it takes (0 without denies). `reason` is
   **untrusted text**. The top-level `denies` is for the latest snapshot's commit,
   also when the gate has no decision for it yet; the one in `decision` is for

@@ -222,8 +222,9 @@ something inside needs attention. On the signing pages the exact signed fields,
 the signed text, the digest and the warnings are outside it. The key
 confirmation has its own closed section, "Exactly what your key signs"; its
 warnings are always outside it. On PR detail Technical details
-also holds things that are shown nowhere else: the recorded error and raw output
-of each check run, and a note on output that may be from another decision.
+also holds the raw output of each check run, which is shown nowhere else. A run's
+recorded error, and the note on output that may be from another decision, are on the
+page as well.
 Activity log has no such section: event numbers are in view and each row has its
 own closed Raw JSON. The read-facts check (below) can't see text
 in a closed section, so a value that shows a read answered needs a visible
@@ -402,14 +403,48 @@ claim too.
 
 **Pull request page** (`/prs/{owner}/{repo}/{number}`)
 
-- Order in the page: title, badge and one sentence; the release panel; Why it's
-  held; the author's description (closed, labelled untrusted); Diff; Passing
-  checks; History; Technical details (closed).
-- The sentence gives the cause and how many people are needed, for example "It
-  edits a workflow. Needs 1 person to release it."
-- Why it's held has one card per check that didn't pass, tagged Rule check or
-  AI check (Check when it has no run), with each finding's path, message and place in the diff. Passing
-  checks lists their findings the same way.
+- Order in the page: title and badge; the state banner; the decision box; What held
+  it; What changed (the diff); the author's description (closed, labelled
+  untrusted); passed checks and History (closed, with their counts); Technical
+  details (closed).
+- What held it has one card per deny and per check that didn't pass, tagged Rule check or
+  AI check (Check when it has no run), with each finding's path, message and place in the diff.
+  It has that name only when all that is in it holds the pull request, or stops it. Else
+  it is "What the checks found", or "What people and checks said" with a deny in it. With
+  no card it says "No check objected.", or "No check has objected so far." before the
+  checks have finished. Passed checks list their findings the same way.
+- **What a check's result means** (`internal/engine/decide.go`). The status `approved`
+  means that the required checks that passed have enough weight. It doesn't mean that every
+  check passed: an advisory check can object or be unsure, and so can a required one whose
+  weight is under the threshold. The page isn't told which checks are advisory or what they
+  weigh, so it never takes a check that didn't pass for the cause. `holdingChecks`
+  (`lib/prwords.ts`) names what holds a decision, from the engine's reasons:
+
+  | Reason | What holds it, as far as the page knows |
+  | --- | --- |
+  | `check_error` | Every check that couldn't finish, an advisory one too |
+  | `deny_threshold` | The check that objected, when only one did |
+  | `needs_person` | The check that objected or wasn't sure, when only one did. The required checks of a valid policy can pass it together, so one of them didn't |
+  | any other, or no reason | Nothing it can name |
+- The error that a check's run recorded is on its card, as untrusted text: "It
+  reported: …", cut at 300 characters, with a warning when it has hidden or
+  direction-changing characters. Technical details has all of it.
+- Every warning is outside the closed sections, except the ones about the text of the
+  description itself, which are beside that text and also in the key confirmation.
+
+**State banner** (`PRState`, `pr-summary`)
+
+- It says what happened, never who can release it: "Held: it edits a workflow",
+  "Denied by bob" with the reason, "Released by alice", "Passed", "Checking now".
+  "Held" has a cause, and says why a workflow needs a person, only when the page knows
+  which check holds it (`holdingChecks`), that check finished, and its findings fit in a
+  few words. With two objections it is "Held" alone.
+- Denies that are too few to stop it have a banner of their own beside the first:
+  "1 of 2 denies", who and why, and how many more people it takes. Overruled denies
+  aren't counted, until there is a newer version: a release covers one commit, and a deny
+  covers them all.
+- It quotes three reasons at most. The cards below have all of them.
+- `lib/decisionbox.ts` works out the banner and the box from one state.
 - The decision (`getPR`) and the content (`getPRContent`: title, description,
   diff, findings and output) are separate reads, so either can be older.
   `lib/prcontent.ts` decides what the page may show together. A run's findings
@@ -419,8 +454,8 @@ claim too.
 - Anything that doesn't match is left out, and the page says it isn't loaded,
   for example "The latest findings aren't loaded. Use Refresh." "No
   findings were recorded" and "No recorded input" mean the gate recorded none.
-- Output of a check that has no verdict in the decision is only in Technical
-  details, with a note that it may be from another decision.
+- Output of a check that has no verdict in the decision is in Technical details. A
+  card under What held it says that it is there and may be from another decision.
 - A finding about a line links to it as "Line 12"; one about the whole file
   (line 0) links to the file's header as "Whole file". When there is no marker
   to link to, the card says why: no diff, not in the diff shown,
@@ -437,7 +472,7 @@ claim too.
 
 **What the page knows** (`lib/releasefacts.ts`)
 
-- The sentence, the badge, the release panel, the key confirmation and the deny cards
+- The banner, the badge, the decision box, the key confirmation and the deny cards
   all read one record of what the page has been told (`Known`), so they can't
   disagree. Every answer goes into it by itself (`learn`): `getPR`, `explainHold`
   (also when the `getPR` beside it failed, or when it was read for the reason of a
@@ -463,14 +498,14 @@ claim too.
   however late it is read.
 - A release that isn't on `getPR`'s record shows while that decision is current, or once
   an answer asked for after that `getPR` says that it counts. After a change was taken
-  back the panel offers a release again only when `getPR` says that the decision is
+  back the box offers a release again only when `getPR` says that the decision is
   current, because the rest of the page is from that read too.
 - A request is over for good once it expired, once it misses a known deny and isn't
   complete, once another one was made after it, or once `explainHold` allows a release
   and doesn't name it. Of two requests the newer one is the one that the gate made
   later, that lists more denies, or that is open in an answer asked for after the other
-  one was known. When none of these tells, neither ends: the page offers no key for the
-  one that arrived last until a later answer settles it.
+  one was known. When none of these tells, neither ends, and the page offers a key for
+  neither until a later answer settles it.
 - `superseded` isn't final. The gate works it out at each read from the current policy
   and commit, and the same request is `open` again when a change is taken back. An
   answer asked for since that shows it open ends it. The same goes for a 409 to a
@@ -482,7 +517,7 @@ claim too.
 
 **Denied pull requests** (`lib/denywords.ts`)
 
-- The badge, the sentence, the release panel, History and the decision state in
+- The badge, the banner, the decision box, History and the decision state in
   Technical details look at the denies before `passes`, `status` and the settled
   check. The record and GitHub's check can be older than a deny, so a denied PR
   never reads as passed or released.
@@ -491,63 +526,81 @@ claim too.
 - When only a release request shows that a deny undid the release, no answer names the
   deny yet: "Someone denied this, so the release doesn't count. Use Refresh to read
   the deny."
-- Why it's held starts with one card per deny (`pr-denies`): who, when and the
-  reason. A deny made on another PR with the same commit names that PR. Below the
-  number needed it says "1 of 2 denies so far. It isn't stopped yet."; after a
-  release "Overruled by a release."
-- The sentence and the panel start with "Denied by a person." or "Denied by 2
-  people." and say that a release overrules it. The button is the usual Review
-  and release. `data-deny` on the panel is the state: none, below, stops or
+- What held it starts with one card per deny (`pr-denies`): who, when and the
+  reason. A deny made on another PR with the same commit names that PR. After a release
+  it says "Overruled by a release." Only the banner says how many more it takes.
+- The banner says "Denied by bob" or "Denied by 2 people", the reasons, and that a new
+  push still needs a person. The box is titled "Denied", and its button is
+  "Overrule and release". `data-deny` on the box is the state: none, below, stops or
   overruled.
+- A deny names the commit it was signed for (`head_sha`). When every deny is from an
+  earlier commit of this pull request the box says "Denied before, so a person
+  decides", with who and why. It adds "Every check passes on this one." only when the
+  decision has results and each of them is `pass`, and "Not every check passes on this
+  one." when any isn't, whatever the decision's status.
 - An `explainHold` answer that doesn't know every deny on the page is from before
   it, and is treated as no answer.
 - A reason is untrusted text: a text node in its own `<bdi>`, never a link or
   markup, with a warning when it has hidden or direction-changing characters.
 
-**Release panel** (`release-panel`)
+**Decision box** (`DecisionBox`, `release-panel`)
 
-- It says in words whether the PR can be released, and why not. `data-state`
-  names the first state that matches: changed, none, blocked or stale, released,
-  undone, approved, finished, deciding, stale, invalid, then the `explainHold` viewer hint (can_sign, already_signed,
-  key_waiting, key_type_refused, not_on_release_list, worked_on_pr,
-  authors_unknown) or unknown. "A person with a key can release it." shows only
-  when `explainHold` answered for this decision; otherwise the panel and the
-  summary say "Couldn't check who can release it. Use Refresh."
-- Three states come from an answer that is newer than `getPR`, and have no button:
-  - `changed`, a newer decision: "There's a newer commit, base or policy. Use Refresh
-    to see it."
-  - `blocked`, it needs a release and the gate takes none for this decision now:
-    "There's a newer commit, base or policy, or the gate is checking this one again.
-    Wait for the new result."
-  - `finished`: "The checks have finished. Use Refresh to see the result." The page
-    doesn't have that result yet, so it offers no release. The badge says "Checks
-    finished".
-- The hint never locks signing; the server decides. Review and release opens the
-  key confirmation on this page. Someone who can't sign can still open a request
-  for someone else, except when the authors are unknown; they get its own page,
-  to share.
-- After the reader signed, `data-state` is `recorded`, with what the gate
-  answered, for example "Approval recorded — waiting for 1 more people."; after
-  they closed the confirmation while the signature was on its way it is `sent`:
-  "Your signature was sent. Waiting for the gate's answer."
+- It has a title, a sentence or two, and at most one button. `data-state` is the
+  first state that matches:
+
+| State | Title | Button |
+| --- | --- | --- |
+| `log`: the event log failed its check | Don't release anything | none |
+| `unconfirmed`: a signature without an answer | We can't tell if that went through | Refresh |
+| `sent`, `recorded`, `outdated`: what became of an attempt | Waiting for the gate; Your signature is recorded, or Release recorded; This can't be signed any more | none; Refresh for `outdated` |
+| `changed`: a newer decision than the one the reader was reading | This changed while you were reading | Show the new version |
+| `none` | Not checked yet | none |
+| `blocked`: the gate takes no release for this decision now | This can't be released now | none |
+| `undone`: a deny that no answer names yet | Denied | Refresh |
+| `stale` | A newer version is waiting | none |
+| `released` | Released | none |
+| `approved` | Passed | none |
+| `finished`: `getPR` is from before the checks finished | The checks have finished | Refresh |
+| `deciding` | Checking now | none |
+| `invalid` | This can't be released | none |
+| `already_signed` | 1 of 2 people released this, or You've signed | Open the request |
+| `can_sign` | Your decision; Denied; or Denied before, so a person decides | Release, or Overrule and release |
+| `worked_on_pr` | You can't release your own work | Open a request for someone else |
+| `not_on_release_list` | You can't release yet | Open a request for someone else |
+| `key_waiting` | Your key is still waiting | Open a request for someone else |
+| `key_type_refused` | Your key can't release here | Open a request for someone else |
+| `authors_unknown` | Nobody can release this | none |
+| `unknown`, no answer about who can release it | Couldn't check who can release it | Release, or none right after a refusal |
+
+- While a deny stops it, the states before anyone can decide have the title "Denied".
+- The hint about who can release it never locks signing; the server decides. Release
+  opens the key confirmation on this page. "Open the request" and "Open a request for
+  someone else" open the request's own page, to share.
+- `changed` hides the release button until the reader chose "Show the new version",
+  which reads the page again and moves focus to its title.
+- Beside the state it says what the AI checks couldn't: "The AI review couldn't
+  finish." when an AI check's run ended in an error, and "No AI opinion." when no AI
+  check looked. A check is an AI check when its run names a provider.
 - When the key confirmation closes, or a late answer to a signature arrives, the
-  panel says that newer thing in a line of its own, and the page is read again.
-  What the page knows decides when a line goes:
+  box says that newer thing, and the page is read again. What the page knows decides
+  when such a line goes:
   - At once, also when the page read it before the line: a new decision, the
     release, or the reader's signature (that one doesn't replace a line that says
     enough people signed). A line that says that the reader's signature was recorded
     also goes when that request is over, and any line in the state's place when a deny
     is known that its request doesn't list.
   - The reader has signed, enough people have, or the pull request changed
-    (`recorded` or `stale`): the line takes the place of the page's state and its
+    (`recorded` or `outdated`): the line takes the place of the page's state and its
     button. Any later read of the page ends it. A page that already says that
     nobody can sign this decision now, for example because there is a newer
     commit, base or policy, is never covered by such a line.
-  - The result isn't known ("We couldn't confirm that your signature arrived."),
-    signing failed, or the request expired or would sign something else: the line
-    stands below the page's state. It stays through live updates, and goes with a
-    Refresh or when the reader starts again. A failed start doesn't remove the
-    line about a result that isn't known.
+  - The result isn't known (`unconfirmed`): the line takes the place of the state too,
+    and has only Refresh, so nobody signs twice by mistake. It stays through live
+    updates and goes with a Refresh.
+  - The prompt was cancelled ("Nothing was signed."), signing failed, or the request
+    expired or would sign something else: the line is below the page's state. It
+    stays through live updates, and goes with a Refresh or when the reader starts
+    again.
   - `sent` goes only with the gate's answer, or with what ends every line at once.
   - A read that fails, or that can't say who may sign the same decision (`unknown`),
     ends no line. The gate gives no hint while it records a release.
@@ -558,29 +611,29 @@ claim too.
   decision is no longer releasable; the state was refreshed." only when it was released,
   has a newer decision or can't be released now, and otherwise "The release couldn't
   start. Read what changed, then try again." Until an answer says that a release can
-  start (`release.allowed`, or a deny that stops it), "Couldn't check who can release it" and "A person with a key can release it."
-  have no button.
+  start (`release.allowed`, or a deny that stops it), "Couldn't check who can release
+  it" and "Needs a person" have no button. Focus moves to the page's title when the button
+  that had it is gone.
 - After a failed signature, or when the page's last reread failed as the
-  confirmation closed, the panel doesn't repeat an older "You can release it.". It
-  says "Couldn't check who can release it. Use Refresh." until the page is read
-  again.
-- A failed event log ("Don't release anything until an admin has looked at it.")
-  shows here too, also after the confirmation has closed.
+  confirmation closed, the box doesn't repeat an older "You can.". It says "Couldn't
+  check who can release it" until the page is read again.
+- `log` also shows after the confirmation has closed. A Refresh in which every read
+  worked ends it, and connects live updates again.
 - A released PR says who released it by login, using the summary only when it
-  is for the decision shown and describes a release, or "Released with a key." It adds "GitHub hasn't
+  is for the decision shown and describes a release, or "Signed with a key." It adds "GitHub hasn't
   been updated yet." until the check run is settled as a success.
 - From 1100 px it is a sticky second column. Below that it is a bar fixed to
   the bottom, at most 40vh, with padding so it never covers content or focus. A
   long reason scrolls and the button stays in view.
   The order in the page is the same at every width.
-- `web/src/s419_random_steps.test.tsx` takes this panel and the key confirmation through
-  random steps. It fails when a sentence contradicts what its row in
-  `web/src/testing/releaseLines.ts` says makes it false. The rows are written by hand, so
-  it finds only what they look for. At the end it refreshes the page, and fails when the
+- `web/src/s419_random_steps.test.tsx` takes the banner, this box and the key
+  confirmation through random steps. It fails when a sentence contradicts what its row
+  in `web/src/testing/releaseLines.ts` says makes it false. The rows are written by hand,
+  so it finds only what they look for. At the end it refreshes the page, and fails when the
   gate would take the reader's signature and the key isn't offered. It doesn't notice a
   sentence that is missing, its gate never goes back to a decision once it has made a
   newer one, and its reader can always sign, so the other hints about who can sign don't
-  come up.
+  come up. `web/src/lib/decisionbox.test.ts` has each of those.
 
 **Diff** (`DiffView`, `pr-diff`)
 
@@ -645,7 +698,7 @@ claim too.
 - It also goes away as soon as any read of the page or the hint shows a deny that
   the request doesn't name: "Someone denied this pull request, so this can't be
   signed any more. Close this and read the new deny." After closing, the page
-  shows the deny and Review and release starts a new request. When only the
+  shows the deny and Overrule and release starts a new request. When only the
   request says that it was replaced the reason isn't known, so the dialog says the
   pull request "changed or was denied". When only `explainHold` shows that the
   request is over it says "This request ran out or was replaced, so it can't be signed
@@ -666,8 +719,8 @@ claim too.
 - After the gate has answered with a failure the button says "Checking the latest
   state…" until the reads that follow are done.
 - It can always be closed. Closing during the key prompt ends the prompt and
-  sends nothing. A signature already sent can't be taken back, so the panel says
-  that it was sent, and then the answer as described under Release panel.
+  sends nothing. A signature already sent can't be taken back, so the box says
+  that it was sent, and then the answer as described under Decision box.
 
 **Signing pages** (Release confirmation and Approve a change)
 
@@ -687,7 +740,7 @@ claim too.
   with Back or Forward too, starts clean. An answer that arrives after the
   reader has left changes nothing and opens no page, except that a 401 still
   asks for sign-in. The same goes for a closed key confirmation, except that the
-  panel still says what became of a signature that was already sent, unless the page
+  decision box still says what became of a signature that was already sent, unless the page
   already shows as much or, for one that was recorded, that nobody can sign that
   decision any more. That answer
   never closes a newer confirmation.
@@ -1381,6 +1434,10 @@ When a page can't load:
 - Host doctor findings and jurisdiction facts on Status, and Status checks of branches other than the default one (#127).
 - Showing price, limits and capability of added or removed models in the policy diff (#254).
 - A link from the GitHub check to the gate (#266).
-- The random-step test for the rest of the pull request page (the sentence at the top,
-  the badge and the deny cards) and for the proposal page (#367).
+- A Deny button on the pull request page, and the time when a waiting key can be used
+  (#436). Until then nothing on the page says that the reader can deny.
+- An AI summary at the top of the pull request page (#371).
+- The state words of the decision box in the lists and on Home (#366).
+- The random-step test for the rest of the pull request page (the badge and the deny
+  cards) and for the proposal page (#367).
 - Requesting direct attestation in the browser. `web/src/auth/webauthn.ts` always asks for `none`, so a key model on the allowlist that FIDO metadata knows is refused (#281).

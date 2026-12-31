@@ -1,8 +1,8 @@
 import type { PRDetail, ReleaseAction, ReleaseRequest } from "../api/client";
 import type { SignedFieldRow } from "../components/SignedFields";
 import { checkContextFor } from "./checkname";
+import { decisionState } from "./decisionbox";
 import { denyCount, overruledIds } from "./denywords";
-import { releasePanelState } from "./prwords";
 import {
   hasSignedPage,
   isComplete,
@@ -123,7 +123,7 @@ export interface ReleaseBlock {
   /** What to do about it while the confirmation is open. */
   advice?: string;
   /**
-   * What the release panel makes of it once the confirmation is closed. "recorded"
+   * What the decision box makes of it once the confirmation is closed. "recorded"
    * and "stale" leave nothing to sign; after a "notice" the reader can start again.
    * "failure": it says why the attempt failed. Null when the page says it itself: a new
    * deny is on it, and can be overruled, or the page is read again to tell.
@@ -250,8 +250,8 @@ export interface ReleaseLine {
   decision: string;
   /** The request that was, or would be, signed. */
   request: string;
-  /** The first three take the place of the page's own state and its button. */
-  state: "recorded" | "sent" | "stale" | "unconfirmed" | "failed" | "notice";
+  /** The first four take the place of the page's own state and its button. */
+  state: "recorded" | "sent" | "stale" | "unconfirmed" | "cancelled" | "failed" | "notice";
   text: string;
   /** Enough people signed. */
   complete?: boolean;
@@ -271,7 +271,7 @@ export function lineEnds(line: ReleaseLine, known: Known, read: "older" | "live"
   if (line.decision !== known.detail?.decision?.decision_id || known.newer) {
     return true;
   }
-  const { state, button } = releasePanelState(known);
+  const { state, opens } = decisionState(known);
   const hint = readerHint(known);
   const released = isReleased(known, line.decision);
   if (line.complete) {
@@ -296,5 +296,5 @@ export function lineEnds(line: ReleaseLine, known: Known, read: "older" | "live"
     return false;
   }
   // The lines beside the state are about an attempt: they stay until the reader moves on.
-  return insteadOfState(line) ? read !== "older" || button === null : read === "refresh";
+  return insteadOfState(line) ? read !== "older" || opens === null : read === "refresh";
 }

@@ -1,9 +1,9 @@
-import type { DenyView, OverruledDeny } from "../api/client";
+import type { OverruledDeny } from "../api/client";
 import { formatWhen } from "../lib/keystate";
 import { personName } from "../lib/prwords";
 
 export interface DenyTextProps {
-  deny: OverruledDeny | DenyView["items"][number];
+  deny: OverruledDeny;
   /** The pull request it is shown on; a deny can come from another one on its commit. */
   repo: string;
   number: number;

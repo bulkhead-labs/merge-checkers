@@ -5,7 +5,7 @@
 // tokens.
 
 import { expect } from "playwright/test";
-import type { Browser, BrowserContext, Page } from "playwright";
+import type { Browser, BrowserContext, Locator, Page } from "playwright";
 
 import {
   type MergeResult,
@@ -450,13 +450,31 @@ export interface ReleaseRequestView {
   quorumText: string;
 }
 
+/** The two names of the button that opens the key confirmation. */
+const RELEASE = /^(Release|Overrule and release)$/;
+
 /**
- * Presses "Review and release" on the pull request page and waits for the key
- * confirmation. Returns the path of the request's own page, the link to share.
+ * The button in the decision box that starts a release. After a change on screen the
+ * page asks the reader to look at the new version first.
+ */
+async function releaseButton(page: Page): Promise<Locator> {
+  const start = page.getByTestId("release-start-button");
+  const changed = page.getByRole("button", { name: "Show the new version" });
+  await expect(start.or(changed)).toBeVisible({ timeout: 15_000 });
+  if (await changed.isVisible()) {
+    await changed.click();
+    await expect(start).toBeVisible({ timeout: 15_000 });
+  }
+  return start;
+}
+
+/**
+ * Presses Release on the pull request page and waits for the key confirmation.
+ * Returns the path of the request's own page, the link to share.
  */
 export async function openReleaseDialog(page: Page): Promise<string> {
-  const start = page.getByTestId("release-start-button");
-  await expect(start).toHaveText("Review and release", { timeout: 15_000 });
+  const start = await releaseButton(page);
+  await expect(start).toHaveText(RELEASE);
   const before = page.url();
   const [created] = await Promise.all([
     page.waitForResponse(
@@ -507,9 +525,8 @@ export async function startRelease(
   const org = options.org ?? "local";
   const repo = options.repo ?? "app";
   const page = human.page;
-  const start = page.getByTestId("release-start-button");
-  await expect(start).toBeVisible({ timeout: 15_000 });
-  if ((await start.innerText()).trim() === "Review and release") {
+  const start = await releaseButton(page);
+  if (RELEASE.test((await start.innerText()).trim())) {
     await openReleasePage(page);
   } else {
     await start.click();

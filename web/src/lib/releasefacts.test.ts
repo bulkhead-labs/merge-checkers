@@ -7,8 +7,8 @@ import { describe, expect, it } from "vitest";
 import type { DenyView, ExplainHold, PRDetail, ReleaseRequest } from "../api/client";
 import { PERSON_ID } from "../testing/gate";
 import { BOB, DECISION, DENY, DETAIL, EXPLAIN, RELEASE, RELEASE_REQUEST } from "../testing/readFactRows";
-import { matchContent } from "./prcontent";
-import { prBadgeStatus, prSummarySentence, releasePanelState } from "./prwords";
+import { decisionBox, decisionState, plain, stateBanners } from "./decisionbox";
+import { prBadgeStatus } from "./prwords";
 import {
   hasSignedPage,
   isDenied,
@@ -36,7 +36,7 @@ function view(state: DenyView["state"], ...denies: Array<typeof DENY>): DenyView
     state,
     needed: denies.length === 0 ? 0 : 1,
     people: denies.length,
-    items: denies.map((deny) => ({ ...deny, overruled: state === "overruled" })),
+    items: denies.map((deny) => ({ ...deny, head_sha: "1".repeat(40), overruled: state === "overruled" })),
   };
 }
 const NONE = view("none");
@@ -90,7 +90,8 @@ const together = (known: Known, ...answers: Answer[]): Known =>
   answers.reduce((all, answer) => learn(all, answer, known.time), known);
 
 const released = (known: Known) => isReleased(known, DECISION);
-const text = (known: Known) => releasePanelState(known).text;
+const text = (known: Known) => decisionBox(known).text.map(plain).join(" ");
+const banner = (known: Known) => stateBanners(known, null, { names: { [BOB]: "bob" } }).map(({ title }) => plain(title)).join(" ");
 const block = (known: Known, one = request()) => releaseBlock(one, { changed: false, known });
 
 describe("what the pull request page knows about the release", () => {
@@ -112,7 +113,7 @@ describe("what the pull request page knows about the release", () => {
     const stops = view("stops", D1);
     const known = together(NOTHING, read(page(stops), hint({ denies: stops })), about(request({ lists: [D1, D2] })));
     expect(pageDenies(known)).toMatchObject({ state: "stops", people: 2 });
-    expect(text(known)).toContain("Denied by 2 people.");
+    expect(banner(known)).toBe("Denied by 2 people");
     const twice = together(NOTHING, read(page(stops), hint({ denies: view("stops", { ...D2, person_id: BOB }) })));
     expect(pageDenies(twice)).toMatchObject({ people: 1, items: [{}, {}] });
   });
@@ -176,7 +177,7 @@ describe("what the pull request page knows about the release", () => {
     it("when nothing tells which is newer: it offers neither until a later answer", () => {
       const known = learn(after(NOTHING, read(page(), signedOther)), about(request()), 0);
       expect(hasSignedPage(known)).toBe(false);
-      expect(text(known)).toBe("Couldn't check who can release it. Use Refresh.");
+      expect(text(known)).toBe("Use Refresh.");
       expect(hasSignedPage(after(known, read(page(), signedOther)))).toBe(true);
       expect(block(known)).toMatchObject({ text: "We can't tell whether this request can still be signed.", panel: null });
       expect(block(after(known, read(page(), signedOther)))?.text).toContain("ran out or was replaced");
@@ -258,11 +259,13 @@ describe("what the pull request page knows about the release", () => {
       const moved = page(NONE, {}, { current: false, denies: view("stops", D1) });
       const done = request({ signers: [BOB], satisfied: true, status: "released" });
       for (const answer of [alone(RELEASED_HINT), about(done)]) {
-        expect(releasePanelState(after(NOTHING, read(moved), answer)).state).toBe(answer.kind === "request" ? "released" : "stale");
+        // explainHold says that an old decision passes too, so only the request shows that it is current.
+        const state = answer.kind === "request" ? "released" : "stale";
+        expect(decisionState(after(NOTHING, read(moved), answer)).state).toBe(state);
         const undenied = read(page(NONE, {}, { current: false }));
-        expect(releasePanelState(after(NOTHING, undenied, answer)).state).toBe("released");
+        expect(decisionState(after(NOTHING, undenied, answer)).state).toBe(state);
         // One from before the change says nothing about now.
-        expect(releasePanelState(together(NOTHING, undenied, answer)).state).toBe("stale");
+        expect(decisionState(together(NOTHING, undenied, answer)).state).toBe("stale");
       }
     });
 
@@ -281,34 +284,32 @@ describe("what the pull request page knows about the release", () => {
   it("rule 6: finished checks never go back, and offer no release", () => {
     const running = page(NONE, { status: "deciding", recorded_seq: null, passes: null, complete: false });
     const known = after(NOTHING, read(running, hint()), read(running, hint({ outcome: "deciding", viewer: undefined })));
-    expect(releasePanelState(known)).toMatchObject({
-      text: "The checks have finished. Use Refresh to see the result.",
-      button: null,
-    });
+    expect(decisionState(known)).toEqual({ state: "finished", opens: null });
+    expect(text(known)).toBe("The checks have finished. Use Refresh to see the result.");
     expect(prBadgeStatus(known)).toBe("finished");
   });
 
   it("rule 7: a decision that only explainHold names is newer, unless it is in the history", () => {
     const later = hint({ decision_id: NEWER });
     const known = after(NOTHING, read(page(), later));
-    expect(releasePanelState(known)).toMatchObject({ state: "changed", button: null });
+    expect(decisionState(known)).toMatchObject({ state: "changed", opens: null });
     expect(block(known)?.text).toBe("This pull request changed, so this can't be signed any more.");
     const row = { ...DETAIL.decision!, decision_id: NEWER, deny_state: "none" as const };
-    expect(releasePanelState(after(NOTHING, read(page(NONE, {}, { history: [row] }), later))).state).toBe("unknown");
+    expect(decisionState(after(NOTHING, read(page(NONE, {}, { history: [row] }), later))).state).toBe("unknown");
     // It was the gate's latest decision, and an older policy is installed again.
-    expect(releasePanelState(after(known, alone(hint()))).state).toBe("can_sign");
-    expect(releasePanelState(learn(known, alone(hint()), 0)).state).toBe("changed");
-    expect(releasePanelState(after(NOTHING, read(page(NONE, {}, { history: [row] })), alone(later))).state).toBe("changed");
+    expect(decisionState(after(known, alone(hint()))).state).toBe("can_sign");
+    expect(decisionState(learn(known, alone(hint()), 0)).state).toBe("changed");
+    expect(decisionState(after(NOTHING, read(page(NONE, {}, { history: [row] })), alone(later))).state).toBe("changed");
     // getPR has caught up.
-    expect(releasePanelState(after(known, read(page(NONE, { decision_id: NEWER }), later))).state).toBe("can_sign");
+    expect(decisionState(after(known, read(page(NONE, { decision_id: NEWER }), later))).state).toBe("can_sign");
   });
 
   it("rule 8: no release now holds until a later explainHold, or a getPR that passes", () => {
     const known = after(NOTHING, read(page(), NO_RELEASE));
-    expect(releasePanelState(known)).toMatchObject({ state: "blocked", button: null });
-    expect(releasePanelState(after(known, read(page()))).state).toBe("blocked");
-    expect(releasePanelState(after(known, read(page(), hint()))).state).toBe("can_sign");
-    expect(releasePanelState(after(known, read(RELEASED))).state).toBe("released");
+    expect(decisionState(known)).toMatchObject({ state: "blocked", opens: null });
+    expect(decisionState(after(known, read(page()))).state).toBe("blocked");
+    expect(decisionState(after(known, read(page(), hint()))).state).toBe("can_sign");
+    expect(decisionState(after(known, read(RELEASED))).state).toBe("released");
   });
 
   it("rule 9: no missing hint erases a signature, and it belongs to one request", () => {
@@ -324,10 +325,10 @@ describe("what the pull request page knows about the release", () => {
 
   it("rule 10: who can sign is only as good as the latest explainHold", () => {
     const known = after(NOTHING, read(page(), hint()));
-    expect(text(known)).toBe("You can release it.");
-    expect(text(after(known, read(page())))).toBe("Couldn't check who can release it. Use Refresh.");
+    expect(text(known)).toBe("One person needs to release it. You can.");
+    expect(text(after(known, read(page())))).toBe("Use Refresh.");
     expect(text(after(known, read(page(), hint({ viewer: undefined }))))).toBe("A person with a key can release it.");
-    expect(text(after(known, { kind: "doubt" }))).toBe("Couldn't check who can release it. Use Refresh.");
+    expect(text(after(known, { kind: "doubt" }))).toBe("Use Refresh.");
   });
 
   it("rule 12: a Refresh keeps only signatures and ended requests", () => {
@@ -363,12 +364,12 @@ describe("what the pull request page knows about the release", () => {
 
   it("offers no start after a refused one until an answer says that a release can start", () => {
     const refused = after(NOTHING, read(page()), { kind: "start refused", decision: DECISION });
-    expect(releasePanelState(refused).button).toBeNull();
-    expect(releasePanelState(after(refused, read(page()))).button).toBeNull();
-    expect(releasePanelState(after(refused, read(page(), hint()))).button).not.toBeNull();
+    expect(decisionState(refused).opens).toBeNull();
+    expect(decisionState(after(refused, read(page()))).opens).toBeNull();
+    expect(decisionState(after(refused, read(page(), hint()))).opens).not.toBeNull();
     // Someone without a usable key gets no hint, but can still start one for someone else.
-    expect(releasePanelState(after(refused, read(page(), hint({ viewer: undefined })))).button).not.toBeNull();
-    expect(releasePanelState(after(refused, read(page(), NO_RELEASE))).button).toBeNull();
+    expect(decisionState(after(refused, read(page(), hint({ viewer: undefined })))).opens).not.toBeNull();
+    expect(decisionState(after(refused, read(page(), NO_RELEASE))).opens).toBeNull();
   });
 });
 
@@ -383,7 +384,7 @@ describe("facts-pair: getPR and explainHold of one read disagree, each way round
     ["finished checks, explainHold first", running, hint(), "finished"],
     ["finished checks, getPR first", page(), hint({ outcome: "deciding", viewer: undefined }), "unknown"],
   ])("about %s", (_, detail, explain, state) => {
-    expect(releasePanelState(together(NOTHING, read(detail, explain))).state).toBe(state);
+    expect(decisionState(together(NOTHING, read(detail, explain))).state).toBe(state);
   });
   it.each<[string, PRDetail, ExplainHold]>([
     ["explainHold", page(), hint({ denies: stops })],
@@ -391,8 +392,8 @@ describe("facts-pair: getPR and explainHold of one read disagree, each way round
   ])("about a deny that only %s knows", (_, detail, explain) => {
     const known = together(NOTHING, read(detail, explain));
     expect(prBadgeStatus(known)).toBe("denied");
-    expect(text(known)).toContain("Denied by a person.");
-    expect(prSummarySentence(known, matchContent(detail, null))).toContain("Denied by a person.");
+    expect(decisionBox(known).button?.label).toBe("Overrule and release");
+    expect(banner(known)).toBe("Denied by bob");
     expect(pageDenies(known).items).toHaveLength(1);
     expect(block(known)?.text).toContain("Someone denied this pull request");
   });
@@ -416,7 +417,7 @@ describe("facts-order: the same answers in any order offer the same", () => {
   ])("%s", (_, answers, state) => {
     for (const order of orders(answers)) {
       const known = together(NOTHING, ...order);
-      expect(releasePanelState(known).state).toBe(state);
+      expect(decisionState(known).state).toBe(state);
       expect(isDenied(known)).toBe(state !== "released");
     }
   });
@@ -468,5 +469,5 @@ it("facts-deny: a deny blocks a request that doesn't list it, whichever answer n
 });
 
 it("one read on its own says the same without a reader", () => {
-  expect(releasePanelState(knownFrom(page(), hint())).state).toBe("can_sign");
+  expect(decisionState(knownFrom(page(), hint())).state).toBe("can_sign");
 });

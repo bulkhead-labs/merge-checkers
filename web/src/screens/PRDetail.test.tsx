@@ -239,7 +239,7 @@ describe("S-59-1 PR detail screen", () => {
     expect(html).toContain(`data-testid="${TEST_IDS.prDiff}"`);
     expect(html).toContain(`data-testid="${TEST_IDS.prVerdicts}"`);
     expect(html).toContain(`data-testid="${TEST_IDS.releaseStartButton}"`);
-    expect(html).toContain("Review and release");
+    expect(html).toContain(">Release</button>");
     expect(html).toContain("Add workflow");
     expect(html).toContain("Body text");
     expect(html).toContain("diff --git a/.github/workflows/ci.yml");
@@ -279,18 +279,19 @@ describe("S-258-3 PR page order, copy and objections", () => {
       />,
     );
     // Heading carries the title in bdi, repo #n, badge and the sentence.
-    expect(html).toMatch(/<h2 id="pr-detail-title" class="pr-detail-title"><bdi>Add workflow<\/bdi><\/h2>/);
+    expect(html).toMatch(/<h2 id="pr-detail-title" class="pr-detail-title" tabindex="-1"><bdi>Add workflow<\/bdi><\/h2>/);
     expect(html).toContain("app #7");
     expect(html).toContain(`data-testid="${TEST_IDS.prSummary}"`);
-    expect(html).toContain("It edits a workflow. Needs 2 people to release it.");
-    // Order: heading/sentence, panel, why held, description, diff, passing, history, technical.
+    // Two checks objected, and the page can't know whether one of them is advisory.
+    expect(html).toContain("<h3>Held</h3>");
+    // Order: heading, state, decision box, what held it, diff, description, passed, history, technical.
     const order = [
       "pr-detail-title",
       TEST_IDS.prSummary,
       TEST_IDS.releasePanel,
       TEST_IDS.prHeldReasons,
+      'data-testid="pr-diff"',
       "Author&#x27;s description (untrusted)",
-      "pr-diff",
       TEST_IDS.prPassingChecks,
       "pr-history-title",
       "Technical details",
@@ -302,7 +303,8 @@ describe("S-258-3 PR page order, copy and objections", () => {
       last = index;
     }
     // Words and colour choices from the design review.
-    expect(html).toContain("Why it&#x27;s held");
+    expect(html).toContain(">What the checks found</h3>");
+    expect(html).toContain(">What changed</h3>");
     expect(html).not.toContain("judged");
     expect(html).not.toContain("Checks that object");
     expect(html).toContain("AI check");
@@ -320,7 +322,7 @@ describe("S-258-3 PR page order, copy and objections", () => {
     expect(html).toMatch(/<details class="details">\s*<summary class="details-summary">Author&#x27;s description \(untrusted\)/);
     // The panel is first in the DOM after the heading and before the evidence.
     expect(html).toContain(`data-testid="${TEST_IDS.releasePanel}" data-state="can_sign"`);
-    expect(html).toContain("You can release it.");
+    expect(boxWords(html)).toBe("Your decision\n2 people need to release it. You can be one of them.");
   });
 
   it("shows a warning and no markers when the diff is from a different commit", () => {
@@ -438,8 +440,10 @@ describe("S-258-3 what the page says about findings and ids", () => {
   });
 
   it("shows check names as code, not with backticks", () => {
-    const html = render({ runs: [content().runs[1]!] });
-    expect(html).toContain("<code>first-check</code> found 1 problem.");
+    const [rule, ai] = decision().verdicts;
+    const only = decision({ reasons: [{ code: "deny_threshold" }], verdicts: [{ ...rule!, kind: "pass" }, ai!] });
+    const html = render({ runs: [content().runs[1]!] }, { decision: only });
+    expect(html).toContain("<code>first-check</code> found 1 problem");
   });
 
   it("says findings can't be marked on a diff without line numbers", () => {
@@ -498,16 +502,22 @@ describe("S-258-3 what the page says about findings and ids", () => {
         }}
       />,
     );
-    expect(html).toContain("Released with a key.");
+    expect(boxWords(html)).toContain("Signed with a key.");
     expect(html).not.toContain("by someone else");
   });
 });
 
-function escaped(text: string): string {
-  return text.replace(/'/g, "&#x27;");
+/** What the decision box says, one line per block. */
+function boxWords(html: string): string {
+  const words = /<div class="decision-box-words" role="status">(.*?)<\/div>/s.exec(html)![1]!;
+  return words
+    .replace(/<\/(h3|p)>/g, "\n")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&#x27;/g, "'")
+    .trim();
 }
 
-describe("S-258-4 release panel states", () => {
+describe("S-258-4 decision box states", () => {
   const cases: Array<{
     name: string;
     detail: PRDetail;
@@ -522,14 +532,14 @@ describe("S-258-4 release panel states", () => {
       detail: detail({ decision: null }),
       explain: null,
       state: "none",
-      text: "The gate hasn't checked this pull request yet.",
+      text: "Not checked yet\nThe gate hasn't checked this pull request yet.",
     },
     {
       name: "released without settlement",
       detail: detail({ decision: decision({ passes: true, status: "held", settlement: null }) }),
       explain: explain({ summary: "Released: a person released this decision with a key." }),
       state: "released",
-      text: "Released for this commit. GitHub hasn't been updated yet.",
+      text: "Released\nSigned with a key.\nGitHub hasn't been updated yet.",
     },
     {
       name: "released settled",
@@ -542,43 +552,43 @@ describe("S-258-4 release panel states", () => {
       }),
       explain: explain({ summary: "Released: a person released this decision with a key." }),
       state: "released",
-      text: "Released for this commit.",
+      text: "Released\nSigned with a key.",
     },
     {
       name: "approved",
       detail: detail({ decision: decision({ status: "approved", passes: true }) }),
       explain: explain({ outcome: "approved", held: false, passes: true }),
       state: "approved",
-      text: "Passed its checks. Nothing to release.",
+      text: "Passed\nThe gate lets it merge.",
     },
     {
       name: "deciding",
       detail: detail({ decision: decision({ status: "deciding", recorded_seq: null, passes: null }) }),
       explain: null,
       state: "deciding",
-      text: "Checks are still running.",
+      text: "Checking now\nUsually takes a minute. There's nothing to decide yet.",
     },
     {
       name: "stale",
       detail: detail({ current: false }),
       explain: explain(),
       state: "stale",
-      text: "There's a newer commit, base or policy. Wait for the new checks.",
+      text: "A newer version is waiting\nThere's a newer commit, base or set of rules. Wait for the new checks.",
     },
     {
       name: "invalid",
       detail: detail({ decision: decision({ complete: false }) }),
       explain: explain(),
       state: "invalid",
-      text: "This decision is incomplete, so it can't be released.",
+      text: "This can't be released\nThe decision is incomplete.",
     },
     {
       name: "can_sign",
       detail: detail(),
       explain: explain({ viewer: "can_sign" }),
       state: "can_sign",
-      text: "You can release it.",
-      button: "Review and release",
+      text: "Your decision\n2 people need to release it. You can be one of them.",
+      button: "Release",
       variant: "primary",
     },
     {
@@ -586,7 +596,7 @@ describe("S-258-4 release panel states", () => {
       detail: detail(),
       explain: explain({ viewer: "already_signed" }),
       state: "already_signed",
-      text: "You've signed. Waiting for someone else.",
+      text: "1 of 2 people released this\nYou've signed. One more person on the release list has to.",
       button: "Open the request",
       variant: "secondary",
     },
@@ -595,7 +605,7 @@ describe("S-258-4 release panel states", () => {
       detail: detail(),
       explain: explain({ viewer: "key_waiting" }),
       state: "key_waiting",
-      text: "Your key is too new to release yet. See My keys for when it's ready.",
+      text: "Your key is still waiting\nNew keys wait before they can be used here. See My keys.",
       button: "Open a request for someone else",
       variant: "secondary",
     },
@@ -604,7 +614,7 @@ describe("S-258-4 release panel states", () => {
       detail: detail(),
       explain: explain({ viewer: "key_type_refused" }),
       state: "key_type_refused",
-      text: "The policy doesn't accept your type of key.",
+      text: "Your key can't release here\nThe rules don't accept your type of key.",
       button: "Open a request for someone else",
       variant: "secondary",
     },
@@ -613,7 +623,7 @@ describe("S-258-4 release panel states", () => {
       detail: detail(),
       explain: explain({ viewer: "not_on_release_list" }),
       state: "not_on_release_list",
-      text: "You're not on the list of people who can release.",
+      text: "You can't release yet\nAsk an admin to add you on People.",
       button: "Open a request for someone else",
       variant: "secondary",
     },
@@ -622,7 +632,7 @@ describe("S-258-4 release panel states", () => {
       detail: detail(),
       explain: explain({ viewer: "worked_on_pr" }),
       state: "worked_on_pr",
-      text: "You worked on this pull request, so someone else has to release it.",
+      text: "You can't release your own work\nYou worked on this pull request. Someone else on the release list has to release it.",
       button: "Open a request for someone else",
       variant: "secondary",
     },
@@ -631,15 +641,15 @@ describe("S-258-4 release panel states", () => {
       detail: detail(),
       explain: explain({ viewer: "authors_unknown" }),
       state: "authors_unknown",
-      text: "The gate can't tell who worked on this, so nobody can release it. Push a new commit.",
+      text: "Nobody can release this\nThe gate can't tell who worked on it. Push a new commit.",
     },
     {
       name: "unknown without viewer",
       detail: detail(),
       explain: explain({ viewer: undefined }),
       state: "unknown",
-      text: "A person with a key can release it.",
-      button: "Review and release",
+      text: "Needs a person\nA person with a key can release it.",
+      button: "Release",
       variant: "primary",
     },
     {
@@ -647,8 +657,8 @@ describe("S-258-4 release panel states", () => {
       detail: detail(),
       explain: null,
       state: "unknown",
-      text: "Couldn't check who can release it. Use Refresh.",
-      button: "Review and release",
+      text: "Couldn't check who can release it\nUse Refresh.",
+      button: "Release",
       variant: "primary",
     },
     {
@@ -656,8 +666,8 @@ describe("S-258-4 release panel states", () => {
       detail: detail({ history: [{ ...detail().history[0]!, decision_id: "e".repeat(64) }] }),
       explain: explain({ decision_id: "e".repeat(64), viewer: "can_sign" }),
       state: "unknown",
-      text: "Couldn't check who can release it. Use Refresh.",
-      button: "Review and release",
+      text: "Couldn't check who can release it\nUse Refresh.",
+      button: "Release",
       variant: "primary",
     },
     {
@@ -665,7 +675,7 @@ describe("S-258-4 release panel states", () => {
       detail: detail(),
       explain: explain({ decision_id: "e".repeat(64), viewer: "can_sign" }),
       state: "changed",
-      text: "There's a newer commit, base or policy. Use Refresh to see it.",
+      text: "This changed while you were reading\nThere's a new commit, base or set of rules. Read it before you decide.",
     },
   ];
 
@@ -683,11 +693,9 @@ describe("S-258-4 release panel states", () => {
         />,
       );
       expect(html).toContain(`data-state="${testCase.state}"`);
-      expect(html).toContain(escaped(testCase.text.split(" My keys ")[0]!));
-      if (testCase.text.startsWith("Couldn't check")) {
-        // S-331-4: neither the panel nor the summary guesses.
-        expect(html).not.toContain("A person with a key can release it.");
-      }
+      // The rest of what it can say: that no AI check looked (S-365-5).
+      const [title, ...lines] = boxWords(html).split("\n");
+      expect([title, ...lines.filter((line) => !line.startsWith("No AI opinion."))].join("\n")).toBe(testCase.text);
       const buttonMatch = html.match(
         /<button[^>]*data-testid="release-start-button"[^>]*>([^<]*)<\/button>/,
       );
@@ -721,13 +729,13 @@ describe("S-258-4 release panel states", () => {
           detail: released,
           content: content(),
           explain: explain({
-            summary: `Released: a person released this decision with a key (by ${PERSON_ID}, ${PERSON_ID_2}).`,
+            summary: `Released: a person released this decision with a key (by ${PERSON_ID}, ${PERSON_ID_2} at 2026-12-27T09:30:00Z).`,
           }),
           names: { [PERSON_ID]: "alice", [PERSON_ID_2]: "bob" },
         }}
       />,
     );
-    expect(named).toContain("by alice, bob");
+    expect(boxWords(named)).toBe("Released\nSigned by alice and bob, the last at 2026-12-27 09:30 UTC.");
     expect(named).not.toContain(PERSON_ID);
     const unknown = renderToStaticMarkup(
       <PRDetailScreen
@@ -736,13 +744,13 @@ describe("S-258-4 release panel states", () => {
           detail: released,
           content: content(),
           explain: explain({
-            summary: `Released: a person released this decision with a key (by ${PERSON_ID}).`,
+            summary: `Released: a person released this decision with a key (by ${PERSON_ID} at 2026-12-27T09:30:00Z).`,
           }),
           names: {},
         }}
       />,
     );
-    expect(unknown).toContain("Released with a key.");
+    expect(boxWords(unknown)).toBe("Released\nSigned with a key.");
   });
 });
 

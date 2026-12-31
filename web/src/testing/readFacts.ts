@@ -31,8 +31,11 @@ export interface ReadFacts {
   stands?: string[];
   /** Why no case lists a sentence, although a failure is announced. */
   noNeeds?: string;
-  /** The button that asks again, "Refresh" by default, or why Refresh doesn't. */
-  refresh?: string | { none: string };
+  /**
+   * The button that asks again, "Refresh" by default, or why Refresh doesn't. `after`: the
+   * one failure after which it does.
+   */
+  refresh?: string | { none: string; after?: string };
   /** Why that button is gone once this read has failed. */
   noRetry?: string;
   /** Why the event-log warning may outlast a good answer after chain_invalid. */
@@ -270,9 +273,10 @@ async function readProblems(
   };
   /** Chooses the button; true when the page then asks for this read again. */
   const ask = async (gate: FakeGate, state: string): Promise<boolean> => {
+    const asks = typeof refresh === "string" || (refresh.after !== undefined && state.startsWith(`${refresh.after} on`));
     const button = buttonNamed(gate.page, buttonName);
     if (!button) {
-      if (typeof refresh === "string" && !(read.noRetry && state !== GOOD_LOAD)) {
+      if (asks && !(read.noRetry && state !== GOOD_LOAD)) {
         report(`${state}: has no "${buttonName}" button`);
       }
       return false;
@@ -284,10 +288,10 @@ async function readProblems(
     await gate.act(() => click(button));
     await settle(gate, facts, key, unlisted);
     const asked = waitingFor(gate, facts, key).length > 0;
-    if (asked !== (typeof refresh === "string")) {
+    if (asked !== asks) {
       report(`${state}: "${buttonName}" ${asked ? "asks again, but the case says it doesn't" : "doesn't ask again"}`);
     }
-    return asked && typeof refresh === "string";
+    return asked && asks;
   };
   const answerAll = (gate: FakeGate) => settle(gate, facts, null, unlisted);
 
