@@ -34,7 +34,8 @@ const getProposal = `-- name: GetProposal :one
 SELECT org_id, proposal_id, action_type, action_body, action_hash, digest,
        base_policy_hash, policy_hash, applies_at, expires_at, created_seq,
        created_at, status, quorum_required, proposer_person_id, idempotency_key,
-       applied_seq, applied_at, superseded_seq, superseded_at, superseded_reason
+       applied_seq, applied_at, superseded_seq, superseded_at, superseded_reason,
+       rejected_seq, rejected_at, rejected_by
 FROM public.proposals
 WHERE org_id = $1 AND proposal_id = $2
 `
@@ -69,6 +70,9 @@ func (q *Queries) GetProposal(ctx context.Context, arg GetProposalParams) (Propo
 		&i.SupersededSeq,
 		&i.SupersededAt,
 		&i.SupersededReason,
+		&i.RejectedSeq,
+		&i.RejectedAt,
+		&i.RejectedBy,
 	)
 	return i, err
 }
@@ -77,7 +81,8 @@ const getProposalByIdempotencyKey = `-- name: GetProposalByIdempotencyKey :one
 SELECT org_id, proposal_id, action_type, action_body, action_hash, digest,
        base_policy_hash, policy_hash, applies_at, expires_at, created_seq,
        created_at, status, quorum_required, proposer_person_id, idempotency_key,
-       applied_seq, applied_at, superseded_seq, superseded_at, superseded_reason
+       applied_seq, applied_at, superseded_seq, superseded_at, superseded_reason,
+       rejected_seq, rejected_at, rejected_by
 FROM public.proposals
 WHERE org_id = $1 AND idempotency_key = $2
 `
@@ -112,6 +117,9 @@ func (q *Queries) GetProposalByIdempotencyKey(ctx context.Context, arg GetPropos
 		&i.SupersededSeq,
 		&i.SupersededAt,
 		&i.SupersededReason,
+		&i.RejectedSeq,
+		&i.RejectedAt,
+		&i.RejectedBy,
 	)
 	return i, err
 }
@@ -225,7 +233,8 @@ const listOpenProposalsForOrg = `-- name: ListOpenProposalsForOrg :many
 SELECT org_id, proposal_id, action_type, action_body, action_hash, digest,
        base_policy_hash, policy_hash, applies_at, expires_at, created_seq,
        created_at, status, quorum_required, proposer_person_id, idempotency_key,
-       applied_seq, applied_at, superseded_seq, superseded_at, superseded_reason
+       applied_seq, applied_at, superseded_seq, superseded_at, superseded_reason,
+       rejected_seq, rejected_at, rejected_by
 FROM public.proposals
 WHERE org_id = $1 AND status IN ('pending', 'approved')
 ORDER BY created_seq ASC
@@ -262,6 +271,9 @@ func (q *Queries) ListOpenProposalsForOrg(ctx context.Context, orgID string) ([]
 			&i.SupersededSeq,
 			&i.SupersededAt,
 			&i.SupersededReason,
+			&i.RejectedSeq,
+			&i.RejectedAt,
+			&i.RejectedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -343,7 +355,8 @@ const listProposalsForOrg = `-- name: ListProposalsForOrg :many
 SELECT org_id, proposal_id, action_type, action_body, action_hash, digest,
        base_policy_hash, policy_hash, applies_at, expires_at, created_seq,
        created_at, status, quorum_required, proposer_person_id, idempotency_key,
-       applied_seq, applied_at, superseded_seq, superseded_at, superseded_reason
+       applied_seq, applied_at, superseded_seq, superseded_at, superseded_reason,
+       rejected_seq, rejected_at, rejected_by
 FROM public.proposals
 WHERE org_id = $1
 ORDER BY created_seq DESC
@@ -380,6 +393,9 @@ func (q *Queries) ListProposalsForOrg(ctx context.Context, orgID string) ([]Prop
 			&i.SupersededSeq,
 			&i.SupersededAt,
 			&i.SupersededReason,
+			&i.RejectedSeq,
+			&i.RejectedAt,
+			&i.RejectedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -469,6 +485,34 @@ type MarkProposalApprovedParams struct {
 
 func (q *Queries) MarkProposalApproved(ctx context.Context, arg MarkProposalApprovedParams) (int64, error) {
 	result, err := q.db.Exec(ctx, markProposalApproved, arg.OrgID, arg.ProposalID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markProposalRejected = `-- name: MarkProposalRejected :execrows
+UPDATE public.proposals
+SET status = 'rejected', rejected_seq = $3, rejected_at = $4, rejected_by = $5
+WHERE org_id = $1 AND proposal_id = $2 AND status IN ('pending', 'approved')
+`
+
+type MarkProposalRejectedParams struct {
+	OrgID       string
+	ProposalID  string
+	RejectedSeq pgtype.Int8
+	RejectedAt  pgtype.Timestamptz
+	RejectedBy  pgtype.Text
+}
+
+func (q *Queries) MarkProposalRejected(ctx context.Context, arg MarkProposalRejectedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markProposalRejected,
+		arg.OrgID,
+		arg.ProposalID,
+		arg.RejectedSeq,
+		arg.RejectedAt,
+		arg.RejectedBy,
+	)
 	if err != nil {
 		return 0, err
 	}

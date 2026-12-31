@@ -1293,6 +1293,7 @@ func (r *runner) postAICheckProposal(ctx context.Context, current engine.Policy,
 		ProposalID string `json:"proposal_id"`
 		ApproveURL string `json:"approve_url"`
 		ExpiresAt  string `json:"expires_at"`
+		Status     string `json:"status"`
 	}
 	if err := json.Unmarshal(resp, &proposal); err != nil {
 		return fmt.Errorf("decode proposal response: %w", err)
@@ -1308,11 +1309,18 @@ func (r *runner) postAICheckProposal(ctx context.Context, current engine.Policy,
 	r.state.AIProposalID = proposal.ProposalID
 	r.state.AIProposalURL = approve
 	r.state.AIProposalExpiry = proposal.ExpiresAt
+	if proposal.Status == "approved" {
+		// It has its approvals and only waits to take effect, so it no longer
+		// expires, and proposing it again would return it again.
+		r.state.AIProposalExpiry = ""
+	}
 	r.state.Stage = StageAIProposed
 	if err := r.saveState(); err != nil {
 		return err
 	}
-	if reason != "" {
+	if proposal.ProposalID == oldID {
+		r.n.Line("AI review check proposal %s is still open; continuing with it.", oldID)
+	} else if reason != "" {
 		r.n.Line("AI review check proposal %s was %s; rebuilt it from the current policy %s as proposal %s.",
 			oldID, reason, short(engine.HashPolicy(current)), proposal.ProposalID)
 	} else {
@@ -1324,7 +1332,8 @@ func (r *runner) postAICheckProposal(ctx context.Context, current engine.Policy,
 }
 
 // stageAwaitAICheck waits for the person to approve the AI review check
-// change. A superseded or expired proposal is rebuilt from the current policy.
+// change. A superseded, rejected or expired proposal is rebuilt from the current
+// policy.
 func (r *runner) stageAwaitAICheck(ctx context.Context) error {
 	r.setStep("wait for AI review check approval")
 	r.n.Line("Waiting for %s to approve the AI review check proposal %s: %s", OwnerLogin, r.state.AIProposalID, r.state.AIProposalURL)
@@ -1347,8 +1356,10 @@ func (r *runner) stageAwaitAICheck(ctx context.Context) error {
 			return nil
 		}
 		reason := ""
-		if r.state.AIProposalID != "" && proposalSuperseded(evs, r.state.AIProposalID) {
+		if r.state.AIProposalID != "" && proposalHasEvent(evs, "proposal.superseded", r.state.AIProposalID) {
 			reason = "superseded"
+		} else if r.state.AIProposalID != "" && proposalHasEvent(evs, "proposal.rejected", r.state.AIProposalID) {
+			reason = "rejected"
 		} else if r.aiProposalExpired() {
 			reason = "expired"
 		}
@@ -1356,7 +1367,6 @@ func (r *runner) stageAwaitAICheck(ctx context.Context) error {
 			if err := r.proposeAICheck(ctx, reason); err != nil || r.state.Stage == StageAIApplied {
 				return err
 			}
-			continue
 		}
 		select {
 		case <-ctx.Done():
@@ -2049,9 +2059,9 @@ func policyFromEvent(ev apigen.EventRecord) (engine.Policy, bool) {
 	return pv.Policy, true
 }
 
-func proposalSuperseded(evs []apigen.EventRecord, id string) bool {
+func proposalHasEvent(evs []apigen.EventRecord, typ, id string) bool {
 	for _, ev := range evs {
-		if ev.Type == "proposal.superseded" && (ev.Subject == id || payloadString(ev, "proposal_id") == id) {
+		if ev.Type == typ && (ev.Subject == id || payloadString(ev, "proposal_id") == id) {
 			return true
 		}
 	}

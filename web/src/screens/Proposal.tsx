@@ -31,11 +31,13 @@ import { Link } from "../components/Link";
 import { LiveStatus } from "../components/LiveStatus";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { SignPanel } from "../components/SignPanel";
+import { StaleNote } from "../components/StaleNote";
 import { StarterSummary } from "../components/StarterSummary";
 import { StatusBadge } from "../components/StatusBadge";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { TextBlock } from "../components/TextBlock";
 import { matchStarterChange } from "../policy/setup";
+import { lookup } from "../lib/activity";
 import { personName } from "../lib/prwords";
 import { failureAfterRead, sameSigning, type SigningFailureLine } from "../lib/signing";
 import { textHasHiddenCharacters } from "../lib/text";
@@ -106,6 +108,17 @@ export function proposalDelayNote(proposal: Proposal): string | null {
   return `Quorum met — applies at ${formatTimestamp(proposal.applies_at)} after quorum; awaiting delay.`;
 }
 
+/** Who rejected the change and when, or "An admin" while no login is known. */
+export function proposalRejectedSentence(
+  proposal: Proposal,
+  names: Record<string, string> | null,
+): string {
+  const rejection = proposal.rejection;
+  const who = (rejection && lookup(names, rejection.person_id)) ?? "An admin";
+  const when = rejection ? ` on ${formatTimestamp(rejection.signed_at)}` : "";
+  return `${who} rejected this change${when}. It was not applied and the rules stay the same.`;
+}
+
 export function proposalApprovalNotice(updated: Proposal): string {
   if (updated.status === "applied") {
     return "Approval recorded — proposal applied.";
@@ -113,7 +126,11 @@ export function proposalApprovalNotice(updated: Proposal): string {
   if (updated.status === "approved") {
     return `Approval recorded — quorum met; applies at ${formatTimestamp(updated.applies_at)} after quorum; awaiting delay.`;
   }
-  if (updated.status === "superseded" || updated.status === "expired") {
+  if (
+    updated.status === "superseded" ||
+    updated.status === "expired" ||
+    updated.status === "rejected"
+  ) {
     return "Approval recorded — the proposal is no longer open.";
   }
   const remaining = Math.max(
@@ -233,6 +250,8 @@ function proposalTimingSentence(
       return " This proposal expired and did not apply.";
     case "superseded":
       return " This proposal was superseded and did not apply.";
+    case "rejected":
+      return " This change was rejected and will not apply.";
     case "approved":
       return ` Applies at ${formatTimestamp(appliesAt)}.`;
     default:
@@ -712,6 +731,8 @@ export interface ProposalScreenProps {
   changed?: boolean;
   /** An answer was lost and the proposal hasn't been read since. */
   unconfirmed?: boolean;
+  /** The last live read failed, so what is shown may be out of date. */
+  stale?: boolean;
   inviteState?: ProposalInviteState;
   policyState?: ProposalPolicyState;
   keyContext?: KeyContext;
@@ -734,6 +755,7 @@ export function ProposalScreen({
   notice = null,
   changed = false,
   unconfirmed = false,
+  stale = false,
   inviteState = { kind: "idle" },
   policyState = { kind: "idle" },
   keyContext = { kind: "idle" },
@@ -772,6 +794,7 @@ export function ProposalScreen({
         </div>
       </div>
 
+      <StaleNote stale={stale && view.kind === "loaded"} />
       {view.kind === "loading" ? (
         <p className="status-text" role="status" data-testid={TEST_IDS.proposalLoading}>
           Loading proposal…
@@ -941,6 +964,9 @@ function LoadedProposal({
       ) : null}
       {proposal.status === "superseded" ? (
         <p className="status-text">This proposal was superseded by a newer policy or change.</p>
+      ) : null}
+      {proposal.status === "rejected" ? (
+        <p className="status-text">{proposalRejectedSentence(proposal, names)}</p>
       ) : null}
       {proposal.status === "approved" ? (
         <p className="status-text">
@@ -1249,6 +1275,7 @@ export function ProposalPage({
   // An answer was lost and no read of the proposal has succeeded since: the
   // signature may have counted, so nobody signs again until one does.
   const [unconfirmed, setUnconfirmed] = useState(false);
+  const [stale, setStale] = useState(false);
   const [signed, setSigned] = useState(false);
   const [invite, setInvite] = useState<ProposalInviteState>({ kind: "idle" });
   const [policyState, setPolicyState] = useState<ProposalPolicyState>({ kind: "idle" });
@@ -1328,6 +1355,7 @@ export function ProposalPage({
 
   const applyProposal = useCallback((next: Proposal) => {
     proposalRef.current = next;
+    setStale(false);
     setView({ kind: "loaded", proposal: next });
   }, []);
 
@@ -1432,7 +1460,8 @@ export function ProposalPage({
         onUnauthorized();
       }
       setFailure((line) => failureAfterRead(line, "failed", false));
-      // Keep the old data on a quiet refresh failure.
+      // Keep the old data on a quiet refresh failure, and say so.
+      setStale(true);
     }
   };
 
@@ -1649,6 +1678,7 @@ export function ProposalPage({
       notice={signed && view.kind === "loaded" ? proposalApprovalNotice(view.proposal) : null}
       changed={changed}
       unconfirmed={unconfirmed}
+      stale={stale}
       inviteState={invite}
       policyState={policyState}
       keyContext={keyContext}

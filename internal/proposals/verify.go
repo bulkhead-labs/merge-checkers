@@ -49,10 +49,18 @@ type Verified struct {
 	Approvals      []VerifiedApproval
 	ApprovedPeople int
 	ApprovedSet    map[string]bool
-	Applied        *facts.ProposalAppliedEvent
-	Superseded     *facts.ProposalSupersededEvent
-	LatestPolicy   string
-	BaseStale      bool
+	// NewAdmins are the effective admins under the new policy, worked out at
+	// created_seq like Admins. Set only for policy.change.
+	NewAdmins []string
+	// RevokedKeyOwner is the person whose key a key.revoke takes away. Empty for
+	// every other action and when the key was never enrolled.
+	RevokedKeyOwner string
+	Applied         *facts.ProposalAppliedEvent
+	Superseded      *facts.ProposalSupersededEvent
+	// Rejected is the verified reject that closed the proposal.
+	Rejected     *facts.ProposalRejectedEvent
+	LatestPolicy string
+	BaseStale    bool
 }
 
 func invalidf(format string, args ...any) error {
@@ -179,10 +187,21 @@ func loadVerifiedWith(ctx context.Context, tx pgx.Tx, org, proposalID string, vc
 		}
 		return Verified{}, fmt.Errorf("proposals: load base policy: %w", err)
 	}
+	var newAdmins []string
 	if created.Policy != nil {
-		if _, _, err := effectiveAdminsWith(ctx, tx, org, *created.Policy, row.CreatedSeq, vc.rosterAt); err != nil {
+		if newAdmins, _, err = effectiveAdminsWith(ctx, tx, org, *created.Policy, row.CreatedSeq, vc.rosterAt); err != nil {
 			return Verified{}, invalidf("new policy admins: %v", err)
 		}
+	}
+	revokedKeyOwner := ""
+	if created.Action.Action == "key.revoke" {
+		// An unknown key stays readable: applying it is refused as a failed
+		// precondition, and CheckRejecter refuses to reject it.
+		enrolled, err := facts.LatestCredentialEnrolled(ctx, tx, org, created.Action.CredentialID)
+		if err != nil && !errors.Is(err, facts.ErrNotFound) {
+			return Verified{}, err
+		}
+		revokedKeyOwner = enrolled.PersonID
 	}
 	admins, quorum, err := effectiveAdminsWith(ctx, tx, org, basePolicy, row.CreatedSeq, vc.rosterAt)
 	if err != nil {
@@ -204,6 +223,7 @@ func loadVerifiedWith(ctx context.Context, tx pgx.Tx, org, proposalID string, vc
 		ActionBody: actionBody, ActionHash: actionHash,
 		BasePolicy: basePolicy, Admins: admins, QuorumRequired: quorum,
 		ApprovedSet: map[string]bool{},
+		NewAdmins:   newAdmins, RevokedKeyOwner: revokedKeyOwner,
 	}
 	for _, ev := range approvalEvents {
 		va, err := verifyStoredApproval(ctx, tx, org, proposalID, v, ev, vc)
@@ -225,8 +245,24 @@ func loadVerifiedWith(ctx context.Context, tx pgx.Tx, org, proposalID string, vc
 	} else if !errors.Is(err, facts.ErrNotFound) {
 		return Verified{}, err
 	}
-	if v.Applied != nil && v.Superseded != nil {
-		return Verified{}, invalidf("proposal has both applied and superseded events")
+	if r, err := facts.LatestProposalRejected(ctx, tx, org, proposalID); err == nil {
+		v.Rejected = &r
+	} else if !errors.Is(err, facts.ErrNotFound) {
+		return Verified{}, err
+	}
+	closed := 0
+	for _, is := range []bool{v.Applied != nil, v.Superseded != nil, v.Rejected != nil} {
+		if is {
+			closed++
+		}
+	}
+	if closed > 1 {
+		return Verified{}, invalidf("proposal has more than one of applied, superseded and rejected events")
+	}
+	if v.Rejected != nil {
+		if err := verifyStoredReject(ctx, tx, org, v, *v.Rejected, vc); err != nil {
+			return Verified{}, err
+		}
 	}
 	if v.Applied != nil {
 		if err := validateApplied(ctx, tx, org, v, *v.Applied, vc); err != nil {
@@ -290,6 +326,9 @@ func checkRowStatus(v Verified) error {
 		if row.SupersededSeq.Valid || row.SupersededAt.Valid || row.SupersededReason.Valid {
 			return invalidf("applied proposal carries superseded columns")
 		}
+		if rowHasReject(row) {
+			return invalidf("applied proposal carries rejected columns")
+		}
 	case v.Superseded != nil:
 		if row.Status != "superseded" {
 			return invalidf("proposal status %q does not match superseded event", row.Status)
@@ -302,8 +341,23 @@ func checkRowStatus(v Verified) error {
 		if row.AppliedSeq.Valid || row.AppliedAt.Valid {
 			return invalidf("superseded proposal carries applied columns")
 		}
-	default:
+		if rowHasReject(row) {
+			return invalidf("superseded proposal carries rejected columns")
+		}
+	case v.Rejected != nil:
+		if row.Status != "rejected" {
+			return invalidf("proposal status %q does not match rejected event", row.Status)
+		}
+		if !row.RejectedSeq.Valid || row.RejectedSeq.Int64 != v.Rejected.Seq ||
+			!row.RejectedAt.Valid || !row.RejectedAt.Time.UTC().Equal(v.Rejected.At.UTC()) ||
+			!row.RejectedBy.Valid || row.RejectedBy.String != v.Rejected.Rejected.PersonID {
+			return invalidf("proposal rejected columns do not match proposal.rejected fact")
+		}
 		if row.AppliedSeq.Valid || row.AppliedAt.Valid || row.SupersededSeq.Valid || row.SupersededAt.Valid || row.SupersededReason.Valid {
+			return invalidf("rejected proposal carries applied or superseded columns")
+		}
+	default:
+		if row.AppliedSeq.Valid || row.AppliedAt.Valid || row.SupersededSeq.Valid || row.SupersededAt.Valid || row.SupersededReason.Valid || rowHasReject(row) {
 			return invalidf("open proposal carries closed columns")
 		}
 		want := "pending"
@@ -315,6 +369,10 @@ func checkRowStatus(v Verified) error {
 		}
 	}
 	return nil
+}
+
+func rowHasReject(row queries.Proposal) bool {
+	return row.RejectedSeq.Valid || row.RejectedAt.Valid || row.RejectedBy.Valid
 }
 
 func validateApplied(ctx context.Context, tx pgx.Tx, org string, v Verified, ev facts.ProposalAppliedEvent, vc *verifyContext) error {
@@ -388,44 +446,83 @@ func verifyStoredApproval(ctx context.Context, tx pgx.Tx, org, proposalID string
 	if p.Digest != v.Digest {
 		return VerifiedApproval{}, invalidf("proposal.approved seq %d digest mismatch", ev.Seq)
 	}
+	enrolled, err := verifyStoredAssertion(ctx, tx, org, vc, storedAssertion{
+		what: "approval", personID: p.PersonID, assertion: p.Assertion,
+		purpose: facts.PurposeProposal, action: proposalID, nonce: v.Action.Nonce,
+		digest: v.DigestBytes, seq: ev.Seq,
+	})
+	if err != nil {
+		return VerifiedApproval{}, err
+	}
+	if err := CheckApprover(v, enrolled, ev.At); err != nil {
+		return VerifiedApproval{}, invalidf("%v", err)
+	}
+	return VerifiedApproval{
+		PersonID: p.PersonID, CredentialID: p.CredentialID,
+		SignedAt: ev.At.UTC(), Seq: ev.Seq, Approved: p,
+	}, nil
+}
+
+// storedAssertion is one assertion stored in a proposal.approved or
+// proposal.rejected event and what it must have signed. purpose, action and
+// nonce name its single credential.asserted entry, digest is the challenge and
+// seq is the event that carries it. what names it in errors.
+type storedAssertion struct {
+	what      string
+	personID  string
+	assertion facts.ReleaseAssertion
+	purpose   string
+	action    string
+	nonce     string
+	digest    [32]byte
+	seq       int64
+}
+
+// verifyStoredAssertion checks the signature of in against the key's verified
+// facts as they were at in.seq and returns the key's enrollment. Every failure
+// is facts.ErrInvalid. Whether the person may sign it stays with the caller.
+func verifyStoredAssertion(ctx context.Context, tx pgx.Tx, org string, vc *verifyContext, in storedAssertion) (facts.CredentialEnrolled, error) {
+	fail := func(format string, args ...any) (facts.CredentialEnrolled, error) {
+		return facts.CredentialEnrolled{}, invalidf("%s %s", in.what, fmt.Sprintf(format, args...))
+	}
 	rp, err := facts.LatestRP(ctx, tx, org)
 	if err != nil {
-		return VerifiedApproval{}, invalidf("gate.rp_configured: %v", err)
+		return fail("gate.rp_configured: %v", err)
 	}
-	decoded := p.Assertion
+	decoded := in.assertion
 	credID, err := facts.DecodeCanonicalBase64URL(decoded.CredentialID, 1, 1023)
 	if err != nil {
-		return VerifiedApproval{}, invalidf("approval credential_id: %v", err)
+		return fail("credential_id: %v", err)
 	}
 	authData, err := facts.DecodeCanonicalBase64URL(decoded.AuthenticatorData, 1, 4096)
 	if err != nil {
-		return VerifiedApproval{}, invalidf("approval authenticator_data: %v", err)
+		return fail("authenticator_data: %v", err)
 	}
 	clientData, err := facts.DecodeCanonicalBase64URL(decoded.ClientDataJSON, 1, 8192)
 	if err != nil {
-		return VerifiedApproval{}, invalidf("approval client_data_json: %v", err)
+		return fail("client_data_json: %v", err)
 	}
 	signature, err := facts.DecodeCanonicalBase64URL(decoded.Signature, 1, 1024)
 	if err != nil {
-		return VerifiedApproval{}, invalidf("approval signature: %v", err)
+		return fail("signature: %v", err)
 	}
 	var userHandle []byte
 	if decoded.UserHandle != "" {
 		userHandle, err = facts.DecodeCanonicalBase64URL(decoded.UserHandle, 1, 1024)
 		if err != nil {
-			return VerifiedApproval{}, invalidf("approval user_handle: %v", err)
+			return fail("user_handle: %v", err)
 		}
 	}
-	state, err := vc.credentialState(ctx, tx, org, p.CredentialID)
+	state, err := vc.credentialState(ctx, tx, org, decoded.CredentialID)
 	if err != nil {
-		return VerifiedApproval{}, invalidf("approval credential state: %v", err)
+		return fail("credential state: %v", err)
 	}
-	if state.Revoked && state.RevokedSeq < ev.Seq {
-		return VerifiedApproval{}, invalidf("approval credential was revoked before approval")
+	if state.Revoked && state.RevokedSeq < in.seq {
+		return fail("credential was revoked before signing")
 	}
 	enrolled := state.Enrolled
-	if enrolled.PersonID != p.PersonID {
-		return VerifiedApproval{}, invalidf("approval person does not match credential enrollment")
+	if enrolled.PersonID != in.personID {
+		return fail("person does not match credential enrollment")
 	}
 	var matches int
 	var baseline uint32
@@ -433,7 +530,7 @@ func verifyStoredApproval(ctx context.Context, tx pgx.Tx, org, proposalID string
 	prev := uint32(0)
 	for _, entry := range state.Assertions {
 		ap := entry.Payload
-		if ap.Nonce == v.Action.Nonce && ap.Purpose == facts.PurposeProposal && ap.Action == proposalID {
+		if ap.Nonce == in.nonce && ap.Purpose == in.purpose && ap.Action == in.action {
 			matches++
 			if matches == 1 {
 				baseline = prev
@@ -443,14 +540,14 @@ func verifyStoredApproval(ctx context.Context, tx pgx.Tx, org, proposalID string
 		prev = uint32(ap.SignCount)
 	}
 	if matches != 1 {
-		return VerifiedApproval{}, invalidf("approval needs exactly one matching credential.asserted entry, found %d", matches)
+		return fail("needs exactly one matching credential.asserted entry, found %d", matches)
 	}
-	if match.Seq >= ev.Seq {
-		return VerifiedApproval{}, invalidf("approval credential.asserted does not precede proposal.approved")
+	if match.Seq >= in.seq {
+		return fail("credential.asserted does not precede its event")
 	}
 	spki, err := facts.DecodeCanonicalBase64URL(enrolled.PublicKey, 1, 1024)
 	if err != nil {
-		return VerifiedApproval{}, invalidf("enrolled public_key: %v", err)
+		return fail("enrolled public_key: %v", err)
 	}
 	res, err := webauthn.VerifyAssertion(
 		webauthn.Credential{
@@ -460,7 +557,7 @@ func verifyStoredApproval(ctx context.Context, tx pgx.Tx, org, proposalID string
 			BackupEligible: enrolled.BackupEligible,
 			SignCount:      baseline,
 		},
-		webauthn.Expect{RPID: rp.RPID, Origin: rp.Origin, Challenge: v.DigestBytes},
+		webauthn.Expect{RPID: rp.RPID, Origin: rp.Origin, Challenge: in.digest},
 		webauthn.Assertion{
 			CredentialID:      credID,
 			AuthenticatorData: authData,
@@ -470,19 +567,13 @@ func verifyStoredApproval(ctx context.Context, tx pgx.Tx, org, proposalID string
 		},
 	)
 	if err != nil {
-		return VerifiedApproval{}, invalidf("approval assertion verification: %v", err)
+		return fail("assertion verification: %v", err)
 	}
 	if int64(res.SignCount) != match.Payload.SignCount {
-		return VerifiedApproval{}, invalidf("approval sign_count does not match credential.asserted")
+		return fail("sign_count does not match credential.asserted")
 	}
 	if !res.UserVerified {
-		return VerifiedApproval{}, invalidf("approval is not user verified")
+		return fail("is not user verified")
 	}
-	if err := CheckApprover(v, enrolled, ev.At); err != nil {
-		return VerifiedApproval{}, invalidf("%v", err)
-	}
-	return VerifiedApproval{
-		PersonID: p.PersonID, CredentialID: p.CredentialID,
-		SignedAt: ev.At.UTC(), Seq: ev.Seq, Approved: p,
-	}, nil
+	return enrolled, nil
 }

@@ -136,6 +136,8 @@ func TestE2EFixture(t *testing.T) {}
 	files["db/migrations/00022_mc_worker.sql"] = readRepoFile(t, "db/migrations/00022_mc_worker.sql")
 	files["db/migrations/00023_roster_repo_ids.sql"] = readRepoFile(t, "db/migrations/00023_roster_repo_ids.sql")
 	files["db/migrations/00024_base_ref.sql"] = readRepoFile(t, "db/migrations/00024_base_ref.sql")
+	files["db/migrations/00025_deny_purpose.sql"] = readRepoFile(t, "db/migrations/00025_deny_purpose.sql")
+	files["db/migrations/00026_proposal_rejected.sql"] = readRepoFile(t, "db/migrations/00026_proposal_rejected.sql")
 	for rel, content := range files {
 		writeFixtureFile(t, dir, rel, content)
 	}

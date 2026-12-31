@@ -1519,6 +1519,9 @@ describe("S-195-10 policy diff on the proposal approval screen", () => {
     expect(formatProposalEffectSentence(effect, 1, "2027-01-15T08:00:00Z", "superseded")).toBe(
       "May loosen the gate: 1 change in all. This proposal was superseded and did not apply.",
     );
+    expect(formatProposalEffectSentence(effect, 1, "2027-01-15T08:00:00Z", "rejected")).toBe(
+      "May loosen the gate: 1 change in all. This change was rejected and will not apply.",
+    );
     expect(formatProposalEffectSentence(effect, 1, "2027-01-15T08:00:00Z", "approved")).toBe(
       "May loosen the gate: 1 change in all. Applies at 2027-01-15T08:00:00Z.",
     );

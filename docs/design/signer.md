@@ -99,6 +99,12 @@ The signer recomputes every decision from verified facts and is the only role th
   SELECT-only, reads no `nonce_uses` rows and writes no nonce rows.
   `usable_after`, backup-eligible, the AAGUID and the person's linked GitHub
   id all come from the event log, never from the request.
+- **Same release as the app:** the signer reads the whole signature history of
+  each releasing key, for every purpose, and refuses one it doesn't know. An older
+  signer would fail every release by a key that has also rejected a suggested
+  change (purpose `reject`). Deploy the signer and the app from the same release.
+  It doesn't read proposals or rejects themselves: a rejected change writes no
+  `policy.version`, so there is nothing for it to act on.
 - The signer never posts `neutral`, because GitHub counts a neutral check as passing.
 - A stale settle job never posts a success, so replaying an old job can never put an old success back. It posts nothing at all, except the failure described under Denies.
 

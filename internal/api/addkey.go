@@ -130,9 +130,9 @@ func (s *Service) BeginAddKey(ctx context.Context, p Principal, idempotencyKey s
 
 // ownKeyEnroll returns the caller's own key.enroll proposal to continue with:
 // an applied one that has not been used, else an approved one still waiting to
-// apply, else the open or newly created request. The approved one is looked for
-// first because createProposalTx cancels it once it is past its expiry, which
-// is shorter than the longest waiting time the rules allow.
+// apply, else the open or newly created request. An approved one is used even
+// past its expiry, which is shorter than the longest waiting time the rules
+// allow.
 func ownKeyEnroll(ctx context.Context, tx pgx.Tx, p Principal, now time.Time) (proposals.Verified, error) {
 	q := queries.New(tx)
 	unused, err := q.ListUnusedKeyEnrollApprovals(ctx, queries.ListUnusedKeyEnrollApprovalsParams{OrgID: p.Org, PersonID: p.PersonID})
@@ -201,7 +201,7 @@ func addKeyConfirmation(p Principal, v proposals.Verified, enrolled facts.Creden
 		}
 		return &addKeyEntry{proposalID: v.Row.ProposalID, expiresAt: time.Unix(expires, 0).UTC(), action: &action}, action.Display(), digest, nil
 	}
-	if v.Superseded != nil || v.BaseStale || v.Row.Status != "pending" ||
+	if v.Superseded != nil || v.Rejected != nil || v.BaseStale || v.Row.Status != "pending" ||
 		now.Unix() > v.Action.Expires || now.Unix() < v.Action.AppliesAt ||
 		v.ApprovedSet[p.PersonID] || v.ApprovedPeople+1 < v.QuorumRequired ||
 		proposals.CheckApprover(v, enrolled, now) != nil {

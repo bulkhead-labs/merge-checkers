@@ -113,6 +113,8 @@ func proposalViewCore(v proposals.Verified, now time.Time) (apigen.Proposal, err
 	switch {
 	case v.Applied != nil:
 		status = apigen.ProposalStatusApplied
+	case v.Rejected != nil:
+		status = apigen.ProposalStatusRejected
 	case v.Superseded != nil:
 		status = apigen.ProposalStatusSuperseded
 	case v.BaseStale:
@@ -141,6 +143,15 @@ func proposalViewCore(v proposals.Verified, now time.Time) (apigen.Proposal, err
 			return 0
 		}
 	})
+	var rejection *apigen.Approval
+	if v.Rejected != nil {
+		rejection = &apigen.Approval{
+			PersonId:     v.Rejected.Rejected.PersonID,
+			CredentialId: v.Rejected.Rejected.Assertion.CredentialID,
+			SignedAt:     v.Rejected.At.UTC(),
+			Seq:          v.Rejected.Seq,
+		}
+	}
 	return apigen.Proposal{
 		ProposalId:     v.Row.ProposalID,
 		Action:         action,
@@ -152,6 +163,7 @@ func proposalViewCore(v proposals.Verified, now time.Time) (apigen.Proposal, err
 		CreatedAt:      v.CreatedAt.UTC(),
 		Status:         status,
 		Approvals:      approvals,
+		Rejection:      rejection,
 		Quorum: apigen.QuorumState{
 			RequiredPeople: v.QuorumRequired,
 			ApprovedPeople: v.ApprovedPeople,
@@ -187,6 +199,7 @@ func proposalSummaryFromView(view apigen.Proposal) apigen.ProposalSummary {
 		ExpiresAt:      view.ExpiresAt,
 		CreatedAt:      view.CreatedAt,
 		Status:         apigen.ProposalSummaryStatus(view.Status),
+		Rejection:      view.Rejection,
 		Quorum:         view.Quorum,
 		ApproveUrl:     view.ApproveUrl,
 		Effect:         view.Effect,
@@ -316,9 +329,8 @@ func (s *Service) createProposal(ctx context.Context, p Principal, in proposals.
 
 // createProposalTx is the creation itself, inside the caller's transaction: it
 // returns the open proposal for the same action, or supersedes a stale or
-// expired one and appends a new proposal.created. It also supersedes an
-// approved proposal that is past its expiry, so a caller that must keep such a
-// proposal looks for it first.
+// expired one and appends a new proposal.created. An approved proposal never
+// expires: it waits until applies_at, so it is returned as the open one.
 //
 // The caller must have authorized p, normalized in, taken the org head lock in
 // tx and read now after the lock. It commits on success and rolls back on
@@ -433,7 +445,7 @@ func createProposalTx(ctx context.Context, tx pgx.Tx, p Principal, in proposals.
 		if lerr != nil {
 			return apigen.Proposal{}, false, mapProposalLoadError(lerr)
 		}
-		if v.Applied != nil || v.Superseded != nil {
+		if v.Applied != nil || v.Superseded != nil || v.Rejected != nil {
 			continue
 		}
 		if !requestMatchesProposalAction(in, v.Action) {
@@ -448,7 +460,10 @@ func createProposalTx(ctx context.Context, tx pgx.Tx, p Principal, in proposals.
 			}
 			continue
 		}
-		if now.Unix() > v.Action.Expires {
+		// Only a proposal without its approvals expires. If suggesting the same
+		// change again could replace an approved one, a stolen key could keep
+		// cancelling its own waiting revocation.
+		if v.ApprovedPeople < v.QuorumRequired && now.Unix() > v.Action.Expires {
 			if _, err := writer.AppendProposalSuperseded(ctx, tx, p.Org, actorApp, facts.ProposalSuperseded{
 				ProposalID: v.Row.ProposalID,
 				Reason:     facts.SupersededPrecondition,
@@ -559,7 +574,7 @@ func (s *Service) ListProposals(ctx context.Context, p Principal, params ListPro
 		return apigen.ProposalList{}, ErrInvalidParameter
 	}
 	switch params.Status {
-	case "", "pending", "approved", "applied", "expired", "superseded":
+	case "", "pending", "approved", "applied", "expired", "superseded", "rejected":
 	default:
 		return apigen.ProposalList{}, ErrInvalidParameter
 	}
@@ -702,7 +717,7 @@ func approveProposalTx(ctx context.Context, tx pgx.Tx, p Principal, proposalID s
 	if v.BaseStale {
 		return apigen.Proposal{}, ErrInvalidState
 	}
-	if v.Applied != nil || v.Superseded != nil || v.Row.Status != "pending" ||
+	if v.Applied != nil || v.Superseded != nil || v.Rejected != nil || v.Row.Status != "pending" ||
 		now.Unix() > v.Action.Expires || v.ApprovedPeople >= v.QuorumRequired {
 		return apigen.Proposal{}, ErrInvalidState
 	}

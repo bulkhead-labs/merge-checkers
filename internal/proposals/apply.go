@@ -47,7 +47,7 @@ func Apply(ctx context.Context, tx pgx.Tx, log *events.Log, org, actor string, n
 	if v.ApprovedPeople < v.QuorumRequired {
 		return ApplyOutcome{}, ErrNotReady
 	}
-	if v.Applied != nil || v.Superseded != nil {
+	if v.Applied != nil || v.Superseded != nil || v.Rejected != nil {
 		return ApplyOutcome{}, ErrNotReady
 	}
 	_, latestHash, err := facts.LatestPolicy(ctx, tx, org)

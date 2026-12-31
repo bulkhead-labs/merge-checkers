@@ -1,6 +1,6 @@
 # Proposal events and projections
 
-Proposals are settings and key changes approved with WebAuthn keys. All four
+Proposals are settings and key changes approved with WebAuthn keys. All five
 proposal facts are written by `mc_app` (`writer = "mc_app"`), appended through
 `events.Log` with validation, and projected in the same transaction. The
 signer does not read them in v0.1 (per #46 decision 4); they are recorded so a
@@ -116,8 +116,8 @@ closed as `500 chain_invalid`.
 - The projector inserts into `proposal_approvals` and moves the proposal from
   `pending` to `approved` once the number of distinct approving people reaches
   `quorum_required`. Two keys of one person record two approvals but count
-  once. Approvals must be at or before `expires_at`; approvals for an applied
-  or superseded proposal fail the append.
+  once. Approvals must be at or before `expires_at`; approvals for an applied,
+  superseded or rejected proposal fail the append.
 
 ## `proposal.applied`
 
@@ -180,6 +180,63 @@ closed as `500 chain_invalid`.
 - The projector marks an open proposal `superseded` with `superseded_seq`,
   `superseded_at` and `superseded_reason`. A proposal can close only once.
 
+## `proposal.rejected`
+
+An admin said no with a key: the change never applies. Nothing appends this event
+in the product yet; the two API calls that do are #438. Everything that reads
+proposals already honours it.
+
+- Subject: the proposal id.
+- Payload: exactly `{"action", "person_id", "assertion"}`. `action` is the whole
+  signed action, so anyone can recompute its digest from the log:
+
+  ```json
+  {
+    "action": "proposal.reject",
+    "org": "acme",
+    "proposal_id": "prp_…",
+    "proposal_digest": "<digest of the rejected change, 43 chars>",
+    "nonce": "<32 random bytes as canonical unpadded base64url, 43 chars>",
+    "expires": 1766232300
+  }
+  ```
+
+  The WebAuthn challenge is `sha256(JCS(action))`. The action name and the fields
+  differ from every other signed action, so a reject can never stand in for an
+  approval, or the reverse. `assertion` is the same wire shape as in
+  `proposal.approved`.
+- It is written in the same transaction as one `credential.asserted`
+  (`purpose: "reject"`, `action: proposal_id`, `nonce`: the reject action's own
+  nonce). No other event is written, so the rules stay the same.
+- The event time must be at or before `expires` and at most 5 minutes before it.
+- **Which proposals:** a pending one that has not expired, or an approved one that
+  still waits for `applies_at`, also after `expires_at`.
+- **Who:** anyone who may approve the change (`proposals.CheckApprover`), one
+  person whatever `governance.admin_quorum` says, including who suggested or
+  approved it. `proposals.CheckRejecter` then refuses a person who would block
+  their own removal, whichever of their keys they sign with:
+
+  | Change | Refused when |
+  | --- | --- |
+  | `key.revoke` | the key belongs to the rejecter, or was never enrolled |
+  | `policy.change` | the rejecter is an effective admin under the base policy and not under the new one, both worked out at `created_seq` |
+  | `person.add`, `key.enroll` | never |
+  | any other action | always |
+
+  Otherwise a stolen key could keep blocking its own revocation. A rules change
+  that only makes someone's key model unusable, or lowers the quorum, does not
+  count as removing them.
+- The projector needs an open row with the same digest and marks it `rejected`,
+  with `rejected_seq`, `rejected_at` and `rejected_by`.
+- `proposals.LoadVerified` checks all of the above again on every read, and that
+  no approval follows the reject. A reject that does not verify makes the whole
+  proposal unreadable (`chain_invalid`); it is never read as "not rejected".
+  `Writer.AppendProposalRejected` runs that check in the same transaction, so the
+  app never commits such an event.
+- The signer does not read this event. It does read the key's
+  `credential.asserted` history, so it must know the `reject` purpose
+  ([`key-events.md`](key-events.md#credentialasserted)).
+
 ## Quorum, approvals and clocks
 
 - Approval requires a browser session and a fresh WebAuthn assertion whose
@@ -213,13 +270,14 @@ closed as `500 chain_invalid`.
   `release.aaguids`, credential not yet usable (`usable_after > signed_at`)
   and revoked credential (session revalidation is `401`).
 - A stale base on approval is `409 invalid_state` with no events. Approval on
-  an applied, superseded, expired or already-approved proposal is
+  an applied, superseded, rejected, expired or already-approved proposal is
   `409 invalid_state`; replaying a used `(credential_id, nonce)` is
   `409 conflict` before verification; an unknown or other-org proposal is
   `404 not_found`.
 - When quorum is reached in an approval transaction and `now >= applies_at`,
   the effect and `proposal.applied` (plus supersedes for a new policy) commit
-  in that same transaction; otherwise `status` stays `approved` until the
+  in that same transaction; otherwise `status` stays `approved`, also past
+  `expires_at`, until the
   periodic River job `proposals.sweep` (serve, every minute, unique by args
   among pending jobs) applies due approved proposals and supersedes stale-base
   open proposals. Each swept proposal runs in its own savepoint, so one row
@@ -227,6 +285,10 @@ closed as `500 chain_invalid`.
   sweep returns the joined row/org errors. A second sweep appends nothing. In
   M2 every action type waits out `change_delay_seconds`; the loosening
   classifier, cancel and admin alerts are deferred to M6 per #46.
+- Suggesting the same change again returns the open proposal. Only one still
+  missing approvals can expire and be replaced (`precondition`). An approved one
+  is returned as it is, however long it waits: otherwise anyone who can suggest
+  changes, or a stolen key, could keep cancelling an approved revocation.
 
 ## Projections and grants
 
@@ -235,8 +297,9 @@ Migration `00018_proposals.sql` adds:
 - `proposals(org_id, proposal_id, action_type, action_body, action_hash,
   digest, base_policy_hash, policy_hash, applies_at, expires_at, created_seq,
   created_at, status, quorum_required, proposer_person_id, idempotency_key,
-  applied_seq, applied_at, superseded_seq, superseded_at, superseded_reason)`
-  with status `pending|approved|applied|superseded` (`expired` is derived from
+  applied_seq, applied_at, superseded_seq, superseded_at, superseded_reason,
+  rejected_seq, rejected_at, rejected_by)`
+  with status `pending|approved|applied|superseded|rejected` (`expired` is derived from
   the clock in API views) and indexes `(org_id, created_seq DESC)`,
   `(org_id, status, applies_at)`, unique
   `(org_id, idempotency_key) WHERE idempotency_key IS NOT NULL`. Migration
@@ -245,7 +308,11 @@ Migration `00018_proposals.sql` adds:
   CHECK to admit `authority_changed` and `stale_access` ahead of A3 PR 3;
   PR 1's proposal action decoder/loader still accepts only the four existing
   actions and the two existing reasons, and its Down refuses to downgrade
-  once any new roster/repo event (or v2 `person.added`) exists.
+  once any new roster/repo event (or v2 `person.added`) exists. Migration
+  `00026_proposal_rejected.sql` adds the `rejected` status and its three columns,
+  which are set exactly when the status is `rejected`, and the `reject` nonce
+  purpose. Its Down refuses once a reject exists, because older code would let the
+  change be approved.
 - `proposal_approvals(org_id, proposal_id, person_id, credential_id, digest,
   signed_at, seq)` with primary key `(org_id, proposal_id, seq)`, unique
   `(org_id, proposal_id, credential_id)` and a foreign key to `proposals`.

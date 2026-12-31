@@ -999,10 +999,12 @@ who may approve a proposal. Installations with several admins and
 `admin_quorum` to 2 before upgrading to keep two people.
 
 `Proposal = {proposal_id, action, digest, display, base_policy_hash,
-applies_at, expires_at, created_at, status: pending|approved|applied|expired|superseded,
-approvals:[Approval], quorum: QuorumState, approve_url, effect, policy_diff?}`;
-`ProposalSummary` carries the same list fields without `approvals` and
-without `policy_diff`. `effect` (required on both) is
+applies_at, expires_at, created_at, status: pending|approved|applied|expired|superseded|rejected,
+approvals:[Approval], rejection?: Approval, quorum: QuorumState, approve_url,
+effect, policy_diff?}`; `ProposalSummary` carries the same list fields without
+`approvals` and without `policy_diff`. `rejection` is present exactly when
+`status` is `rejected`: who rejected the change, with which key, when, and the
+`proposal.rejected` event's seq. No call rejects a change yet (#438). `effect` (required on both) is
 `{kind: loosening|tightening|neutral, egress, waits, delay_seconds}` computed
 by `internal/policydiff.Classify` against the signed base policy; `waits` and
 `delay_seconds` come only from the signed `applies_at - created_at` in whole
@@ -1070,11 +1072,15 @@ specified in [`proposal-events.md`](proposal-events.md).
   `expires_at` (24h policy lifetime), nonce (32 random bytes canonical
   base64url), digest, defensive plain-text `display` and `approve_url`.
   An open proposal (pending/approved) for the same action and base policy is
-  returned `200` without a new event; stale or expired same-action open rows
-  are superseded (`stale_base`/`precondition`) and a new proposal is created
-  `201`. An optional `Idempotency-Key` (1..128 bytes) is stored on
+  returned `200` without a new event; same-action open rows whose base policy is
+  out of date, or that expired before they had their approvals, are superseded
+  (`stale_base`/`precondition`) and a new proposal is created `201`. An approved
+  one waiting for `applies_at` never expires. A rejected change can be suggested
+  again: it is closed, so the same action creates a new proposal. An optional `Idempotency-Key` (1..128 bytes) is stored on
   `proposal.created`: the same key with the same action returns the existing
-  proposal `200`; the same key with a different action is `409 conflict`.
+  proposal `200`, also when that one is closed (applied, superseded, expired or
+  rejected), so a client that wants a new one sends a new key; the same key with a
+  different action is `409 conflict`.
   `propose` bearer or session accepted; bearer cannot approve. A stored fact
   or projection that fails verification is `500 chain_invalid` / `internal`.
 - `GET /v1/proposals` (`listProposals`, read) — query `limit` 1–100 (default
@@ -1085,7 +1091,7 @@ specified in [`proposal-events.md`](proposal-events.md).
   row is `500 chain_invalid`.
 - `GET /v1/proposals/{proposal_id}` (`getProposal`, read) — returns `Proposal`;
   unknown or other-org ids are `404 not_found`, malformed ids
-  `400 invalid_parameter`. `status` is `applied`, `superseded` (closed event
+  `400 invalid_parameter`. `status` is `applied`, `rejected`, `superseded` (closed event
   or stale base), `approved` (quorum met, awaiting or applied at `applies_at`),
   `expired` (`now > expires_at` on the policy clock) or `pending` in that
   order. `display` is recomputed from the stored action as defensive plain
@@ -1107,7 +1113,7 @@ specified in [`proposal-events.md`](proposal-events.md).
   the gate: 2 changes in all. Applies as soon as enough admins approve.",
   group headings for may loosen the gate, sends code or keys somewhere new,
   tightens and other changes, and the omitted count; closed proposals say
-  applied/expired/superseded instead of promising to apply), "Full text" with
+  applied/expired/superseded/rejected instead of promising to apply), "Full text" with
   old and new full prompts or shortened values from this operation (derived
   `checks.<id>.rule.protected_paths` values are resolved from the rule's
   classes and `class_paths`; a shortened value whose path resolves on neither

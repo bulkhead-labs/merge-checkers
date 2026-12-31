@@ -10,13 +10,13 @@ Policy, people and keys should change only through a proposal that admins read i
 
 - **Proposal facts and projections (migration `00018_proposals.sql`, spec
   [`docs/spec/proposal-events.md`](../spec/proposal-events.md)):**
-  `proposal.created`, `proposal.approved`, `proposal.applied` and
-  `proposal.superseded` are app-written facts (`mc_app`) the signer does not read in v0.1; approvals are recorded so the signer can verify them later. `proposals` stores the canonical signed action bytes, hex
+  `proposal.created`, `proposal.approved`, `proposal.applied`,
+  `proposal.superseded` and `proposal.rejected` are app-written facts (`mc_app`) the signer does not read in v0.1; approvals are recorded so the signer can verify them later. `proposals` stores the canonical signed action bytes, hex
   action hash, base64url digest, base/new policy hash, applies_at,
-  expires_at, created_seq/at, status (`pending|approved|applied|superseded`;
+  expires_at, created_seq/at, status (`pending|approved|applied|superseded|rejected`;
   `expired` is derived from the policy clock), quorum_required,
   proposer_person_id, optional idempotency_key (unique partial index), and
-  applied/superseded columns; `proposal_approvals` stores each verified
+  applied/superseded/rejected columns; `proposal_approvals` stores each verified
   approval (`person_id`, `credential_id`, digest, signed_at, seq; unique per
   proposal and credential). `mc_app` has SELECT/INSERT/UPDATE on `proposals`
   and SELECT/INSERT on `proposal_approvals`; no role gets DELETE, and
@@ -121,6 +121,29 @@ Policy, people and keys should change only through a proposal that admins read i
   idempotency/stale rules as `createProposal`, no direct or bearer revoke);
   revocation applies only through the proposal approval/apply path.
 
+### Rejecting a change
+
+- **Not reachable yet:** the log, every reader and the screens know a rejected
+  change, but no call or button can reject one.
+- One admin's signature closes a pending change, or an approved one that still
+  waits for its time. It never applies, the rules stay the same, and the same
+  change can be suggested again as a new proposal.
+- A reject is its own signed action (`engine.RejectAction`), key purpose
+  (`reject`) and event (`proposal.rejected`), so a reject and an approval can
+  never stand in for each other. It covers the exact change by its digest and must
+  be signed within 5 minutes.
+- **Who may:** the same people and keys that may approve the change
+  (`CheckApprover`). The pure `CheckRejecter` then refuses someone who would block
+  the revocation of their own key or their own removal from the admin list,
+  because a stolen key could otherwise protect itself. It compares people, so
+  their other keys don't help. The last admin can't reject the revocation of their
+  own key for the same reason.
+- `LoadVerified` allows at most one of applied, superseded and rejected, and
+  checks the stored reject again on every read. One it can't verify makes the
+  change unreadable, never open. The sweep and `Apply` refuse a rejected change.
+- Anyone reading a change sees who rejected it, with which key and when
+  (`rejection`).
+
 ### Governance
 
 - **Governance block:** `engine.Policy` has an optional `governance` object
@@ -154,8 +177,9 @@ Policy, people and keys should change only through a proposal that admins read i
   base64url), defensive plain-text display and `/proposals/{proposal_id}`
   approve_url. Responses return the exact signed action (including `action`
   and server fields, `policy_hash` for `policy.change`, never the full
-  policy). Open duplicates return `200`; stale/expired same-action rows are
-  superseded; optional `Idempotency-Key` is stored on `proposal.created`
+  policy). Open duplicates return `200`; same-action rows with an old base policy,
+  or that expired without their approvals, are superseded, while an approved one
+  waits as long as its delay and is returned; optional `Idempotency-Key` is stored on `proposal.created`
   (unique partial index; same key/different action `409 conflict`). Lists use
   newest-first `proposals.v1.<seq>` cursors and a status filter including
   derived `expired`; every read verifies facts and fails closed
@@ -222,6 +246,7 @@ Policy, people and keys should change only through a proposal that admins read i
 
 ## Not built yet
 
+- The API calls (#438) and the button (#379) that reject a change.
 - An optional waiting period for changes that loosen the gate, and cancelling a proposal (#240).
 - Telling every admin about a proposal (#168).
 - Price, limits and capability of added or removed model endpoints in the diff, and warnings for the remaining invisible characters (#254).

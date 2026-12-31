@@ -462,45 +462,47 @@ func TestS_260_6_AICheckProposalRebuildAndNoRepeat(t *testing.T) {
 		}
 	})
 
-	t.Run("superseded proposal is rebuilt", func(t *testing.T) {
-		feed := newTestFeed(t)
-		srvp := newServer(t, feed)
-		stream := feed.stream(t)
-		feed.add(testPolicyVersion(1, starter))
-		waitFeedEvents(t, feed, stream, 1)
-		dir := t.TempDir()
-		var out bytes.Buffer
-		r := &runner{
-			opts: Options{Stack: Stack{Dir: dir}, DecisionTimeout: safetyNet}, secrets: demo.NewSecretSet(),
-			stdout: &out, stderr: &out, n: NewNarrator(&out), client: srvp.srv.Client(),
-			appURL: srvp.srv.URL, appOrigin: "http://localhost:20001", modelBase: modelBase,
-			stream: stream, step: "test",
-			state: &State{
-				V: StateVersion, Org: Org, Repo: Repo, WorldReady: true,
-				Stage: StageAIProposed, PolicyHash: engine.HashPolicy(starter),
-				AIProposalID:  "prp_00000000000000000000000000000000",
-				AIProposalURL: "http://localhost:20001/proposals/prp_00000000000000000000000000000000",
-			},
-		}
-		feed.add(apigen.EventRecord{
-			Seq: 2, Type: "proposal.superseded", Subject: "prp_00000000000000000000000000000000",
-			Payload: map[string]any{"proposal_id": "prp_00000000000000000000000000000000", "reason": "stale_base"},
+	for _, word := range []string{"superseded", "rejected"} {
+		t.Run(word+" proposal is rebuilt", func(t *testing.T) {
+			feed := newTestFeed(t)
+			srvp := newServer(t, feed)
+			stream := feed.stream(t)
+			feed.add(testPolicyVersion(1, starter))
+			waitFeedEvents(t, feed, stream, 1)
+			dir := t.TempDir()
+			var out bytes.Buffer
+			r := &runner{
+				opts: Options{Stack: Stack{Dir: dir}, DecisionTimeout: safetyNet}, secrets: demo.NewSecretSet(),
+				stdout: &out, stderr: &out, n: NewNarrator(&out), client: srvp.srv.Client(),
+				appURL: srvp.srv.URL, appOrigin: "http://localhost:20001", modelBase: modelBase,
+				stream: stream, step: "test",
+				state: &State{
+					V: StateVersion, Org: Org, Repo: Repo, WorldReady: true,
+					Stage: StageAIProposed, PolicyHash: engine.HashPolicy(starter),
+					AIProposalID:  "prp_00000000000000000000000000000000",
+					AIProposalURL: "http://localhost:20001/proposals/prp_00000000000000000000000000000000",
+				},
+			}
+			feed.add(apigen.EventRecord{
+				Seq: 2, Type: "proposal." + word, Subject: "prp_00000000000000000000000000000000",
+				Payload: map[string]any{},
+			})
+			ctx := testCtx(t)
+			done := make(chan error, 1)
+			go func() { done <- r.stageAwaitAICheck(ctx) }()
+			waitForCondition(t, "the "+word+" proposal to be rebuilt", func() bool { return posts(srvp) > 0 })
+			feed.add(testPolicyVersion(3, aiPolicy))
+			if err := <-done; err != nil {
+				t.Fatalf("stageAwaitAICheck: %v\n%s", err, out.String())
+			}
+			if posts(srvp) != 1 {
+				t.Errorf("proposals posted = %d, want 1", posts(srvp))
+			}
+			if !strings.Contains(out.String(), "was "+word+"; rebuilt it") {
+				t.Errorf("output missing %s rebuild line: %s", word, out.String())
+			}
 		})
-		ctx := testCtx(t)
-		done := make(chan error, 1)
-		go func() { done <- r.stageAwaitAICheck(ctx) }()
-		waitForCondition(t, "the superseded proposal to be rebuilt", func() bool { return posts(srvp) > 0 })
-		feed.add(testPolicyVersion(3, aiPolicy))
-		if err := <-done; err != nil {
-			t.Fatalf("stageAwaitAICheck: %v\n%s", err, out.String())
-		}
-		if posts(srvp) != 1 {
-			t.Errorf("proposals posted = %d, want 1", posts(srvp))
-		}
-		if !strings.Contains(out.String(), "was superseded; rebuilt it") {
-			t.Errorf("output missing superseded rebuild line: %s", out.String())
-		}
-	})
+	}
 
 	t.Run("already applied policy is not posted again", func(t *testing.T) {
 		feed := newTestFeed(t)
