@@ -353,6 +353,7 @@ test("S-364-6 the key confirmation by keyboard, its focus and its fit", async ({
     await test.step("while a result isn't known there is no key button", async () => {
       await openPR(page, { unreadable: true });
       await start.click();
+      await expect(title).toBeFocused();
       await confirm.focus();
       await page.keyboard.press("Enter");
       await expect(confirm).toHaveText("Waiting for your key…");
