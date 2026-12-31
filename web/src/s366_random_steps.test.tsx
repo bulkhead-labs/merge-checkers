@@ -9,11 +9,9 @@
  * and "Nothing needs a decision." is shown only when it was true, never beside
  * an error or a stale note. A failure prints the seed and its steps.
  */
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PolicyView, PRSummary } from "./api/client";
-import { plain } from "./lib/decisionbox";
-import { classifyRow, PR_BADGE_LABELS } from "./lib/prlist";
-import { policyKinds, rowReason, rowTitle } from "./lib/prwords";
 import { TEST_IDS } from "./testids";
 import { FakeGate, PERSON_ID, type PendingRequest } from "./testing/gate";
 import {
@@ -209,12 +207,7 @@ class ListModel {
   }
 
   private rowView(pr: MPR): PRSummary {
-    const outdated =
-      pr.head !== pr.decisionHead || pr.base !== pr.decisionBase || pr.baseRef !== pr.decisionBaseRef
-        ? "pull_request"
-        : pr.decisionPolicy !== this.policyHash
-          ? "rules"
-          : null;
+    const outdated = this.rowOutdated(pr);
     return prSummary({
       owner: "acme",
       repo: "app",
@@ -327,12 +320,31 @@ class ListModel {
     pr.decisionPolicy = this.policyHash;
   }
 
+  /** Why pr's decision is not current, from its own fields and policy hash. */
+  private rowOutdated(pr: MPR): "pull_request" | "rules" | null {
+    if (pr.head !== pr.decisionHead || pr.base !== pr.decisionBase || pr.baseRef !== pr.decisionBaseRef) {
+      return "pull_request";
+    }
+    return pr.decisionPolicy !== this.policyHash ? "rules" : null;
+  }
+
+  /** Whether the model's own facts put pr in Needs a decision. */
+  private isNeeds(pr: MPR): boolean {
+    return (
+      this.elsewhere(pr) === null &&
+      this.rowOutdated(pr) === null &&
+      pr.denyState !== "stops" &&
+      pr.denyState !== "overruled" &&
+      pr.status !== "deciding" &&
+      pr.recordedSeq !== null &&
+      pr.passes === false &&
+      (pr.status === "held" || pr.status === "pending")
+    );
+  }
+
   /** A small change to a needs row while it stays a needs row. */
   mutateNeeds(): boolean {
-    const pr = this.prs.find((p) => {
-      const row = this.rowView(p);
-      return classifyRow(row).part === "needs";
-    });
+    const pr = this.prs.find((p) => this.isNeeds(p));
     if (!pr) {
       return false;
     }
@@ -559,6 +571,11 @@ interface Outcome {
 const coverage = {
   parts: new Set<string>(),
   badges: new Set<string>(),
+  kinds: new Set<string>(),
+  prefixes: new Set<string>(),
+  verdictWords: new Set<string>(),
+  nameCounts: new Set<number>(),
+  sentences: new Set<string>(),
   failures: new Set<string>(),
   oldLateAfterNewer: false,
   stale: false,
@@ -570,23 +587,273 @@ const coverage = {
   elsewhere: new Set<string>(),
 };
 
-function display(sentence: string): string {
-  return sentence.replace(/`([^`]+)`/g, "$1");
+// What the pull request list should show, written from api/openapi.yaml and
+// docs/design/web-ui.md (pull request list), not from the page's row code.
+type ExpectedPart = "needs" | "waiting" | "decided";
+type ExpectedKind = "1" | "1b" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10";
+
+interface ExpectedRow {
+  part: ExpectedPart;
+  badge: string;
+  title: string;
+  sentence: string;
+  kind: ExpectedKind;
 }
 
-function expectedRows(snap: Snapshot, _model: ListModel): string[] {
-  const kinds = policyKinds(policyView(snap.policyHash));
-  const order: Record<string, number> = { needs: 0, waiting: 1, decided: 2 };
+/** The served policy's two checks: ai-check is a model check, rule-check a rule check. */
+const EXPECTED_CHECK_LABELS: Record<string, string> = {
+  "ai-check": "AI check",
+  "rule-check": "Rule",
+};
+
+/** A person's loaded login, else the short id web-ui.md shows for an unknown one. */
+function expectedPerson(id: string): string {
+  return NAMES[id] ?? `Unknown person (${id.slice(0, 8)}…)`;
+}
+
+/** Names joined with "and", no Oxford comma. */
+function expectedNames(ids: readonly string[]): string {
+  coverage.nameCounts.add(ids.length);
+  const labels = ids.map(expectedPerson);
+  if (labels.length <= 1) {
+    return labels[0] ?? "";
+  }
+  return `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
+}
+
+/** The phrases for the checks that didn't pass: AI checks first, three then "and N more." */
+function expectedCheckPhrases(row: PRSummary, pagePolicyHash: string | null): string[] {
+  const knowKinds = pagePolicyHash !== null && row.decision.policy_hash === pagePolicyHash;
+  const phrases: Array<{ ai: boolean; text: string }> = [];
+  for (const verdict of row.decision.verdicts) {
+    const words =
+      verdict.kind === "deny"
+        ? "found a problem."
+        : verdict.kind === "grey"
+          ? "wasn't sure."
+          : verdict.kind === "error"
+            ? "couldn't finish."
+            : null;
+    if (words === null) {
+      continue;
+    }
+    const prefix = knowKinds ? (EXPECTED_CHECK_LABELS[verdict.check] ?? "Check") : "Check";
+    coverage.prefixes.add(prefix);
+    coverage.verdictWords.add(words);
+    phrases.push({ ai: prefix === "AI check", text: `${prefix} ${verdict.check} ${words}` });
+  }
+  const ordered = [...phrases.filter((phrase) => phrase.ai), ...phrases.filter((phrase) => !phrase.ai)];
+  const shown = ordered.slice(0, 3).map((phrase) => phrase.text);
+  if (ordered.length > 3) {
+    shown.push(`and ${ordered.length - 3} more.`);
+  }
+  return shown;
+}
+
+/** "1 of 2 denies, by alice." from denied_by. */
+function expectedDenyCount(row: PRSummary): string {
+  const denied = row.denied_by!;
+  coverage.sentences.add("below deny count");
+  return `${denied.people.length} of ${denied.needed} denies, by ${expectedNames(denied.people)}.`;
+}
+
+/** "Denied by alice: “reason”" (the reason is shown as written), or "... by alice and bob.". */
+function expectedDenied(row: PRSummary, lead: "Denied" | "This commit was denied"): string {
+  const denied = row.denied_by!;
+  const names = expectedNames(denied.people);
+  if (denied.reason !== null) {
+    coverage.sentences.add(lead === "Denied" ? "denied with reason" : "elsewhere denied with reason");
+    return `${lead} by ${names}: “${denied.reason}”`;
+  }
+  coverage.sentences.add(lead === "Denied" ? "denied without reason" : "elsewhere denied without reason");
+  return `${lead} by ${names}.`;
+}
+
+function expectedRow(row: PRSummary, pagePolicyHash: string | null): ExpectedRow {
+  const decision = row.decision;
+  const denied = row.denied_by;
+  const below = decision.deny_state === "below" && denied !== null;
+  const title = `PR ${row.number}`;
+  const phrases = expectedCheckPhrases(row, pagePolicyHash);
+  const phraseText = phrases.join(" ");
+  const withBelow = (base: string): string => (below ? `${base} ${expectedDenyCount(row)}` : base);
+
+  // Table row 1b: another pull request holds the decision; its own decision is old.
+  if (row.decided_in_pr !== null) {
+    const base = `The checks that count for this version were started for pull request #${row.decided_in_pr}, which had the same commit then. This row can't show their result.`;
+    let tail = "";
+    if (denied === null) {
+      coverage.sentences.add("elsewhere no deny");
+    } else if (decision.deny_state === "below") {
+      const count = expectedDenyCount(row);
+      if (row.outdated_by === "rules") {
+        tail = count;
+        coverage.sentences.add("elsewhere below rules");
+      } else {
+        tail = `The version before had ${count}`;
+        coverage.sentences.add("elsewhere below pushed");
+      }
+    } else {
+      const names = expectedNames(denied.people);
+      if (row.outdated_by === "rules") {
+        tail = expectedDenied(row, "This commit was denied");
+        coverage.sentences.add("elsewhere denied rules");
+      } else {
+        tail = `The version before was denied by ${names}.`;
+        coverage.sentences.add("elsewhere denied pushed");
+      }
+    }
+    return {
+      part: "waiting",
+      badge: "Unknown",
+      title,
+      sentence: tail === "" ? base : `${base} ${tail}`,
+      kind: "1b",
+    };
+  }
+  // Table row 2: the pull request changed after the last decision.
+  if (row.outdated_by === "pull_request") {
+    const base = "It changed after the last decision. Wait for the new checks.";
+    let sentence = base;
+    if (decision.deny_state === "stops" && denied !== null) {
+      coverage.sentences.add("outdated before denied");
+      sentence = `${sentence} The version before was denied by ${expectedNames(denied.people)}.`;
+    }
+    return { part: "waiting", badge: "Checking", title, sentence: withBelow(sentence), kind: "2" };
+  }
+  // Table row 3: people denied it.
+  if (decision.deny_state === "stops") {
+    const sentence =
+      denied === null ? "The gate's answer for this one is incomplete. Open it to see more." : expectedDenied(row, "Denied");
+    return { part: "decided", badge: "Denied", title, sentence, kind: "3" };
+  }
+  // Table row 4: a release overruled the deny.
+  if (decision.deny_state === "overruled") {
+    coverage.sentences.add("overruled");
+    const ids = row.released_by ?? [];
+    const sentence =
+      ids.length > 0
+        ? `Released by ${expectedNames(ids)}, overruling a deny.`
+        : "Released with a key, overruling a deny.";
+    return { part: "decided", badge: "Released", title, sentence, kind: "4" };
+  }
+  // Table row 5: no result is recorded yet.
+  if (decision.status === "deciding" || decision.recorded_seq === null) {
+    coverage.sentences.add("checks running");
+    const base = ["Checks are still running.", phraseText].filter((part) => part !== "").join(" ");
+    return { part: "waiting", badge: "Checking", title, sentence: withBelow(base), kind: "5" };
+  }
+  // Table row 6: a held or pending decision that passes was released by a person.
+  if ((decision.status === "held" || decision.status === "pending") && row.passes === true) {
+    coverage.sentences.add("released");
+    const ids = row.released_by ?? [];
+    const base = ids.length > 0 ? `Released by ${expectedNames(ids)}.` : "Released with a key.";
+    return { part: "decided", badge: "Released", title, sentence: withBelow(base), kind: "6" };
+  }
+  // Table row 7: approved, and not every check may have passed.
+  if (decision.status === "approved" && row.passes === true) {
+    let base: string;
+    if (decision.verdicts.length === 0) {
+      coverage.sentences.add("passed empty");
+      base = "Passed.";
+    } else if (decision.verdicts.every((verdict) => verdict.kind === "pass")) {
+      coverage.sentences.add("passed every check");
+      base = "Every check passed.";
+    } else {
+      coverage.sentences.add("passed advisory");
+      base = `Passed, but not every check did. ${phraseText}`;
+    }
+    return { part: "decided", badge: "Passed", title, sentence: withBelow(base), kind: "7" };
+  }
+  // Table row 8: only the rules changed.
+  if ((decision.status === "held" || decision.status === "pending") && row.outdated_by === "rules") {
+    coverage.sentences.add("rules tail");
+    const base = [phraseText, "The rules have changed since. It has to be checked again first."]
+      .filter((part) => part !== "")
+      .join(" ");
+    return { part: "waiting", badge: "Held", title, sentence: withBelow(base), kind: "8" };
+  }
+  // Table row 9: held or pending and not passing, waiting for a person.
+  if ((decision.status === "held" || decision.status === "pending") && row.passes === false) {
+    let base: string;
+    if (!decision.valid) {
+      coverage.sentences.add("invalid");
+      base = "The gate can't accept a release for this decision. Open it to see why.";
+    } else if (phraseText !== "") {
+      coverage.sentences.add("held phrase");
+      base = phraseText;
+    } else {
+      coverage.sentences.add("held no phrase");
+      base = "The checks can't pass this on their own.";
+    }
+    return { part: "needs", badge: "Held", title, sentence: withBelow(base), kind: "9" };
+  }
+  // Table row 10: anything else.
+  coverage.sentences.add("incomplete");
+  return {
+    part: "waiting",
+    badge: "Unknown",
+    title,
+    sentence: "The gate's answer for this one is incomplete. Open it to see more.",
+    kind: "10",
+  };
+}
+
+const PART_ORDER: Record<ExpectedPart, number> = { needs: 0, waiting: 1, decided: 2 };
+
+function expectedRows(snap: Snapshot, pagePolicyHash: string | null): string[] {
   return snap.prs
-    .map((pr) => {
-      const cls = classifyRow(pr);
+    .map((row) => {
+      const expected = expectedRow(row, pagePolicyHash);
       return {
-        rank: order[cls.part]!,
-        text: `${cls.part}|${rowTitle(pr)}|${PR_BADGE_LABELS[cls.badge]}|${display(plain(rowReason(pr, kinds, NAMES)))}`,
+        rank: PART_ORDER[expected.part],
+        text: `${expected.part}|${expected.title}|${expected.badge}|${expected.sentence}`,
       };
     })
     .sort((a, b) => a.rank - b.rank)
     .map((entry) => entry.text);
+}
+
+/** Names every differing row, its expected and shown part, badge, title and sentence. */
+function rowDiffs(expected: readonly string[], actual: readonly string[]): string {
+  const lines: string[] = [];
+  const count = Math.max(expected.length, actual.length);
+  for (let index = 0; index < count; index++) {
+    const want = expected[index];
+    const got = actual[index];
+    if (want === got) {
+      continue;
+    }
+    if (want === undefined) {
+      lines.push(`extra row ${index + 1}: ${got}`);
+      continue;
+    }
+    if (got === undefined) {
+      lines.push(`missing row ${index + 1}: expected ${want}`);
+      continue;
+    }
+    const [wantPart, wantTitle, wantBadge, ...wantRest] = want.split("|");
+    const [gotPart, gotTitle, gotBadge, ...gotRest] = got.split("|");
+    const wantSentence = wantRest.join("|");
+    const gotSentence = gotRest.join("|");
+    const name = wantTitle || gotTitle || `row ${index + 1}`;
+    const parts: string[] = [];
+    if (wantPart !== gotPart) {
+      parts.push(`part expected ${wantPart}, got ${gotPart}`);
+    }
+    if (wantTitle !== gotTitle) {
+      parts.push(`title expected "${wantTitle}", got "${gotTitle}"`);
+    }
+    if (wantBadge !== gotBadge) {
+      parts.push(`badge expected "${wantBadge}", got "${gotBadge}"`);
+    }
+    if (wantSentence !== gotSentence) {
+      parts.push(`sentence expected "${wantSentence}", got "${gotSentence}"`);
+    }
+    lines.push(`row "${name}": expected ${want}; got ${got}`);
+    lines.push(`  ${parts.join("; ")}`);
+  }
+  return lines.join("\n");
 }
 
 let gate: FakeGate;
@@ -614,6 +881,7 @@ async function walk(seed: number): Promise<void> {
   const outcomes = new Map<PendingRequest, Outcome>();
   const heldLate: HeldLate[] = [];
   let maxDelivered = 0;
+  let servedPolicyHash: string | null = null;
 
   const isListRead = (path: string): boolean => {
     const pathname = path.split("?")[0]!;
@@ -633,9 +901,10 @@ async function walk(seed: number): Promise<void> {
 
   const noteExpected = (snap: Snapshot): void => {
     for (const pr of snap.prs) {
-      const cls = classifyRow(pr);
-      coverage.parts.add(cls.part);
-      coverage.badges.add(cls.badge);
+      const expected = expectedRow(pr, servedPolicyHash);
+      coverage.parts.add(expected.part);
+      coverage.badges.add(expected.badge);
+      coverage.kinds.add(expected.kind);
     }
   };
 
@@ -673,19 +942,21 @@ async function walk(seed: number): Promise<void> {
     const snap = model.snapshot(maxDelivered);
     noteExpected(snap);
     const rows = pageRows();
+    const expected = expectedRows(snap, servedPolicyHash);
     const titles = rows.map((row) => row.split("|")[1]);
     expect(new Set(titles).size, `${message}\nrows listed twice: ${rows.join("\n")}`).toBe(titles.length);
-    expect(rows, `${message}\nexpected:\n${expectedRows(snap, model).join("\n")}`).toEqual(
-      expectedRows(snap, model),
-    );
+    expect(
+      rows,
+      `${message}\nexpected:\n${expected.join("\n")}\ngot:\n${rows.join("\n")}\n${rowDiffs(expected, rows)}`,
+    ).toEqual(expected);
     const text = allText();
     if (text.includes("Nothing needs a decision.")) {
       coverage.emptyClaim = true;
       expect(byTestId(gate.page, TEST_IDS.errorBanner), `${message}\nempty claim beside error`).toBeNull();
       expect(byTestId(gate.page, TEST_IDS.staleNote), `${message}\nempty claim beside stale`).toBeNull();
       const bad = snap.prs.some((pr) => {
-        const cls = classifyRow(pr);
-        return cls.part === "needs" || cls.incomplete;
+        const expected = expectedRow(pr, servedPolicyHash);
+        return expected.part === "needs" || expected.kind === "1" || expected.kind === "1b" || expected.kind === "10";
       });
       expect(bad, `${message}\nnothing needs a decision was not true`).toBe(false);
       expect([...snap.checkedFor], `${message}\nthe page can't know what these need`).toEqual([]);
@@ -734,6 +1005,7 @@ async function walk(seed: number): Promise<void> {
 
   const answerPolicy = async (): Promise<void> => {
     for (const request of [...gate.waiting("/policy")]) {
+      servedPolicyHash = model.policyHash;
       await request.json(policyView(model.policyHash));
     }
   };
@@ -930,9 +1202,12 @@ async function walk(seed: number): Promise<void> {
   maxDelivered = Math.max(maxDelivered, model.version);
   log.push("final refresh");
   check("final");
-  expect(pageRows(), `seed ${seed} final refresh:\n${log.join("\n")}`).toEqual(
-    expectedRows(model.snapshot(model.version), model),
-  );
+  const finalRows = pageRows();
+  const finalExpected = expectedRows(model.snapshot(model.version), servedPolicyHash);
+  expect(
+    finalRows,
+    `seed ${seed} final refresh:\n${log.join("\n")}\n${rowDiffs(finalExpected, finalRows)}`,
+  ).toEqual(finalExpected);
 }
 
 describe("S-366 random steps", () => {
@@ -944,12 +1219,41 @@ describe("S-366 random steps", () => {
   it("the walks reach every part, badge, failure and row kind", () => {
     expect([...coverage.parts].sort()).toEqual(["decided", "needs", "waiting"]);
     expect([...coverage.badges].sort()).toEqual([
-      "approved",
-      "checking",
-      "denied",
-      "held",
+      "Checking",
+      "Denied",
+      "Held",
+      "Passed",
+      "Released",
+      "Unknown",
+    ]);
+    expect([...coverage.kinds].sort()).toEqual(["10", "1b", "2", "3", "4", "5", "6", "7", "8", "9"]);
+    expect([...coverage.prefixes].sort()).toEqual(["AI check", "Check", "Rule"]);
+    expect([...coverage.verdictWords].sort()).toEqual([
+      "couldn't finish.",
+      "found a problem.",
+      "wasn't sure.",
+    ]);
+    expect([...coverage.nameCounts].sort()).toEqual([1, 2]);
+    expect([...coverage.sentences].sort()).toEqual([
+      "below deny count",
+      "checks running",
+      "denied with reason",
+      "denied without reason",
+      "elsewhere below pushed",
+      "elsewhere below rules",
+      "elsewhere denied pushed",
+      "elsewhere denied rules",
+      "elsewhere denied with reason",
+      "elsewhere denied without reason",
+      "elsewhere no deny",
+      "held phrase",
+      "incomplete",
+      "outdated before denied",
+      "overruled",
+      "passed advisory",
+      "passed every check",
       "released",
-      "unknown",
+      "rules tail",
     ]);
     expect([...coverage.failures].sort()).toEqual(["500", "no connection"]);
     expect(coverage.oldLateAfterNewer).toBe(true);
@@ -971,5 +1275,33 @@ describe("S-366 random steps", () => {
       "pushed",
       "rules changed",
     ]);
+  });
+
+  it("S-476-3 the expected rows are written in this test, not taken from the list's row code", () => {
+    const rowModules = ["lib/" + "prlist", "lib/" + "prwords"];
+    const pageRowNames = ["classify" + "Row", "PR_BADGE" + "_LABELS", "row" + "Reason", "row" + "Title", "policy" + "Kinds"];
+    const own = readFileSync(new URL("./s366_random_steps.test.tsx", import.meta.url), "utf8");
+    for (const name of pageRowNames) {
+      expect(own, `this test mentions ${name}`).not.toContain(name);
+    }
+    const importedSpecifiers = (source: string): string[] => {
+      const specifiers: string[] = [];
+      const pattern = /\b(?:from|import)\s*(?:\(\s*)?["']([^"']+)["']/g;
+      for (let match = pattern.exec(source); match !== null; match = pattern.exec(source)) {
+        specifiers.push(match[1]!);
+      }
+      return specifiers;
+    };
+    for (const [label, source] of [
+      ["this test", own],
+      ["testing/prSummary.ts", readFileSync(new URL("./testing/prSummary.ts", import.meta.url), "utf8")],
+      ["testing/randomSteps.ts", readFileSync(new URL("./testing/randomSteps.ts", import.meta.url), "utf8")],
+    ] as const) {
+      for (const specifier of importedSpecifiers(source)) {
+        for (const module of rowModules) {
+          expect(specifier.endsWith(module), `${label} imports ${specifier}`).toBe(false);
+        }
+      }
+    }
   });
 });
