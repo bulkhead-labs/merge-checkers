@@ -30,6 +30,7 @@
       "s369_states.spec.ts": ["S-369-2"],
       "s386_denied.spec.ts": ["S-386-9"],
       "s386_deny.spec.ts": ["S-386-11"],
+      "s436_deny.spec.ts": ["S-436-1"],
       "s438_reject.spec.ts": ["S-377-1"],
       "s52_1_harness.spec.ts": ["S-52-1"],
       "s52_2_virtual_authenticator.spec.ts": ["S-52-2"],
@@ -55,7 +56,8 @@
       "s366_list.spec.ts": ["S-366-1"],
       "s367_states.spec.ts": ["S-367-2"],
       "s369_add_key.spec.ts": ["S-369-1"],
-      "s369_states.spec.ts": ["S-369-2"]
+      "s369_states.spec.ts": ["S-369-2"],
+      "s436_deny.spec.ts": ["S-436-1"]
     },
     "brave": {
       "s125_policy_editor.spec.ts": ["S-125-4"],
@@ -87,6 +89,7 @@
       "s369_states.spec.ts": ["S-369-2"],
       "s386_denied.spec.ts": ["S-386-9"],
       "s386_deny.spec.ts": ["S-386-11"],
+      "s436_deny.spec.ts": ["S-436-1"],
       "s438_reject.spec.ts": ["S-377-1"],
       "s52_1_harness.spec.ts": ["S-52-1"],
       "s52_2_virtual_authenticator.spec.ts": ["S-52-2"],
@@ -142,6 +145,7 @@
       "TestS_369_3_AddKeyAfterApproval": ["s369_approval.spec.ts"],
       "TestS_386_11_DenyThenOverrule": ["s386_deny.spec.ts"],
       "TestS_386_9_DeniedScreens": ["s386_denied.spec.ts"],
+      "TestS_436_1_DenyFromThePage": ["s436_deny.spec.ts"],
       "TestS_438_RejectThenSuggestAgain": ["s438_reject.spec.ts"],
       "TestS_52_1_PlaywrightHarnessRealStack": ["s52_1_harness.spec.ts", "s52_2_virtual_authenticator.spec.ts"],
       "TestS_54_4_BrowserEnrollmentAndDevStack": ["s54_enroll.spec.ts", "s54_enroll_register.spec.ts"],
