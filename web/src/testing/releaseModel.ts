@@ -561,7 +561,7 @@ export class GateModel {
     }
     // On a newer commit the release doesn't count, and every deny does.
     const open = this.denies.filter((deny) => this.moved || !released?.lists.includes(deny.id));
-    if (open.length === 1 && this.deniesNeeded === 2) {
+    if (peopleIn(open.map((deny) => deny.id)) === 1 && this.deniesNeeded === 2) {
       const until = this.moved || !this.decided
         ? ""
         : this.approved || released
@@ -569,7 +569,8 @@ export class GateModel {
           : " Until then it stays held.";
       lines.push(
         "1 of 2 denies",
-        `${nameOf(open[0]!.person)} denied this: “${DENY_REASON}”`,
+        // One person can have denied it again after a release overruled the first one.
+        ...open.slice(0, 3).map((deny) => `${nameOf(deny.person)} denied this: “${DENY_REASON}”`),
         `One more person has to deny it.${until}`,
       );
     }

@@ -1209,6 +1209,11 @@ export const SENTENCES: Sentence[] = [
   { text: "Starting…", in: "deny", falseWhen: ({ waiting }) => unless(waiting.denyStart, "the gate has answered") },
   { text: "Couldn't reach the gate, so nothing was signed. Try again.", in: "deny", stands: ATTEMPT },
   { text: "This took longer than 5 minutes. Start again.", in: "deny", stands: ATTEMPT },
+  {
+    text: "You've already denied this pull request.",
+    in: "deny",
+    falseWhen: (c) => unless(c.facts.some((fact) => fact.kind !== "request" && fact.denies.some((id) => personOf(id) === PERSON_ID)), NEVER),
+  },
   // In the past tense. The gate can have recorded the deny all the same, and they don't say.
   {
     text: "You had already denied this pull request, and that deny still stood for its latest commit.",

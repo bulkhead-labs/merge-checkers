@@ -19,6 +19,7 @@ import {
   pageDenies,
   readerHint,
   showsReleased,
+  standingDenies,
   startWasRefused,
   waitingFor,
   type DenyItem,
@@ -686,11 +687,8 @@ function fewDenies(
   state: DecisionStateName,
   names: Record<string, string> | null,
 ): StateBanner | null {
-  const { items, needed } = pageDenies(known);
-  // A release covers one commit and a deny covers them all, so on a newer version every deny
-  // stands again, also the ones that a release of the decision on screen overruled.
-  const newer = known.newer !== null || noReleaseNow(known) || !isCurrent(known);
-  const open = items.filter((deny) => newer || !deny.overruled);
+  const { needed } = pageDenies(known);
+  const open = standingDenies(known);
   const people = new Set(open.map((deny) => deny.person_id)).size;
   const { repo, number } = known.detail!;
   // Until an answer names the reader's own deny, nothing says how many it takes with that one.

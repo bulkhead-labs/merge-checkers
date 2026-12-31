@@ -694,11 +694,19 @@ export function denyNotRead(known: Known): boolean {
   return known.ownDenies.some((deny) => !namesDeny(known, deny.deny_id));
 }
 
-/** True when the page knows a deny of this pull request by the reader that no release overruled. */
+/**
+ * The denies that no release overrules now. A release covers one commit and a deny covers them
+ * all, so on a newer version every deny stands again, also the ones that a release of the
+ * decision on screen overruled.
+ */
+export function standingDenies(known: Known): KnownDenies["items"] {
+  const newer = known.newer !== null || noReleaseNow(known) || !isCurrent(known);
+  return pageDenies(known).items.filter((deny) => newer || !deny.overruled);
+}
+
+/** True when the page knows a standing deny of this pull request by the reader. */
 export function readerDenied(known: Known): boolean {
-  return pageDenies(known).items.some(
-    (deny) => deny.person_id === known.personId && deny.pr === known.detail?.number && !deny.overruled,
-  );
+  return standingDenies(known).some((deny) => deny.person_id === known.personId && deny.pr === known.detail?.number);
 }
 
 /**

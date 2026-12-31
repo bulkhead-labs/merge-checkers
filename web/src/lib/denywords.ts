@@ -67,6 +67,7 @@ export function reasonIsReady(reason: string): boolean {
 }
 
 export const DENY_TOO_LATE = "This took longer than 5 minutes. Start again.";
+export const DENY_ALREADY = "You've already denied this pull request.";
 export const DENY_WRONG_ANSWER = "The gate's answer isn't for what you asked, so nothing was signed.";
 
 /** What the gate says when a refusal has no sentence of its own. */

@@ -10,6 +10,7 @@ import {
 } from "../auth/flows";
 import type { WebAuthnClient } from "../auth/webauthn";
 import {
+  DENY_ALREADY,
   DENY_TOO_LATE,
   DENY_TTL_MS,
   DENY_WRONG_ANSWER,
@@ -18,7 +19,7 @@ import {
   reasonIsReady,
   type DenyLine,
 } from "./denywords";
-import { namesDeny, type Answer, type Known } from "./releasefacts";
+import { namesDeny, readerDenied, type Answer, type Known } from "./releasefacts";
 import type { SigningStage } from "./useReleaseSigning";
 import type { RefreshGate } from "./useEvents";
 
@@ -177,6 +178,13 @@ export function useDenySigning(options: UseDenySigningOptions): DenySigning {
       recorded();
     }
   }, [known, recorded]);
+
+  // The reader denied it somewhere else, so the gate would refuse what the key signs.
+  useEffect(() => {
+    if (known && dialog?.step === "key" && !attemptRef.current && readerDenied(known)) {
+      askAgain(DENY_ALREADY);
+    }
+  }, [known, dialog, askAgain]);
 
   // By elapsed time: the clocks of the gate and the browser can differ.
   const begunId = dialog?.step === "key" ? dialog.begun.deny_id : null;

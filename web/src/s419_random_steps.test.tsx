@@ -1391,6 +1391,11 @@ describe("random steps on the pull request page and the key confirmation", () =>
       },
     ],
     [
+      "S-436-3 a read brings the reader's other deny while this one waits for the key",
+      { deny: "You've already denied this pull request." },
+      { script: [...DENY, "the reader denies it in another browser", "getPR 2: now", "explainHold 2: now"] },
+    ],
+    [
       "S-436-3 the gate already has the reader's deny when it gets another",
       { panel: REPEATED },
       { script: [...DENY, "the reader denies it in another browser, no event", "sign the deny", "touch the key", "close", "deny signature: answered"] },
