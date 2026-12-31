@@ -580,7 +580,10 @@ function fewDenies(
   names: Record<string, string> | null,
 ): StateBanner | null {
   const { items, needed } = pageDenies(known);
-  const open = items.filter((deny) => !deny.overruled);
+  // A release covers one commit and a deny covers them all, so on a newer version every deny
+  // stands again, also the ones that a release of the decision on screen overruled.
+  const newer = known.newer !== null || noReleaseNow(known) || !isCurrent(known);
+  const open = items.filter((deny) => newer || !deny.overruled);
   const people = new Set(open.map((deny) => deny.person_id)).size;
   const { repo, number } = known.detail!;
   if (isDenied(known) || people === 0 || people >= needed) {

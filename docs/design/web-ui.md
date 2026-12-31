@@ -441,7 +441,8 @@ claim too.
   few words. With two objections it is "Held" alone.
 - Denies that are too few to stop it have a banner of their own beside the first:
   "1 of 2 denies", who and why, and how many more people it takes. Overruled denies
-  aren't counted.
+  aren't counted, until there is a newer version: a release covers one commit, and a deny
+  covers them all.
 - It quotes three reasons at most. The cards below have all of them.
 - `lib/decisionbox.ts` works out the banner and the box from one state.
 - The decision (`getPR`) and the content (`getPRContent`: title, description,

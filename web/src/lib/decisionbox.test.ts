@@ -440,6 +440,17 @@ describe("S-365-5 box-denied", () => {
     expect(more).toEqual([]);
   });
 
+  it("a release overrules a deny on its own commit only: on a newer one every deny counts (seed 8265)", () => {
+    const over = { ...DENY, overruled: true };
+    const few = (items: DenyView["items"], current: boolean) =>
+      banners(page({ ...OVERRULED, needed: 2, people: items.length, items }, RELEASED, { current }))[1]?.slice(1, 3);
+    expect(few([over], true)).toBeUndefined();
+    expect(few([over], false)).toEqual(["1 of 2 denies", "ben denied this: “It logs the token.”"]);
+    expect(few([over, SECOND], true)).toEqual(["1 of 2 denies", "carol denied this: “It is untested.”"]);
+    // Two of two: that isn't "too few" any more.
+    expect(few([over, SECOND], false)).toBeUndefined();
+  });
+
   it("a deny undid the release and no answer names it yet", () => {
     let known = nothingKnown(PERSON_ID);
     known = learn(known, { kind: "page", detail: page(), explain: null }, 0);

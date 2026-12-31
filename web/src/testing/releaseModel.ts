@@ -432,7 +432,8 @@ export class GateModel {
     } else {
       lines.push(this.approved ? "Passed" : this.decided ? "Held" : "Checking now");
     }
-    const open = this.denies.filter((deny) => !released?.lists.includes(deny.id));
+    // On a newer commit the release doesn't count, and every deny does.
+    const open = this.denies.filter((deny) => this.moved || !released?.lists.includes(deny.id));
     if (open.length === 1 && this.deniesNeeded === 2) {
       const until = this.moved || !this.decided
         ? ""
