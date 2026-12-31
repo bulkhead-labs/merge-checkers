@@ -1,9 +1,9 @@
 /**
  * One random walk over the pull request page and its key confirmation: the real
  * App, a gate that changes meanwhile (releaseModel.ts), and answers that come in
- * any order, late, old or not at all. After each step nothing in the release panel or
- * the key confirmation may contradict what the page has been told (releaseLines.ts).
- * The rest of the page isn't checked.
+ * any order, late, old or not at all. After each step no sentence in the release panel or
+ * the key confirmation may contradict what its row in releaseLines.ts says makes it false,
+ * except for the known faults there. The rest of the page isn't checked.
  *
  * To add a dialog, such as the one for Deny (#365):
  * - TEST_IDS.keyConfirmation finds the open dialog, and `dialog`, `attempt`, `started` and
@@ -32,6 +32,7 @@ import {
   REQUEST_TTL,
   type Fact,
   type HintFact,
+  type Refusal,
   type When,
 } from "./releaseModel";
 
@@ -115,6 +116,7 @@ export class ReleaseWalk {
   readonly truth: GateModel;
   private readonly random: () => number;
   private readonly facts: Fact[] = [];
+  private readonly refusals: Refusal[] = [];
   private readonly asked = new Map<PendingRequest, Asked>();
   private readonly fixed: Fixed | null;
   private readonly scripted: boolean;
@@ -135,6 +137,7 @@ export class ReleaseWalk {
   private doubt = 0;
   /** The decision that the reader last tried to release. */
   private started: number | null = null;
+  private starting: PendingRequest | null = null;
   /** What the gate did with a request whose answer is still on its way. */
   private readonly done = new Map<PendingRequest, (() => Promise<void>) & { fact?: ReleaseRequest }>();
   /** Signatures whose answer was lost before the gate got them. */
@@ -244,6 +247,7 @@ export class ReleaseWalk {
         const load = this.byId(TEST_IDS.prDetailLoading) !== null;
         if (load) {
           this.page = null;
+          this.starting = null;
           if (!this.refused) {
             this.started = null;
           }
@@ -391,6 +395,10 @@ export class ReleaseWalk {
     return async () => {
       if (!value) {
         this.refused = true;
+        // A Refresh since the start makes the page drop the answer.
+        if (request === this.starting) {
+          this.refusals.push({ kind: "refusal", n: this.started!, request: null, code: "invalid_state", ...this.when(asOf, asOf) });
+        }
         return request.problem(409, "invalid_state");
       }
       const before = this.confirmation;
@@ -417,6 +425,7 @@ export class ReleaseWalk {
         await request.json(value);
       } else {
         this.fail(false);
+        this.refusals.push({ kind: "refusal", n: wanted.n, request: wanted.id, code: refused!, ...this.when(asOf, asOf) });
         await request.problem(409, refused!);
       }
     };
@@ -512,6 +521,7 @@ export class ReleaseWalk {
         const begin = async () => {
           this.started = this.page!.pr.n;
           await press(start);
+          this.starting = this.gate.waiting("/release-requests", "POST").at(-1) ?? null;
         };
         options.push(["start", 5, begin]);
       }
@@ -730,8 +740,9 @@ export class ReleaseWalk {
       return null;
     }
     const request = this.dialog && this.latestRequest(this.dialog.id);
-    const context: Omit<Context, "place" | "line" | "said"> = {
+    const context: Omit<Context, "place" | "line" | "whole" | "said"> = {
       facts: this.facts,
+      refusals: this.refusals,
       page,
       dialog: this.dialog && request ? { request, openedOn: this.dialog.openedOn } : null,
       closed: this.closed ? (this.latestRequest(this.closed) ?? null) : null,
@@ -758,7 +769,7 @@ export class ReleaseWalk {
         }
         for (const { sentence, said, value } of found) {
           this.coverage.sentences.add(`${place}: ${sentence.text}`);
-          const reason = sentence.falseWhen?.({ ...context, place, line: sentence.text, said }, value);
+          const reason = sentence.falseWhen?.({ ...context, place, line: sentence.text, whole: line, said }, value);
           if (reason) {
             return this.failure(`the ${where} says "${said}"\nbut ${reason}.`);
           }

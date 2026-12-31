@@ -159,11 +159,13 @@ attempt fails.
    what may stay on the page without it.
    They also take the release panel and the key confirmation of the pull request
    page through fixed sequences of random steps (`web/src/testing/releaseWalk.tsx`),
-   with answers that come late, old or not at all. They fail when either of the two
-   says something that a newer answer contradicts, except for the faults named in
-   `KNOWN_FAULTS`, or shows a sentence that isn't in
-   `web/src/testing/releaseLines.ts`; a new sentence adds a row with what makes it
-   false. The rest of the page isn't checked this way.
+   with answers that come late, old or not at all. `web/src/testing/releaseLines.ts`
+   has a row for each sentence with the newer answers that make it false. They fail
+   when either of the two says something that its row calls false, or shows a
+   sentence without a row; a new sentence adds one. The rows are written by hand, so
+   an answer that a row doesn't look at isn't noticed. `KNOWN_FAULTS` there names
+   the contradictions known so far, which don't fail them. The rest of the page
+   isn't checked this way.
 3. **Stack loop, minutes:** `make e2e` depends on `web` (builds the real Vite
    UI into the embedded assets) and `web-e2e-deps` (`npm ci --ignore-scripts`
    in `e2e/web`), then runs `go test -tags e2e -count=1 -timeout 20m -json

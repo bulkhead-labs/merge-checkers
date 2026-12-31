@@ -378,6 +378,19 @@ export interface RequestFact extends Read {
 }
 
 export type Fact = PRFact | HintFact | RequestFact;
+
+/**
+ * A 409 to a start or a signature: at that moment this decision had no release to start,
+ * or this request took no signature from the reader. For a request that is final.
+ */
+export interface Refusal extends Read {
+  kind: "refusal";
+  /** The request that was signed; null for a start. */
+  request: string | null;
+  /** "conflict": this key had signed it before. */
+  code: "conflict" | "invalid_state";
+}
+
 export type When = Omit<Read, "n">;
 
 const denyIds = (view: DenyView) => view.items.map((deny) => deny.deny_id);

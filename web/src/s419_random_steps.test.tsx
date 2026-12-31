@@ -1,8 +1,9 @@
 /**
  * S-419-3 to S-419-5: random walks over the pull request page and its key
- * confirmation. After every step nothing on either may contradict a newer answer
- * that the page has. testing/releaseWalk.tsx says how, testing/releaseLines.ts has
- * the sentences. A failure prints the seed and its steps.
+ * confirmation. After every step each sentence on either must hold by its row in
+ * testing/releaseLines.ts, which says what newer answer makes it false; only the known
+ * faults there may break that. testing/releaseWalk.tsx says how the walks work. A failure
+ * prints the seed and its steps.
  */
 import { describe, expect, it } from "vitest";
 import { TEST_IDS } from "./testids";
@@ -21,6 +22,7 @@ const SIGNED_ELSEWHERE = [...DIALOG, "the reader signs in another tab", "getPR 2
 const SENT = ["sign", "touch the key", "signature: handled, answer late"];
 const LOST = [...SENT, "signature: the late answer is lost", "getReleaseRequest 1: 500"];
 const REFUSED = [...DIALOG, "sign", "touch the key", "signature: 403"];
+const RELEASED = [...DIALOG, "someone else signs, no event", "the gate records the result", "getPR 2: now", "explainHold 2: now"];
 const DENIED_DIALOG = ["someone denies it, no event", ...DIALOG];
 /** Closes the dialog before the page has read any of it. */
 const releasedThenPushed = (read: number) => [
@@ -42,7 +44,7 @@ const SIGNED_THEN_UNKNOWN = [
 ];
 
 describe("random steps on the pull request page and the key confirmation", () => {
-  it.each(SEEDS)("S-419-5 says nothing that a newer answer contradicts: seed %i", async (seed) => {
+  it.each(SEEDS)("S-419-5 says nothing that its row calls false: seed %i", async (seed) => {
     const { problem } = await runWalk(seed, coverage);
     if (problem) {
       throw new Error(problem);
@@ -103,6 +105,20 @@ describe("random steps on the pull request page and the key confirmation", () =>
       );
       expect(problem).toBeNull();
     });
+  });
+
+  /** Steps that the fixed seeds don't take, to lines that the page gets right. */
+  it.each<[string, WalkOptions & { script: string[] }]>([
+    [
+      "\"Nothing was signed.\" once the page has read the release",
+      { signersNeeded: 1, script: [...DIALOG, "sign", "cancel the key prompt", "someone else signs, no event", "the gate records the result, no event", "getPR 2: now", "explainHold 2: now"] },
+    ],
+    [
+      "the key beside a deny that the request doesn't list",
+      { script: [...DIALOG, "someone denies it", "getPR 2: now", "explainHold 2: now"] },
+    ],
+  ])("doesn't show %s", async (_, options) => {
+    expect((await runWalk(1, nowhere(), { signersNeeded: 2, deniesNeeded: 1, ...options })).problem).toBeNull();
   });
 
   /** One list of steps for each sentence or case of a known fault. */
@@ -520,6 +536,114 @@ describe("random steps on the pull request page and the key confirmation", () =>
       "panel",
       "Release recorded.",
       { signersNeeded: 1, script: [...SIGNED, "an event", "getPR 3: now", "push, no event", "explainHold 3: now"] },
+    ],
+    [
+      "#432 fault 10",
+      "panel",
+      "Releasing it overrules the deny.",
+      { script: ["someone denies it, no event", ...LOADED, "an event", "getPR 2: now", "push, no event", "explainHold 2: now"] },
+    ],
+    [
+      "#432 fault 11",
+      "panel",
+      "There's a newer commit, base or policy. Wait for the new checks.",
+      { script: ["push, no event", "getPR 1: now", "checks held it, no event", "explainHold 1: now", "getPRContent 1: now"] },
+    ],
+    [
+      "#432 fault 6",
+      "panel",
+      "Released for this commit.",
+      { signersNeeded: 1, script: [...RELEASED, "someone denies it, no event", "getReleaseRequest 1: now", "close"] },
+    ],
+    [
+      "#432 fault 6",
+      "panel",
+      "Released with a key.",
+      { signersNeeded: 1, script: [...RELEASED, "someone denies it, no event", "getReleaseRequest 1: now", "close"] },
+    ],
+    [
+      "#432 fault 3",
+      "panel",
+      "This decision is no longer releasable; the state was refreshed.",
+      { signersNeeded: 1, script: [...LOADED, "someone else signs, no event", "start", "start: answered", "someone denies it, no event", "getPR 2: now", "explainHold 2: 500", "getPRContent 2: now"] },
+    ],
+    [
+      "#432 fault 4",
+      "panel",
+      "Denied by a person.",
+      { script: ["someone denies it, no event", ...REFUSED, "someone denies it, no event", "explainHold, for the reason: now", "getReleaseRequest 1: 500", "close"] },
+    ],
+    [
+      "#406 denied",
+      "panel",
+      "Release complete: 1 of 1 people approved this exact action.",
+      { signersNeeded: 1, script: [...DIALOG, "someone else signs", "getReleaseRequest 1: now", "close", "someone denies it, no event", "getPR 3: now", "explainHold 3: 500"] },
+    ],
+    [
+      "#432 fault 10",
+      "panel",
+      "Release complete: 1 of 1 people approved this exact action.",
+      { signersNeeded: 1, script: [...DIALOG, "someone else signs", "getReleaseRequest 1: now", "close", "getPR 3: now", "push, no event", "explainHold 3: now"] },
+    ],
+    [
+      "#432 fault 12",
+      "dialog",
+      "Release complete: 1 of 1 people approved this exact action.",
+      { signersNeeded: 1, script: [...DIALOG, "someone else signs", "getReleaseRequest 1: now", "someone denies it, no event", "explainHold 2: now", "getPR 2: 500"] },
+    ],
+    [
+      "#432 fault 15",
+      "panel",
+      "Denied by a person.",
+      { signersNeeded: 2, script: ["someone denies it, no event", "push, no event", "getPR 1: now", "someone denies it, no event", "explainHold 1: now", "getPRContent 1: now"] },
+    ],
+    [
+      "#432 fault 15",
+      "panel",
+      "Releasing it overrules the deny.",
+      { script: ["someone denies it, no event", ...LOADED, "someone denies it, no event", "start", "start: answered", "close"] },
+    ],
+    [
+      "#432 fault 15",
+      "panel",
+      "Denied by a person.",
+      { script: ["someone denies it, no event", "getPR 1: now", "push, no event", "checks held it, no event", "someone denies it, no event", "explainHold 1: now", "getPRContent 1: now"] },
+    ],
+    [
+      "#432 fault 16",
+      "dialog",
+      "Release with your key",
+      { script: [...DIALOG, "sign", "touch the key", "someone denies it, no event", "signature: answered", "getReleaseRequest 1: 500"] },
+    ],
+    [
+      "#432 fault 16",
+      "dialog",
+      "0 of 2 people have signed.",
+      { script: [...DIALOG, "sign", "touch the key", "the reader signs in another tab, no event", "signature: answered"] },
+    ],
+    [
+      "#432 fault 17",
+      "panel",
+      "Released for this commit.",
+      { signersNeeded: 1, script: [...RELEASED, "getReleaseRequest 1: now", "close", "an event", "getPR 3: now", "push, no event", "checks held it, no event", "someone denies it, no event", "explainHold 3: now"] },
+    ],
+    [
+      "#432 fault 17",
+      "panel",
+      "Passed its checks. Nothing to release.",
+      { script: ["push, no event", "checks passed it, no event", "getPR 1: now", "push, no event", "checks held it, no event", "someone denies it, no event", "explainHold 1: now", "getPRContent 1: now"] },
+    ],
+    [
+      "#432 fault 17",
+      "dialog",
+      "This is already released. There's nothing left to sign.",
+      { signersNeeded: 1, script: [...RELEASED, "getReleaseRequest 1: 500", "an event", "getPR 3: now", "push, no event", "checks held it, no event", "someone denies it, no event", "explainHold 3: now"] },
+    ],
+    [
+      "#432 fault 18",
+      "panel",
+      "Review and release",
+      { signersNeeded: 1, script: [...LOADED, "someone else signs, no event", "start", "start: answered", "getPR 2: now", "explainHold 2: 500", "getPRContent 2: now"] },
     ],
   ];
 

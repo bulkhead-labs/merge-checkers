@@ -505,11 +505,13 @@ claim too.
   the bottom, at most 40vh, with padding so it never covers content or focus. A
   long reason scrolls and the button stays in view.
   The order in the page is the same at every width.
-- `web/src/s419_random_steps.test.tsx` checks after random steps that no sentence in
-  this panel or the key confirmation contradicts a newer answer that the page has. It
-  allows only the faults named in `KNOWN_FAULTS` (`web/src/testing/releaseLines.ts`),
-  each with its issue. It doesn't notice a sentence that is missing, and its reader can
-  always sign, so the other hints about who can sign don't come up.
+- `web/src/s419_random_steps.test.tsx` takes this panel and the key confirmation through
+  random steps. It fails when a sentence contradicts what its row in
+  `web/src/testing/releaseLines.ts` says makes it false. The rows are written by hand, so
+  it finds only what they look for. `KNOWN_FAULTS` there names the contradictions known so
+  far, each with its issue, and the test lets those pass. It doesn't notice a sentence that
+  is missing, and its reader can always sign, so the other hints about who can sign don't
+  come up.
 
 **Diff** (`DiffView`, `pr-diff`)
 

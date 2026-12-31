@@ -3,6 +3,13 @@
  * random walks (releaseWalk.tsx), and what makes each one false. A sentence that
  * isn't here fails the walk, so a new line on either adds a row. `{…}` stands for
  * a value that the walk checks too.
+ *
+ * The rows are written by hand, and a walk is only as strict as they are: an answer that a
+ * row doesn't look at can't make its sentence false. For each row, ask of every source
+ * whether it can: getPR; explainHold, also about another decision, alone or looked up for a
+ * reason; the release request with its status and denies; the answer to a start or a
+ * signature, a 409 too. A live event says nothing itself, it only starts a read. Where a row
+ * ignores one that could, say why beside it.
  */
 import { PERSON_ID } from "./gate";
 import {
@@ -10,6 +17,7 @@ import {
   type Fact,
   type HintFact,
   type PRFact,
+  type Refusal,
   type RequestFact,
 } from "./releaseModel";
 
@@ -40,6 +48,8 @@ export interface Context {
   place: "panel" | "dialog";
   /** Every answer that the page used, oldest first. */
   facts: Fact[];
+  /** Every 409 to a start or a signature, oldest first. */
+  refusals: Refusal[];
   page: PageRead;
   dialog: { request: RequestFact; openedOn: PageRead } | null;
   /** The request of the confirmation that closed last, until a read of the page says who can sign. */
@@ -58,6 +68,8 @@ export interface Context {
   /** The sentence that is being checked, as in SENTENCES and as it is on screen. */
   line: string;
   said: string;
+  /** The line on screen that it is part of. */
+  whole: string;
   /** What counts as fixed, in the test that proves that it is still there. */
   fixed: Fixed | null;
 }
@@ -80,7 +92,7 @@ export interface Sentence {
   falseWhen?: (c: Context, value: Record<string, string>) => Reason;
 }
 
-const told = (fact: Fact, what: string): string => `the page has been told that ${what} (step ${fact.step})`;
+const told = (fact: Fact | Refusal, what: string): string => `the page has been told that ${what} (step ${fact.step})`;
 const unless = (true_: unknown, otherwise: string): Reason => (true_ ? null : otherwise);
 
 function newest<T extends Fact>(facts: T[]): T | null {
@@ -111,38 +123,49 @@ const heard = (c: Context): Fact[] =>
 
 const known = (c: Context): Fact[] => heard(c).filter((fact) => fact.n === about(c));
 
+/** What was said about this decision or a newer one. */
+const sinceThen = (c: Context): Fact[] => heard(c).filter((fact) => fact.n >= about(c));
+
+/** Whether `fact` knows a deny that `than` doesn't. A request knows those that it lists. */
+const knowsMore = (fact: Fact, than: Fact): boolean => fact.denies.some((id) => !than.denies.includes(id));
+
 /**
- * The newest answer that says it was released, unless a newer one says that a deny
- * undid that. Any of the three reads can be the first to say so.
+ * The newest answer that says this decision was released, and a newer one that says that a
+ * deny undid that. Any of the three reads can be the first to say either.
  */
-function releasedFact(c: Context): Fact | null {
+function release(c: Context): { released: Fact | null; undone: Fact | null } {
   const facts = known(c);
   const released = newest(
     facts.filter(
       (fact) => (fact.kind === "request" ? fact.complete : fact.released) && !isKnown(c, fact, RELEASED),
     ),
   );
-  // An open request: the gate has none once it is released. Or one that had released it
-  // and no longer does; unless another one that overrules more denies has.
+  // An open request: the gate has none once it is released. Or one that enough people
+  // signed and that no longer counts; unless another one that overrules more denies does.
   const lost = (fact: RequestFact): boolean =>
     fact.status === "open" ||
-    (!fact.complete &&
-      facts.some((one) => one.kind === "request" && one.id === fact.id && one.complete) &&
-      !newDeny(released!, fact));
-  const undone = facts.some(
+    (!fact.complete && fact.signers.length >= fact.needed && !knowsMore(released!, fact));
+  const undone = sinceThen(c).find(
     (fact) => released && fact.asOf > released.asOf && (fact.kind === "request" ? lost(fact) : fact.denied),
   );
+  return { released, undone: undone ?? null };
+}
+
+/** The newest answer that says it is released, when nothing newer undoes that. */
+function releasedFact(c: Context): Fact | null {
+  const { released, undone } = release(c);
   return undone ? null : released;
 }
 
-/** An answer that says there is something newer than this decision. */
-const movedFact = (c: Context): Fact | null =>
-  heard(c).find(
+/** The answers that say there is something newer than this decision. */
+const movedFacts = (c: Context): Fact[] =>
+  heard(c).filter(
     (fact) =>
       fact.kind !== "request" &&
       (fact.n > about(c) || (fact.n === about(c) && (fact.kind === "pr" ? !fact.current : fact.stale))) &&
       !isKnown(c, fact, MOVED),
-  ) ?? null;
+  );
+const movedFact = (c: Context): Fact | null => movedFacts(c)[0] ?? null;
 
 const signs = (fact: Fact): boolean =>
   fact.kind === "hint" ? fact.viewer === "already_signed" : fact.kind === "request" && fact.signers.includes(PERSON_ID);
@@ -152,16 +175,20 @@ const canSign = (fact: Fact): boolean =>
   !signs(fact) && (fact.kind === "hint" ? fact.viewer === "can_sign" : fact.kind === "request" && fact.status === "open");
 /** A deny that the request, or the hint about it, doesn't know: that request is over. */
 const newDeny = (fact: Fact, than: Fact): boolean =>
-  fact.kind !== "request" && fact.denies.some((id) => !than.denies.includes(id));
+  fact.kind !== "request" && knowsMore(fact, than);
 
 /**
- * True when explainHold, knowing this deny, says that the decision passes: a release
+ * True when getPR or explainHold, knowing this deny, says that the decision passes: a release
  * overrules it, or had counted before and this deny is too few to undo that.
  */
 const outlived = (c: Context, deny: Fact): boolean =>
   deny.kind !== "request" &&
+  // A release never covers a newer decision.
+  deny.n === about(c) &&
   known(c).some(
-    (fact) => fact.kind === "hint" && fact.passes && deny.denies.every((id) => fact.denies.includes(id)),
+    (fact) =>
+      (fact.kind === "hint" ? fact.passes : fact.kind === "pr" && fact.released) &&
+      deny.denies.every((id) => fact.denies.includes(id)),
   );
 
 /**
@@ -196,6 +223,9 @@ const AGAIN = "the reader can sign";
 const RELEASABLE = "it still waits for a release";
 const FINISHED = "the checks have finished";
 const NEVER = "the page has never been told so";
+const LOST = "a deny has undone that release";
+const MORE = "more people have denied it";
+const REFUSED = "the gate has refused that";
 const UNDONE = "nothing that the page has been told says so now";
 
 interface Exception {
@@ -229,12 +259,16 @@ const ABOUT_ATTEMPT = [
   "This release request changed.",
 ];
 
-const DENIED_PANEL = [
-  "Denied by a person.",
-  "Denied by {count} people.",
-  "Releasing it overrules the deny.",
-  "Releasing it overrules the denies.",
+const OVERRULES = ["Releasing it overrules the deny.", "Releasing it overrules the denies."];
+const DENIED_PANEL = ["Denied by a person.", "Denied by {count} people.", ...OVERRULES];
+const RELEASED_PANEL = [
+  "Released for this commit.",
+  "Released for this commit, overruling a deny.",
+  "Released with a key.",
+  "Released: a person released this decision with a key (by alice at {time}).",
+  "Released: a person released this decision with a key and overruled a deny (by alice at {time}).",
 ];
+const COMPLETE = "Release complete: {count} of {needed} people approved this exact action.";
 const COUNTS = ["{count} of {needed} people have signed.", "{count} of {needed} people have signed: {people}"];
 
 /** An older answer to the page showed the signature; the latest says nothing about the reader. */
@@ -245,7 +279,7 @@ const forgotten = ({ page }: Context, over: Fact): boolean =>
 const subject = (c: Context): RequestFact | null => c.dialog?.request ?? c.closed;
 
 /**
- * Faults that the page still has, as far as the walks have found them: https://github.com/bulkhead-labs/merge-checkers/issues/406
+ * The contradictions known so far, not all that there may be: https://github.com/bulkhead-labs/merge-checkers/issues/406
  * and https://github.com/bulkhead-labs/merge-checkers/issues/432, by the numbers there.
  * Whoever fixes one removes it here. s419_random_steps.test.tsx has the steps that
  * lead to each, and fails once they no longer do.
@@ -265,6 +299,7 @@ export const KNOWN_FAULTS = {
       "You've signed. Waiting for someone else.",
       "Approval recorded — waiting for {count} more people.",
       "Release recorded.",
+      COMPLETE,
     ],
     why: [DENIED],
     covers: (c) => !c.dialog && !c.page.hint?.viewer,
@@ -301,7 +336,7 @@ export const KNOWN_FAULTS = {
     lines: ["This decision is no longer releasable; the state was refreshed."],
     why: [RELEASABLE],
     afterRefresh: true,
-    covers: (c) => c.page.hint!.denied || c.page.pr.n !== c.started,
+    covers: (c, over) => (over.kind !== "request" && over.denied) || c.page.pr.n !== c.started,
   },
   /** Only the look-up of the reason for a refusal showed it: a deny, a release, a newer commit or the signature. */
   "#432 fault 4": {
@@ -315,7 +350,7 @@ export const KNOWN_FAULTS = {
       "Couldn't check who can release it. Use Refresh.",
       "Review and release",
     ],
-    why: [DENIED, RELEASED, MOVED, SIGNED],
+    why: [DENIED, MORE, RELEASED, MOVED, SIGNED],
     covers: (_, over) => over.kind === "hint" && over.reason,
   },
   /**
@@ -335,19 +370,17 @@ export const KNOWN_FAULTS = {
   },
   /**
    * A deny undid the release, and only the request reads so yet: replaced and no longer
-   * complete, or a new one that is open. The dialog trusts the page's own older read,
-   * which shows the release.
+   * complete, or a new one that is open or ran out. The dialog trusts the page's own older read,
+   * which shows the release. After Close the panel does too.
    */
   "#432 fault 6": {
-    in: ["dialog"],
-    lines: ["This is already released. There's nothing left to sign."],
-    why: [UNDONE],
+    in: ["dialog", "panel"],
+    lines: ["This is already released. There's nothing left to sign.", ...RELEASED_PANEL],
+    why: [UNDONE, LOST],
     covers: ({ page: { pr } }, over) =>
       over.kind === "request" &&
-      (over.status === "superseded" || over.status === "open") &&
       !over.complete &&
       pr.released &&
-      pr.current &&
       pr.n === over.n &&
       pr.asOf < over.asOf,
   },
@@ -400,9 +433,11 @@ export const KNOWN_FAULTS = {
     lines: [
       "A person with a key can release it.",
       "Review and release",
+      ...OVERRULES,
       "You've signed. Waiting for someone else.",
       "Approval recorded — waiting for {count} more people.",
       "Release recorded.",
+      COMPLETE,
       "Release with your key",
       ...NOTHING_HAPPENED,
       ...ABOUT_ATTEMPT,
@@ -412,10 +447,14 @@ export const KNOWN_FAULTS = {
     covers: ({ page: { hint, pr } }, over) =>
       over.kind === "hint" && !over.alone && (!over.reason || hint?.stale === true) && (pr.current || pr.n < over.n),
   },
-  /** As fault 9, for checks that have finished. */
+  /** As fault 9, for checks that have finished: those of the decision shown, or of the newer one that it says to wait for. */
   "#432 fault 11": {
     in: ["panel"],
-    lines: ["Checks are still running.", "It can't be released until its checks finish."],
+    lines: [
+      "Checks are still running.",
+      "It can't be released until its checks finish.",
+      "There's a newer commit, base or policy. Wait for the new checks.",
+    ],
     why: [FINISHED],
     afterRefresh: true,
     covers: () => true,
@@ -430,6 +469,7 @@ export const KNOWN_FAULTS = {
       "This is already released. There's nothing left to sign.",
       ...ABOUT_ATTEMPT,
       ...COUNTS,
+      COMPLETE,
     ],
     why: [RELEASED, MOVED, SIGNED, DENIED, UNDONE],
     covers: (_, over) => over.kind === "hint" && over.alone,
@@ -450,11 +490,51 @@ export const KNOWN_FAULTS = {
     covers: ({ facts, page: { hint } }, over) =>
       Boolean(hint?.viewer) && facts.some((fact) => fact.kind === "request" && signs(fact) && fact.read > over.asked),
   },
+  /**
+   * getPR knows one deny less than explainHold or the request. The page adds explainHold's
+   * only when both are about the same, latest decision, and never the request's.
+   */
+  "#432 fault 15": {
+    in: ["panel"],
+    lines: ["Denied by a person.", "Releasing it overrules the deny."],
+    why: [MORE],
+    afterRefresh: true,
+    covers: ({ page: { pr } }, over) => over.kind === "request" || over.n > pr.n || !pr.current,
+  },
+  /** The gate refused the signature with a 409, the read of the request after it failed, and the dialog goes by the older one. */
+  "#432 fault 16": {
+    in: ["dialog"],
+    lines: ["Release with your key", ...COUNTS],
+    why: [REFUSED],
+    covers: () => true,
+  },
+  /** Only an explainHold about a newer decision knows the deny. */
+  "#432 fault 17": {
+    in: ["panel", "dialog"],
+    lines: [
+      "Passed its checks. Nothing to release.",
+      ...RELEASED_PANEL,
+      "Release recorded.",
+      COMPLETE,
+      "This is already released. There's nothing left to sign.",
+    ],
+    why: [DENIED, UNDONE],
+    afterRefresh: true,
+    covers: ({ page: { pr } }, over) => over.kind === "hint" && over.n > pr.n,
+  },
+  /** The gate has refused to start a release for this decision, and explainHold doesn't say who can sign. */
+  "#432 fault 18": {
+    in: ["panel"],
+    lines: ["A person with a key can release it.", "Review and release", ...OVERRULES],
+    why: [REFUSED],
+    afterRefresh: true,
+    covers: () => true,
+  },
 } satisfies Record<string, Exception>;
 export type KnownFault = keyof typeof KNOWN_FAULTS;
 
 /** Whether `over` makes this line false for this reason through a known fault. A good Refresh ends most of them. */
-function isKnown(c: Context, over: Fact, why: string): boolean {
+function isKnown(c: Context, over: Fact | Refusal, why: string): boolean {
   const { page } = c;
   const refreshed = page.goodRefresh && page.pr.read >= over.read;
   return Object.entries<Exception>(KNOWN_FAULTS).some(
@@ -464,7 +544,7 @@ function isKnown(c: Context, over: Fact, why: string): boolean {
       fault.in.includes(c.place) &&
       fault.lines.includes(c.line) &&
       fault.why.includes(why) &&
-      fault.covers(c, over),
+      (over.kind === "refusal" || fault.covers(c, over)),
   );
 }
 
@@ -502,12 +582,44 @@ function signatureWaits(c: Context): Reason {
   return null;
 }
 
+/** The newest 409 to a start for this decision. */
+const lastRefusal = (c: Context, n: number | null): Refusal | undefined =>
+  c.refusals.filter((one) => one.request === null && one.n === n).at(-1);
+
+/**
+ * That a new release can start. A refused start says no, until an answer from after it says
+ * who can sign, or that a deny stops the decision: only a release takes that away again.
+ */
+function canStart(c: Context): Reason {
+  const refused = lastRefusal(c, about(c));
+  const since = refused && known(c).some((fact) => fact.asOf > refused.asOf && releasable(fact));
+  return (
+    waitsForRelease(c) ??
+    (refused && !since && !isKnown(c, refused, REFUSED) ? told(refused, REFUSED) : null)
+  );
+}
+
+/**
+ * An answer that proves that the decision still waits for a release. A getPR without a deny
+ * doesn't: it looks the same while the gate still has to record the release.
+ */
+const releasable = (fact: Fact): boolean =>
+  fact.kind === "hint"
+    ? fact.viewer !== null
+    : fact.kind === "request"
+      ? fact.status === "open"
+      : fact.current && fact.decided && fact.denied;
+
 /** "You can release it.", and that a decision still waits for a release. */
 function waitsForRelease(c: Context): Reason {
   const released = releasedFact(c);
   const moved = movedFact(c);
   return released ? told(released, RELEASED) : moved ? told(moved, MOVED) : null;
 }
+
+/** The gate's 409 to a signature on the request of the open confirmation. */
+const refusal = (c: Context): Refusal | undefined =>
+  c.refusals.find((one) => one.request === c.dialog!.request.id && !isKnown(c, one, REFUSED));
 
 /** The key button of the confirmation. */
 function offersKey(c: Context): Reason {
@@ -516,6 +628,7 @@ function offersKey(c: Context): Reason {
   const waits = waitsForRelease(c);
   const signed = signedFact(c);
   const deny = known(c).find((fact) => newDeny(fact, request) && !isKnown(c, fact, DENIED));
+  const refused = refusal(c);
   return (
     waits ??
     (pr.n !== request.n
@@ -528,14 +641,24 @@ function offersKey(c: Context): Reason {
             ? told(deny, "there is a deny that the request doesn't list")
             : c.attempt?.unconfirmed
               ? "an answer was lost and the request hasn't been read since"
-              : null)
+              : refused
+                ? told(refused, REFUSED)
+                : null)
   );
+}
+
+/** As `waitsForRelease`, but for a newer decision, for which the page has these very words (web-ui.md, Release panel). */
+function stillOpen(c: Context): Reason {
+  const released = releasedFact(c);
+  const moved = movedFacts(c).find((fact) => fact.n === c.page.pr.n);
+  return released ? told(released, RELEASED) : moved ? told(moved, MOVED) : null;
 }
 
 /** What an attempt left behind: a newer fact about the pull request beats it. */
 function aboutAttempt(c: Context, signed = signedFact(c)): Reason {
   const released = releasedFact(c);
-  const decided = c.attempt && heard(c).find((fact) => fact.n > c.attempt!.n && !isKnown(c, fact, MOVED));
+  const n = c.attempt?.n ?? about(c);
+  const decided = heard(c).find((fact) => fact.n > n && !isKnown(c, fact, MOVED));
   return released
     ? told(released, RELEASED)
     : signed
@@ -545,7 +668,10 @@ function aboutAttempt(c: Context, signed = signedFact(c)): Reason {
         : null;
 }
 
-/** "Nothing was signed" and "Nothing was released". */
+/**
+ * "Nothing was signed" and "Nothing was released". On the panel a newer commit without a
+ * decision, or the end of the request, doesn't end them (web-ui.md, Release panel).
+ */
 function nothingHappened(c: Context): Reason {
   if (c.place === "panel") {
     return aboutAttempt(c);
@@ -573,12 +699,49 @@ function denies({ pr, hint }: PageRead): { stopped: boolean; overruled: boolean;
   };
 }
 
+/** How many people have denied it: the answer that knows most of them is the newest. */
 function deniedBy(c: Context, people: number): Reason {
-  const { pr } = c.page;
-  const released = pr.current ? releasedFact(c) : null;
+  const released = c.page.pr.current ? releasedFact(c) : null;
+  const more = heard(c).find((fact) => fact.denies.length > people && !isKnown(c, fact, MORE));
   return released
     ? told(released, RELEASED)
-    : unless(denies(c.page).counts.includes(people), `the page has been told of ${pr.denies.length} (step ${pr.step})`);
+    : more
+      ? told(more, MORE)
+      : unless(denies(c.page).counts.includes(people), `the page has been told of ${c.page.pr.denies.length} (step ${c.page.pr.step})`);
+}
+
+/** "Releasing it overrules…": that it can still be released, too. */
+const overruling = (c: Context, people: number): Reason => deniedBy(c, people) ?? canStart(c);
+
+/**
+ * "Released…" and "Passed its checks": a denied pull request never reads as either (web-ui.md,
+ * Denied pull requests). Both come before a newer commit in the order of the panel's states.
+ */
+function letThrough(c: Context, shown: boolean): Reason {
+  const { undone } = release(c);
+  const denied = sinceThen(c).find(
+    (fact) =>
+      fact.kind !== "request" && fact.denied && fact.asOf > c.page.pr.asOf && !outlived(c, fact) && !isKnown(c, fact, DENIED),
+  );
+  return !shown
+    ? NEVER
+    : undone && undone.kind === "request" && !isKnown(c, undone, LOST)
+      ? told(undone, LOST)
+      : denied
+        ? told(denied, DENIED)
+        : null;
+}
+
+/** "Release recorded." and "Release complete": a newer deny, unless the line names one. */
+function deniedSince(c: Context, recorded: Fact[]): Fact | undefined {
+  return sinceThen(c).find(
+    (fact) =>
+      fact.kind !== "request" &&
+      fact.denied &&
+      recorded.every((one) => fact.asked >= one.read || newDeny(fact, one)) &&
+      !outlived(c, fact) &&
+      !isKnown(c, fact, DENIED),
+  );
 }
 
 const sameCount = (value: string | undefined, count: number, what: string): Reason =>
@@ -616,8 +779,12 @@ export const SENTENCES: Sentence[] = [
     falseWhen: (c) => {
       const signed = signedFact(c);
       return (
-        waitsForRelease(c) ??
-        (signed ? told(signed, SIGNED) : unless(c.page.hint && canSign(c.page.hint), NEVER))
+        canStart(c) ??
+        (signed
+          ? told(signed, SIGNED)
+          : unless(c.page.hint && canSign(c.page.hint), NEVER) ??
+            // Behind the confirmation the panel is told when the attempt is over.
+            unless(c.dialog || c.page.hint!.read > c.doubt, "an attempt has failed since that was read"))
       );
     },
   },
@@ -625,26 +792,27 @@ export const SENTENCES: Sentence[] = [
   {
     text: "A person with a key can release it.",
     in: "panel",
-    falseWhen: (c) => waitsForRelease(c) ?? unless(c.page.hint && c.page.hint.viewer === null, NEVER),
+    falseWhen: (c) => canStart(c) ?? unless(c.page.hint && c.page.hint.viewer === null, NEVER),
   },
   {
     text: "Couldn't check who can release it. Use Refresh.",
     in: "panel",
     // It is also what the page says beside an explainHold about another decision.
     falseWhen: (c) =>
-      (movedFact(c)?.n === c.page.pr.n || !movedFact(c) ? waitsForRelease(c) : null) ??
+      stillOpen(c) ??
       (c.page.hint && !(c.page.hint.viewer === "can_sign" && c.page.hint.read <= c.doubt)
         ? told(c.page.hint, "explainHold answered")
         : null),
   },
   { text: "Denied by a person.", in: "panel", falseWhen: (c) => deniedBy(c, 1) },
   { text: "Denied by {count} people.", in: "panel", falseWhen: (c, { count }) => deniedBy(c, Number(count)) },
-  { text: "Releasing it overrules the deny.", in: "panel", falseWhen: (c) => deniedBy(c, 1) },
-  { text: "Releasing it overrules the denies.", in: "panel", falseWhen: (c) => deniedBy(c, 2) },
+  { text: "Releasing it overrules the deny.", in: "panel", falseWhen: (c) => overruling(c, 1) },
+  { text: "Releasing it overrules the denies.", in: "panel", falseWhen: (c) => overruling(c, 2) },
   {
     text: "There's a newer commit, base or policy. Wait for the new checks.",
     in: "panel",
-    falseWhen: ({ page }) => unless(!page.pr.current, NEVER),
+    // The second half is about the newer decision.
+    falseWhen: (c) => (c.page.pr.current ? NEVER : checksFinished(c, c.page.pr.n + 1)),
   },
   { text: "Checks are still running.", in: "panel", falseWhen: checksRun },
   {
@@ -655,35 +823,37 @@ export const SENTENCES: Sentence[] = [
   {
     text: "Passed its checks. Nothing to release.",
     in: "panel",
-    falseWhen: ({ page }) => unless(page.pr.approved && !denies(page).stopped, NEVER),
+    falseWhen: (c) => letThrough(c, c.page.pr.approved && !denies(c.page).stopped),
   },
   {
     text: "Released for this commit.",
     in: "panel",
-    falseWhen: ({ page }) => unless(page.pr.released && !page.pr.overruled && !denies(page).stopped, NEVER),
+    falseWhen: (c) => letThrough(c, isReleased(c.page) && !denies(c.page).overruled),
   },
   {
     text: "Released for this commit, overruling a deny.",
     in: "panel",
-    falseWhen: ({ page }) => unless(denies(page).overruled && !denies(page).stopped, NEVER),
+    falseWhen: (c) => letThrough(c, isReleased(c.page) && denies(c.page).overruled),
   },
   {
     text: "GitHub hasn't been updated yet.",
     in: "panel",
+    // Only getPR says what GitHub has.
     falseWhen: ({ page }) => unless(!page.pr.settled, told(page.pr, "GitHub has been updated")),
   },
-  { text: "Released with a key.", in: "panel", falseWhen: ({ page }) => unless(isReleased(page), NEVER) },
+  { text: "Released with a key.", in: "panel", falseWhen: (c) => letThrough(c, isReleased(c.page)) },
   {
     text: "Released: a person released this decision with a key (by alice at {time}).",
     in: "panel",
-    falseWhen: ({ page }) => releasedByReader(page, false),
+    falseWhen: (c) => letThrough(c, releasedByReader(c.page, false)),
   },
   {
     text: "Released: a person released this decision with a key and overruled a deny (by alice at {time}).",
     in: "panel",
-    falseWhen: ({ page }) => releasedByReader(page, true),
+    falseWhen: (c) => letThrough(c, releasedByReader(c.page, true)),
   },
-  { text: "Review and release", in: "panel", falseWhen: waitsForRelease },
+  // It stays when the reader has signed: a hint never locks signing (web-ui.md, Release panel).
+  { text: "Review and release", in: "panel", falseWhen: canStart },
   { text: "Open the request", in: "panel", falseWhen: signatureWaits },
   {
     text: "Starting release…",
@@ -697,14 +867,7 @@ export const SENTENCES: Sentence[] = [
     in: "panel",
     falseWhen: (c) => {
       const recorded = known(c).filter((fact) => fact.kind === "request" && fact.complete);
-      const over = known(c).find(
-        (fact) =>
-          fact.kind !== "request" &&
-          fact.denied &&
-          recorded.every((one) => fact.asked >= one.read || newDeny(fact, one)) &&
-          !outlived(c, fact) &&
-          !isKnown(c, fact, DENIED),
-      );
+      const over = deniedSince(c, recorded);
       const moved = movedFact(c);
       return recorded.length === 0 ? NEVER : over ? told(over, DENIED) : moved ? told(moved, MOVED) : null;
     },
@@ -737,12 +900,10 @@ export const SENTENCES: Sentence[] = [
     text: "This decision is no longer releasable; the state was refreshed.",
     in: "panel",
     falseWhen: (c) => {
-      const { hint } = c.page;
-      return c.started === null
-        ? NEVER
-        : hint?.viewer && !isKnown(c, hint, RELEASABLE)
-          ? told(hint, RELEASABLE)
-          : null;
+      const refused = lastRefusal(c, c.started);
+      const waits =
+        refused && newest(known(c).filter((fact) => fact.asked >= refused.read && releasable(fact) && !isKnown(c, fact, RELEASABLE)));
+      return !refused ? NEVER : waits && !waitsForRelease(c) ? told(waits, RELEASABLE) : null;
     },
   },
 
@@ -770,6 +931,8 @@ export const SENTENCES: Sentence[] = [
   {
     text: "We couldn't load the latest state. Close this and use Refresh before you try again.",
     in: "dialog",
+    // It is about the read of the request. The release and the signature answer what that
+    // read was for; a newer commit or a deny doesn't, and the advice still holds.
     falseWhen: (c) => {
       const since = c.facts.find(
         (fact) => fact.kind === "request" && fact.id === c.dialog!.request.id && fact.read > (c.attempt?.failed ?? 0),
@@ -793,25 +956,36 @@ export const SENTENCES: Sentence[] = [
     falseWhen: (c) => {
       const expired = known(c).find((fact) => fact.kind === "request" && fact.status === "expired");
       const released = releasedFact(c);
-      const signed = c.place === "panel" ? signedFact(c) : null;
-      return released
-        ? told(released, RELEASED)
-        : signed
-          ? told(signed, SIGNED)
-          : unless(expired, NEVER);
+      return expired
+        ? c.place === "panel"
+          ? aboutAttempt(c)
+          : released && told(released, RELEASED)
+        : NEVER;
     },
   },
   {
     text: "Release complete: {count} of {needed} people approved this exact action.",
     in: "both",
-    falseWhen: (c, { count, needed }) =>
-      unless(
-        (c.place === "dialog" ? [blocked(c)] : c.facts).some(
-          (fact) =>
-            fact.kind === "request" && fact.complete && fact.signers.length === Number(count) && fact.needed === Number(needed),
-        ),
-        NEVER,
-      ),
+    falseWhen: (c, { count, needed }) => {
+      const complete = (c.place === "dialog" ? [blocked(c)] : known(c)).filter(
+        (fact) =>
+          fact.kind === "request" && fact.complete && fact.signers.length === Number(count) && fact.needed === Number(needed),
+      );
+      // The line can go on to say that it was denied or has changed since.
+      const named = c.whole.includes(" since.");
+      const over = deniedSince(c, complete);
+      // In the confirmation it is about "this exact action", whatever came after it.
+      const moved = c.place === "panel" ? movedFact(c) : null;
+      return complete.length === 0
+        ? NEVER
+        : named
+          ? null
+          : over
+            ? told(over, DENIED)
+            : moved
+              ? told(moved, MOVED)
+              : null;
+    },
   },
   {
     text: "Someone has denied the pull request since.",
@@ -821,17 +995,24 @@ export const SENTENCES: Sentence[] = [
   {
     text: "The pull request has changed since.",
     in: "both",
-    falseWhen: (c) => unless(movedFact(c) || known(c).some(ended) || (c.dialog && c.page.pr.n !== blocked(c).n), NEVER),
+    falseWhen: (c) =>
+      unless(
+        movedFact(c) ||
+          known(c).some((fact) => fact.kind === "request" && fact.status === "superseded") ||
+          (c.dialog && c.page.pr.n !== blocked(c).n),
+        NEVER,
+      ),
   },
   {
     text: "This is already released. There's nothing left to sign.",
-    // The panel says "Released…" itself as soon as the page has read it.
+    // The panel says "Released…" itself as soon as the page has read it. A newer commit
+    // doesn't make it false: it is about the decision that this request is for.
     in: "dialog",
     falseWhen: (c) =>
       unless(
         releasedFact(c) ||
           isKnown(c, blocked(c), UNDONE) ||
-          known(c).some((fact) => fact.kind === "hint" && fact.denied && isKnown(c, fact, UNDONE)),
+          sinceThen(c).some((fact) => fact.kind === "hint" && fact.denied && isKnown(c, fact, UNDONE)),
         UNDONE,
       ),
   },
@@ -950,21 +1131,30 @@ export const SENTENCES: Sentence[] = [
   { text: "Close", in: "dialog", stands: "It is a button that is always there." },
 ];
 
+/** The newest answer about decision `from` or a later one, when that one's checks have finished. */
+function checksFinished(c: Context, from: number): Reason {
+  const now = newest(
+    heard(c).filter((fact) => fact.kind !== "request" && fact.n >= from && !isKnown(c, fact, FINISHED)),
+  );
+  // A newer one can be out of date itself; then there are new checks to wait for again.
+  return now && now.kind !== "request" && now.decided && !(now.n > c.page.pr.n && now.kind === "hint" && now.stale)
+    ? told(now, FINISHED)
+    : null;
+}
+
 function checksRun(c: Context): Reason {
-  const { hint, pr } = c.page;
-  return pr.decided ? NEVER : hint?.decided && !isKnown(c, hint, FINISHED) ? told(hint, FINISHED) : null;
+  return c.page.pr.decided ? NEVER : checksFinished(c, c.page.pr.n);
 }
 
 const isReleased = (page: PageRead): boolean =>
   (page.pr.released || denies(page).overruled) && !denies(page).stopped;
 
-function releasedByReader(page: PageRead, deny: boolean): Reason {
+function releasedByReader(page: PageRead, deny: boolean): boolean {
   const summary = page.hint?.summary ?? "";
-  return unless(
+  return (
     isReleased(page) &&
-      summary.includes(`(by ${PERSON_ID} at `) &&
-      summary.includes("overruled") === deny,
-    NEVER,
+    summary.includes(`(by ${PERSON_ID} at `) &&
+    summary.includes("overruled") === deny
   );
 }
 
@@ -973,10 +1163,13 @@ function signedCount(c: Context, count: number, people: string[]): Reason {
   const { signers } = request;
   const signed = signedHere(c);
   const released = request.complete ? null : releasedFact(c);
+  const refused = signs(request) ? undefined : refusal(c);
   return released
     ? told(released, RELEASED)
     : signed && !signs(request)
       ? told(signed, "the reader has signed too")
+      : refused?.code === "conflict"
+        ? told(refused, "this key has signed it before")
       : unless(
           count === signers.length && people.length === count && people.includes("alice (You)") === signers.includes(PERSON_ID),
           `the page has been told that ${signers.length} people have signed`,
