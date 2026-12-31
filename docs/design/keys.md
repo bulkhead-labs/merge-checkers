@@ -151,7 +151,7 @@ Every release, approval and settings change is a WebAuthn signature over the exa
   increments on every assertion. Nothing bypasses keys; trying a real YubiKey by
   hand is part of the release checklist, and no automated test covers it. The browser tests drive the real
   React UI and Chrome virtual authenticator end to end: bootstrap invite
-  enrollment, discoverable sign-in, Needs release/PR detail diff+findings, release
+  enrollment, discoverable sign-in, pull request list and PR detail diff+findings, release
   confirmation and proposal approval; hardware (`defaultBackupEligibility`/
   `defaultBackupState` false) vs synced-passkey (true/true) keys; the fixed
   virtual-authenticator AAGUID positive/wrong allowlists; two-person quorum

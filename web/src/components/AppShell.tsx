@@ -30,7 +30,7 @@ interface NavItem {
 
 const MAIN_ITEMS: NavItem[] = [
   { to: "/", label: "Home", icon: "home" },
-  { to: "/holds", label: "Pull requests", icon: "pull-requests" },
+  { to: "/prs", label: "Pull requests", icon: "pull-requests" },
   { to: "/policy", label: "Rules", icon: "rules" },
   { to: "/people", label: "People", icon: "people" },
 ];
@@ -55,9 +55,8 @@ function isActivePath(currentPath: string | undefined, to: string): boolean {
       currentPath.startsWith("/proposals/")
     );
   }
-  if (to === "/holds") {
+  if (to === "/prs") {
     return (
-      currentPath === "/holds" ||
       currentPath === "/prs" ||
       currentPath.startsWith("/prs/") ||
       currentPath.startsWith("/release-requests/")

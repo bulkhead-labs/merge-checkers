@@ -219,8 +219,7 @@ describe("S-258 V3 PR screens safety guards", () => {
     for (const file of [
       "screens/ReleaseRequest.tsx",
       "screens/PRDetail.tsx",
-      "screens/Holds.tsx",
-      "screens/PRs.tsx",
+      "screens/PullRequests.tsx",
       "screens/Proposal.tsx",
       "screens/People.tsx",
       "components/ChangePeople.tsx",
@@ -237,7 +236,6 @@ describe("S-258 V3 PR screens safety guards", () => {
       "components/SignedFields.tsx",
       "components/SignPanel.tsx",
       "components/PRRow.tsx",
-      "components/PRTabs.tsx",
       "components/LiveStatus.tsx",
       "screens/Overview.tsx",
       "lib/overview.ts",
@@ -254,6 +252,8 @@ describe("S-258 V3 PR screens safety guards", () => {
       "lib/keystate.ts",
       "lib/prcontent.ts",
       "lib/prwords.ts",
+      "lib/prlist.ts",
+      "lib/prpaths.ts",
       "lib/text.ts",
       "policy/people.ts",
     ]) {

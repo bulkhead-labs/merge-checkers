@@ -463,7 +463,7 @@ accept a `propose` token (or session) only to start a pending request and
 return the exact signed action, `digest` (unpadded base64url of the 32-byte
 JCS digest), server-rendered defensive `display` text and `approve_url`
 (origin-relative `/release-requests/{release_request_id}` for #56 and
-`/proposals/{proposal_id}` for #58, served by UI #59 at `/holds`,
+`/proposals/{proposal_id}` for #58, served by UI #59 at `/prs`,
 `/prs/{owner}/{repo}/{number}` and `/release-requests/{request_id}` for the
 release screens and `/proposals/{proposal_id}` for the proposal approval
 screen; the UI accepts only same-origin known `approve_url` paths and falls
@@ -879,9 +879,9 @@ for that exact action.
   (newer policy, head, base or base ref), an unrecorded/deciding decision, a
   decision that is not releasable or already passes, or an existing request
   whose quorum is satisfied is `409 invalid_state`. Whether it passes is judged
-  with the denies on the commit now, so a passed decision that was denied since
-  can be released. The request lists every deny on the commit in `overrules`,
-  also when they are too few to stop it. While an existing request
+  with the denies on the commit now, so a passed decision that denies stop now
+  does not count as passing. The request lists every deny on the commit in
+  `overrules`, also when they are too few to stop it. While an existing request
   for the decision is current, unexpired (`now <= expires`) and lists every
   deny, a new call
   returns it `200` (same id/action/nonce/expires and same `base_ref`, no new
@@ -903,11 +903,13 @@ for that exact action.
   returns the derived `ReleaseRequest`; unknown or other-org ids are
   `404 not_found`; a projection row that disagrees with the verified
   `release.requested` event at created_seq, or any verified fact that fails
-  verification, is `500 chain_invalid`. `status` is worked out on every
-  read and never stored. The first that fits wins: `superseded` when the latest
+  verification, is `500 chain_invalid`. A release signed with a key that was
+  revoked later still verifies when the decision's latest recorded result is a
+  pass from between the signature and the revocation. `status` is worked out on
+  every read and never stored. The first that fits wins: `superseded` when the latest
   verified policy hash, latest snapshot head/base/base_ref or latest decision
-  for `(repo, pr)` differs from the action, or when the engine counts no release
-  for the action and a deny on the commit isn't in `overrules`; `released` when
+  for `(repo, pr)` (as in `getPR`, not the one `listPRs` shows) differs from the
+  action, or when the engine counts no release for the action and a deny on the commit isn't in `overrules`; `released` when
   the engine counts a release for the exact action; `expired` when
   `now > expires`; otherwise `open`. `ReleaseRequest.status` in
   [`api/openapi.yaml`](../../api/openapi.yaml) says what each value means and
@@ -1086,8 +1088,9 @@ specified in [`proposal-events.md`](proposal-events.md).
   returned `200` without a new event; same-action open rows whose base policy is
   out of date, or that expired before they had their approvals, are superseded
   (`stale_base`/`precondition`) and a new proposal is created `201`. An approved
-  one waiting for `applies_at` never expires. A rejected change can be suggested
-  again: it is closed, so the same action creates a new proposal. An optional `Idempotency-Key` (1..128 bytes) is stored on
+  one waiting for `applies_at` never expires. A rejected proposal is closed, so
+  it does not block a new one for the same action. An optional
+  `Idempotency-Key` (1..128 bytes) is stored on
   `proposal.created`: the same key with the same action returns the existing
   proposal `200`, also when that one is closed (applied, superseded, expired or
   rejected), so a client that wants a new one sends a new key; the same key with a
@@ -1203,9 +1206,11 @@ format. There is no MCP tool for them.
   forbidden`. The first well-formed attempt uses up the begun reject, right or
   wrong.
 
-One person who could approve the proposal is enough, whatever `admin_quorum`
-says, also when they suggested or approved it. A pending proposal can be rejected
-until `expires_at`, an approved one until it applies.
+One person's reject is enough, whatever `admin_quorum` says, also when they
+suggested or approved the proposal. `expires_at` ends this for a pending proposal
+but not for an approved one. The table lists every refusal, so there may be nobody
+who can reject a proposal: the only admin can't reject a change that revokes their
+own key.
 
 | Answer | When |
 | --- | --- |
@@ -1229,11 +1234,12 @@ paths.
 
 ### `GET /v1/prs` (`listPRs`)
 
-- Lists one item per `(repo, PR)` that has at least one decision, using each
-  PR's **latest** decision: greatest effective order, the later of
+- Lists one item per `(repo, PR)` that has at least one decision and shows one
+  decision for it, selected as described below. A PR's **latest** decision is the
+  one with the greatest effective order: the later of
   `opened_seq` and the newest `policy.version` seq for the decision's policy
-  hash, then `opened_seq` newest first; pages are ordered by the selected
-  latest decision's `opened_seq` newest first (the cursor is its
+  hash, then `opened_seq` newest first. Pages are ordered by the
+  shown decision's `opened_seq` newest first (the cursor is its
   `opened_seq`). Reinstalling a historical policy hash (A -> B -> A)
   therefore makes the existing decision under that hash the latest one
   again. PRs with a
@@ -1247,7 +1253,7 @@ paths.
   (`deciding|held|pending|approved|needs_release`). `held` and `pending` are
   the recorded outcome, which a release never changes, so they include
   released PRs. A denied PR keeps the outcome its checks gave it, so `approved`
-  can include one: read `deny_state`. `needs_release` is every PR whose latest
+  can include one: read `deny_state`. `needs_release` is every PR whose shown
   decision is recorded with `passes` false: held, pending or denied. A new deny
   is in `deny_state` at once and in this filter when `decision.combine` has
   recorded it, a moment later. The filter runs before the page
@@ -1256,18 +1262,43 @@ paths.
   PR stays in `needs_release`, because the gate does not record closing.
 - Body: `{"items":[PRSummary], "next_cursor": string|null}` with
   `PRSummary = {owner, repo, number, title|null, passes|null, decision:
-  DecisionSummary}` and
+  DecisionSummary, outdated_by: "pull_request"|"rules"|null, decided_in_pr:
+  int|null, released_by: string[]|null, denied_by: {people:[string], needed:int, reason:string|null}|null}`
+  and
   `DecisionSummary = {decision_id, head_sha, base_sha, base_ref, policy_hash,
   class, status, complete, valid, opened_seq, recorded_seq|null,
   verdicts:[{check, kind}], deny_state}`. `status` is `deciding` while
-  `outcome` is NULL, otherwise the outcome of the latest `decision.recorded`.
-  `DecisionSummary.status` in [`api/openapi.yaml`](../../api/openapi.yaml)
-  says what each value means; `Decision` uses the same rule.
-  The latest decision is selected per `(repo, pr)`
-  across all its base branches (the effective order above), and `base_ref` is
-  the decision key's base branch. UI note: the `/prs` screen shows each row's
-  base branch, the per-base GitHub check name `merge-checkers/<branch>` and
-  the short gated base commit SHA under it in smaller text.
+  `outcome` is NULL, otherwise the outcome of the decision's latest
+  `decision.recorded`. `DecisionSummary.status` in
+  [`api/openapi.yaml`](../../api/openapi.yaml) says what each value means;
+  `Decision` uses the same rule.
+- One decision is selected per `(repo, pr)`
+  across all its base branches: the PR's own one for the head, base and base ref
+  of its latest snapshot, else the latest in the effective order above, which
+  also decides between several. A PR that went back to a commit it had before gets
+  no new decision, so its row is that commit's. The filters and the cursor use
+  the selected decision, and `base_ref` is
+  the decision key's base branch.
+- `outdated_by` uses the same comparison as `getPR`'s `current`: the latest
+  verified snapshot differs in head, base or base ref means `pull_request`
+  (which wins), else a different latest policy hash means `rules`, else null.
+  `getPR` still takes the latest decision, so the two can differ after a PR went
+  back to an earlier commit.
+- `decided_in_pr` is set only on an outdated row, when the decision for its latest
+  snapshot and the latest rules was opened for another PR of the repo, which had
+  the same head, base and base ref then. That PR may have moved on since, so its
+  own row can be about another version: don't read this PR's result from it. That
+  decision is fixed, so this PR gets no checks of its own, and the other fields of
+  the row are about its own older decision, whether that one was held, passed,
+  released or denied.
+  `released_by` is the sorted distinct people of the counted releases of the
+  decision that passes because of a release or of the overruling judgement;
+  it is null when the decision was not released or a deny stops it.
+  `denied_by` is the verified denies on the latest decision's commit: sorted
+  distinct person ids, the lowest number needed to stop it, and the reason
+  only when there is exactly one deny (untrusted text, rendered as text only);
+  null when `deny_state` is `none`. One page reads the policy once and only
+  verifies the denies once; rows never read findings, diff or content.
 - `title` is the title in the PR's latest recorded input, the same source as
   `getPRContent`: **untrusted text written by the PR author**, to be rendered
   as text only. Invalid UTF-8 becomes U+FFFD and it is capped at 1 KiB on a

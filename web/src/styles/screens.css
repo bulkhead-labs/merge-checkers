@@ -572,34 +572,13 @@ fieldset.check-card.nested {
   margin-bottom: 0;
 }
 
-.pr-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px;
-  margin: 0 0 16px;
-  border-bottom: 1px solid var(--color-divider);
+.pr-part {
+  margin-top: 1.5rem;
 }
 
-.pr-tabs a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 36px;
-  padding: 7px 12px;
-  margin-bottom: -1px;
-  border-bottom: 2px solid transparent;
-  color: var(--color-muted);
-  text-decoration: none;
-}
-
-.pr-tabs a:hover {
-  color: var(--color-text);
-  background: var(--color-hover);
-}
-
-.pr-tabs a[aria-current="page"] {
-  color: var(--color-text);
-  border-bottom-color: var(--color-accent-text);
-  font-weight: 700;
+.pr-part-title {
+  margin: 0 0 0.25rem;
+  font-size: 1.05rem;
 }
 
 .pr-list {

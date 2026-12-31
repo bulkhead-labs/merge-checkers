@@ -365,24 +365,23 @@ const SESSION = {
 describe("S-257-3 shell", () => {
   it("renders the wide/narrow rail markup with Home, Pull requests, Rules, People, Status and Activity log only", () => {
     const html = renderToStaticMarkup(
-      <AppShell session={SESSION} currentPath="/holds">
+      <AppShell session={SESSION} currentPath="/prs">
         <p>content</p>
       </AppShell>,
     );
     expect(html).toContain("Home");
     expect(html).toContain('href="/"');
     expect(html).toContain("Pull requests");
-    expect(html).toContain('href="/holds"');
+    expect(html).toContain('href="/prs"');
     expect(html).not.toContain("All PRs");
-    expect(html).not.toContain('href="/prs"');
     expect(html).toContain('href="/policy"');
     expect(html).toContain('href="/posture"');
     expect(html).toContain('href="/audit"');
     for (const old of ["Overview", "Policy", "Posture", "Audit"]) {
       expect(html).not.toContain(old);
     }
-    expect(html.indexOf('href="/"')).toBeLessThan(html.indexOf('href="/holds"'));
-    expect(html.indexOf('href="/holds"')).toBeLessThan(html.indexOf('href="/policy"'));
+    expect(html.indexOf('href="/"')).toBeLessThan(html.indexOf('href="/prs"'));
+    expect(html.indexOf('href="/prs"')).toBeLessThan(html.indexOf('href="/policy"'));
     expect(html.indexOf('href="/policy"')).toBeLessThan(html.indexOf('href="/people"'));
     expect(html).toContain('aria-current="page"');
     expect(html).toContain("My keys");

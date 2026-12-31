@@ -40,7 +40,6 @@ const SWEEP: Record<string, { screen: string }> = {
   people: { screen: "people" },
   keys: { screen: "keys" },
   prs: { screen: "prs" },
-  holds: { screen: "holds" },
   policy: { screen: "policy" },
   "policy-edit": { screen: "policy-edit" },
   posture: { screen: "posture" },
@@ -253,13 +252,13 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
     await test.step("S-305-1 the check fails on each fault, names it, and passes once removed", async () => {
       for (const vp of VIEWPORTS) {
         await page.setViewportSize({ width: vp.width, height: vp.height });
-        await page.goto(appOrigin() + "/holds", { waitUntil: "domcontentloaded" });
-        await expect(page.getByTestId("holds-table")).toContainText(`#${pr2.pr}`, {
+        await page.goto(appOrigin() + "/prs", { waitUntil: "domcontentloaded" });
+        await expect(page.getByTestId("prs-needs")).toContainText(`#${pr2.pr}`, {
           timeout: 15_000,
         });
         await expectScreenFits(page, {
           screen: "holds clean",
-          loaded: page.getByTestId("holds"),
+          loaded: page.getByTestId("prs"),
         });
 
         const faults = [
@@ -273,7 +272,7 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
           const message = await failureMessage(
             expectScreenFits(page, {
               screen: `faulty holds ${entry.fault}`,
-              loaded: page.getByTestId("holds"),
+              loaded: page.getByTestId("prs"),
             }),
           );
           expect(message, `${entry.fault} fault must fail`).not.toBe("");
@@ -284,7 +283,7 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
           await removeFaults(page);
           await expectScreenFits(page, {
             screen: `holds after ${entry.fault}`,
-            loaded: page.getByTestId("holds"),
+            loaded: page.getByTestId("prs"),
           });
         }
       }
@@ -304,7 +303,7 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
         box.append(details);
         (document.querySelector(".app-main") ?? document.body).append(box);
       });
-      const closedBox = { screen: "holds with a section", loaded: page.getByTestId("holds") };
+      const closedBox = { screen: "holds with a section", loaded: page.getByTestId("prs") };
       await expectScreenFits(page, closedBox);
       await page.locator("#s305-closed details").evaluate((el) => el.setAttribute("open", ""));
       expect(await failureMessage(expectScreenFits(page, closedBox))).toContain(
@@ -324,14 +323,14 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
       await page.route("**/v1/prs*", holdHandler);
       try {
         await page.setViewportSize({ width: 1280, height: 720 });
-        await page.goto(appOrigin() + "/holds", { waitUntil: "domcontentloaded" });
-        await expect(page.getByTestId("holds-loading")).toBeVisible({
+        await page.goto(appOrigin() + "/prs", { waitUntil: "domcontentloaded" });
+        await expect(page.getByTestId("prs-loading")).toBeVisible({
           timeout: 15_000,
         });
         const message = await failureMessage(
           expectScreenFits(page, {
             screen: "loading holds",
-            loaded: page.getByTestId("holds"),
+            loaded: page.getByTestId("prs"),
             timeoutMs: 700,
           }),
         );
@@ -350,7 +349,7 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
       // The two-line list clamp on a real long title at 390.
       await page.setViewportSize({ width: 390, height: 844 });
       await page.goto(appOrigin() + "/prs", { waitUntil: "domcontentloaded" });
-      await expect(page.getByTestId("prs-table")).toContainText(`#${pr1.pr}`, {
+      await expect(page.getByTestId("prs")).toContainText(`#${pr1.pr}`, {
         timeout: 15_000,
       });
       const rowClamp = await page
@@ -394,8 +393,8 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
 
       // The ellipsis on the signed-in login, cloned with a long login.
       await page.setViewportSize({ width: 390, height: 844 });
-      await page.goto(appOrigin() + "/holds", { waitUntil: "domcontentloaded" });
-      await expect(page.getByTestId("holds")).toBeVisible({ timeout: 15_000 });
+      await page.goto(appOrigin() + "/prs", { waitUntil: "domcontentloaded" });
+      await expect(page.getByTestId("prs")).toBeVisible({ timeout: 15_000 });
       const cloneState = await page.evaluate(() => {
         const original = document.querySelector('[data-testid="signed-in-user"]');
         if (!original) {
@@ -417,7 +416,7 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
       expect(cloneState.nowrap).toBe("nowrap");
       await expectScreenFits(page, {
         screen: "holds with a long login",
-        loaded: page.getByTestId("holds"),
+        loaded: page.getByTestId("prs"),
       });
 
       // Vertical clipping on the allowlisted element still fails.
@@ -431,7 +430,7 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
       const vertical = await failureMessage(
         expectScreenFits(page, {
           screen: "holds with a vertically clipped login",
-          loaded: page.getByTestId("holds"),
+          loaded: page.getByTestId("prs"),
         }),
       );
       expect(vertical).toContain("span#s305-ellipsis-clone");
@@ -454,7 +453,7 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
       const ellipsis = await failureMessage(
         expectScreenFits(page, {
           screen: "holds with an unlisted ellipsis",
-          loaded: page.getByTestId("holds"),
+          loaded: page.getByTestId("prs"),
         }),
       );
       expect(ellipsis).toContain("div#s305-ellipsis-other");
@@ -486,7 +485,7 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
       const clamped = await failureMessage(
         expectScreenFits(page, {
           screen: "holds with an unlisted line clamp",
-          loaded: page.getByTestId("holds"),
+          loaded: page.getByTestId("prs"),
         }),
       );
       expect(clamped).toContain("div#s305-clamp-other");
@@ -497,7 +496,7 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
       );
       await expectScreenFits(page, {
         screen: "holds after allowlist checks",
-        loaded: page.getByTestId("holds"),
+        loaded: page.getByTestId("prs"),
       });
     });
 
@@ -597,17 +596,17 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
         await fits("released pr detail", page.getByTestId("pr-detail"), "pr");
 
         // Holds and PRs lists.
-        await page.goto(appOrigin() + "/holds", { waitUntil: "domcontentloaded" });
-        await expect(page.getByTestId("holds-table")).toContainText(`#${pr2.pr}`, {
+        await page.goto(appOrigin() + "/prs", { waitUntil: "domcontentloaded" });
+        await expect(page.getByTestId("prs-needs")).toContainText(`#${pr2.pr}`, {
           timeout: 15_000,
         });
-        await fits("holds", page.getByTestId("holds-table"), "holds");
+        await fits("holds", page.getByTestId("prs"));
 
         await page.goto(appOrigin() + "/prs", { waitUntil: "domcontentloaded" });
-        await expect(page.getByTestId("prs-table")).toContainText(`#${pr1.pr}`, {
+        await expect(page.getByTestId("prs")).toContainText(`#${pr1.pr}`, {
           timeout: 15_000,
         });
-        await fits("prs", page.getByTestId("prs-table"), "prs");
+        await fits("prs", page.getByTestId("prs"), "prs");
 
         // People: list, keys expanded, add form open.
         await page.goto(appOrigin() + "/people", { waitUntil: "domcontentloaded" });

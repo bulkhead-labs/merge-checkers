@@ -1,7 +1,7 @@
 import { expect, test } from "playwright/test";
 import type { Locator, Page, Route } from "playwright";
 
-import { pushPR } from "./support/control";
+import { pushPR, waitCheck } from "./support/control";
 import { expectScreenFits } from "./support/overflow";
 import { setUpGate } from "./support/people";
 import {
@@ -225,27 +225,6 @@ async function tabUntil(
   throw new Error("tabUntil did not find the target focus stop");
 }
 
-async function expectSignerSettled(page: Page): Promise<void> {
-  await expect
-    .poll(
-      async () =>
-        page.evaluate(async () => {
-          const response = await fetch("/v1/events?after=0&limit=100", {
-            headers: { Accept: "application/json" },
-          });
-          if (!response.ok) {
-            return false;
-          }
-          const body = (await response.json()) as {
-            events?: Array<{ type?: string }>;
-          };
-          return (body.events ?? []).some((event) => event.type === "signer.settled");
-        }),
-      { timeout: 30_000 },
-    )
-    .toBe(true);
-}
-
 test("S-307-2e S-307-3 S-307-4 Audit in words, keyboard and screen fit", async ({ browser }) => {
   await preflightUI();
   const alice = await newHuman(browser);
@@ -262,8 +241,8 @@ test("S-307-2e S-307-3 S-307-4 Audit in words, keyboard and screen fit", async (
         title: "Held PR for Audit",
         author: "carol",
       });
-      await page.goto(appOrigin() + "/holds", { waitUntil: "domcontentloaded" });
-      await expect(page.getByTestId("holds-table")).toContainText(`#${pr.pr}`, {
+      await page.goto(appOrigin() + "/prs", { waitUntil: "domcontentloaded" });
+      await expect(page.getByTestId("prs-needs")).toContainText(`#${pr.pr}`, {
         timeout: 20_000,
       });
       await page.goto(appOrigin() + `/prs/local/app/${pr.pr}`, {
@@ -272,7 +251,9 @@ test("S-307-2e S-307-3 S-307-4 Audit in words, keyboard and screen fit", async (
       await expect(page.getByTestId("pr-detail")).toBeVisible({ timeout: 15_000 });
       await startRelease(alice, pr, 1, 0);
       await approveReleaseSuccess(alice, 1);
-      await expectSignerSettled(page);
+      // The hold already has a signer.settled of its own, so wait for this
+      // release's success report, the last sentence below.
+      await waitCheck({ head: pr.head, decision_id: pr.decision_id, conclusion: "success" });
 
       await page.goto(appOrigin() + "/audit", { waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("audit")).toBeVisible({ timeout: 15_000 });

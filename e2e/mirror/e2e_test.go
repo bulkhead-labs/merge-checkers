@@ -364,18 +364,17 @@ func TestS_115_MirrorDeployAndFullPipeline(t *testing.T) {
 	// ---- S-115-3: real event flow -> mirror backfill -> verify/doctor -> ClickHouse ----
 	t.Run("S-115-3 backfill verify doctor ClickHouse", func(t *testing.T) {
 		// Held workflow PR and clean README PR; merge the clean PR.
-		_, ciPR := g.openPRAndWait(t, "ci-edit", "workflow change "+r.canary, map[string]string{
+		heldHead, _ := g.openPRAndWait(t, "ci-edit", "workflow change "+r.canary, map[string]string{
 			".github/workflows/ci.yml": "name: ci\non: [push]\njobs: {}\n",
 		}, "edit workflow")
-		_ = ciPR
 		rowsAfterHeld := g.snapshotEvents(t)
-		assertDecisionOutcome(t, rowsAfterHeld, "held", "failure")
+		assertDecisionOutcome(t, rowsAfterHeld, heldHead, "held", "failure")
 
-		_, docsPR := g.openPRAndWait(t, "docs-edit", "docs change "+r.canary, map[string]string{
+		cleanHead, docsPR := g.openPRAndWait(t, "docs-edit", "docs change "+r.canary, map[string]string{
 			"README.md": "docs edit " + r.canary + "\n",
 		}, "edit docs")
 		rowsAfterClean := g.snapshotEvents(t)
-		assertDecisionOutcome(t, rowsAfterClean, "approved", "success")
+		assertDecisionOutcome(t, rowsAfterClean, cleanHead, "approved", "success")
 		g.mergePR(t, docsPR)
 
 		head := g.head(t)
@@ -465,11 +464,11 @@ func TestS_115_MirrorDeployAndFullPipeline(t *testing.T) {
 
 		// Real gate flow while the object store is down: Postgres advances and
 		// the gate settles/merges normally.
-		_, outagePR := g.openPRAndWait(t, "mirror-outage", "outage change "+r.canary, map[string]string{
+		outageHead, outagePR := g.openPRAndWait(t, "mirror-outage", "outage change "+r.canary, map[string]string{
 			"README.md": "outage edit " + r.canary + "\n",
 		}, "outage change")
 		rowsDuringOutage := g.snapshotEvents(t)
-		assertDecisionOutcome(t, rowsDuringOutage, "approved", "success")
+		assertDecisionOutcome(t, rowsDuringOutage, outageHead, "approved", "success")
 		g.mergePR(t, outagePR)
 		afterHead := g.head(t)
 		if afterHead.Seq <= beforeHead.Seq {

@@ -20,7 +20,7 @@ test.setTimeout(170_000);
 /** Name, path, screen test id and page heading of every menu and account link. */
 const ITEMS = [
   ["Home", "/", "overview", "Home"],
-  ["Pull requests", "/holds", "holds", "Pull requests"],
+  ["Pull requests", "/prs", "prs", "Pull requests"],
   ["Rules", "/policy", "policy", "Rules"],
   ["People", "/people", "people", "People"],
   ["Status", "/posture", "posture", "Status"],
@@ -161,8 +161,8 @@ test("S-363-1 the shared layout on the real stack", async ({ browser }) => {
         await page.setViewportSize({ width, height });
         for (const colorScheme of ["light", "dark"] as const) {
           await page.emulateMedia({ colorScheme });
-          await page.goto(appOrigin() + "/holds", { waitUntil: "domcontentloaded" });
-          await expect(page.getByTestId("holds")).toBeVisible({ timeout: 15_000 });
+          await page.goto(appOrigin() + "/prs", { waitUntil: "domcontentloaded" });
+          await expect(page.getByTestId("prs")).toBeVisible({ timeout: 15_000 });
           await expect(page.getByTestId("signed-in-user")).toHaveText(LONG_LOGIN);
           expect(await tabThroughShell(page), `${width} ${colorScheme}`).toEqual([
             ...ITEMS.map(([name]) => name),
@@ -170,7 +170,7 @@ test("S-363-1 the shared layout on the real stack", async ({ browser }) => {
           ]);
           await expectScreenFits(page, {
             screen: `layout ${width}x${height} ${colorScheme}`,
-            loaded: page.getByTestId("holds"),
+            loaded: page.getByTestId("prs"),
           });
           if (width === 390) {
             await expectNavInView(page);

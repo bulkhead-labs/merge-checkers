@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -16,6 +17,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	"github.com/bulkhead-labs/merge-checkers/internal/release"
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
 
@@ -117,6 +119,14 @@ func verdictSummaryKind(kind string) apigen.VerdictSummaryKind {
 }
 
 func buildDecisionSummary(ctx context.Context, q *queries.Queries, views *denyViews, org string, row queries.Decision) (apigen.DecisionSummary, error) {
+	denyState, err := views.state(ctx, row)
+	if err != nil {
+		return apigen.DecisionSummary{}, err
+	}
+	return buildDecisionSummaryWithState(ctx, q, org, row, denyState)
+}
+
+func buildDecisionSummaryWithState(ctx context.Context, q *queries.Queries, org string, row queries.Decision, denyState apigen.DenyState) (apigen.DecisionSummary, error) {
 	summaryStatus, _, err := outcomeStatus(rowOutcome(row))
 	if err != nil {
 		return apigen.DecisionSummary{}, err
@@ -140,10 +150,6 @@ func buildDecisionSummary(ctx context.Context, q *queries.Queries, views *denyVi
 		v := row.RecordedSeq.Int64
 		recordedSeq = &v
 	}
-	denyState, err := views.state(ctx, row)
-	if err != nil {
-		return apigen.DecisionSummary{}, err
-	}
 	return apigen.DecisionSummary{
 		DecisionId:  row.DecisionID,
 		HeadSha:     row.HeadSha,
@@ -159,6 +165,43 @@ func buildDecisionSummary(ctx context.Context, q *queries.Queries, views *denyVi
 		Verdicts:    verdicts,
 		DenyState:   denyState,
 	}, nil
+}
+
+// outdatedBy compares a decision with the latest verified snapshot and policy
+// hash, as GetPR's current flag does. A changed pull request wins over changed
+// rules. Null means the decision is current.
+func outdatedBy(row queries.Decision, hasSnap bool, snap facts.PRSnapshot, hasPolicy bool, policyHash string) *apigen.PRSummaryOutdatedBy {
+	if hasSnap && (row.HeadSha != snap.Head || row.BaseSha != snap.Base || row.BaseRef != snap.BaseRef) {
+		v := apigen.PullRequest
+		return &v
+	}
+	if hasPolicy && row.PolicyHash != policyHash {
+		v := apigen.Rules
+		return &v
+	}
+	return nil
+}
+
+// decidedInPR is the other pull request that the decision for row's PR now was
+// opened for, or nil. A decision is fixed for its commit, base and rules, so when two
+// pull requests have the same ones only the first to be checked gets it. No new checks
+// will come for the other. The one it names may have moved on since: nothing here says
+// which version that one has now. It asks only for a row that is outdated.
+func decidedInPR(ctx context.Context, q *queries.Queries, org string, row queries.Decision, snap facts.PRSnapshot, policyHash string) (*int64, error) {
+	key := engine.Key{Org: org, Repo: row.Repo, Head: snap.Head, Base: snap.Base, BaseRef: snap.BaseRef, PolicyHash: policyHash}
+	other, err := q.GetDecisionByID(ctx, queries.GetDecisionByIDParams{OrgID: org, DecisionID: engine.DecisionID(key)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("api: load decision for latest version: %w", err)
+	}
+	if rowKey(other) != key || other.Pr == row.Pr {
+		// The page query returns a PR's own decision for its latest version, so a
+		// miss means that the rows and the log disagree.
+		return nil, ErrChainInvalid
+	}
+	return &other.Pr, nil
 }
 
 func decisionFromPageRow(r queries.ListLatestDecisionPerPRPageRow) queries.Decision {
@@ -182,10 +225,10 @@ func decisionFromPageRow(r queries.ListLatestDecisionPerPRPageRow) queries.Decis
 	}
 }
 
-// loadRecordedPasses returns the verified passes flag of row's
-// decision.recorded fact, or nil while the decision is still deciding. A row
-// that does not match its fact is ErrChainInvalid.
-func loadRecordedPasses(ctx context.Context, tx pgx.Tx, org string, row queries.Decision) (*bool, error) {
+// loadRecorded returns row's verified decision.recorded fact, or nil while the
+// decision is still deciding. A row that does not match its fact is
+// ErrChainInvalid.
+func loadRecorded(ctx context.Context, tx pgx.Tx, org string, row queries.Decision) (*facts.DecisionRecorded, error) {
 	if !row.RecordedSeq.Valid {
 		if rowOutcome(row) != "" {
 			return nil, ErrChainInvalid
@@ -203,11 +246,76 @@ func loadRecordedPasses(ctx context.Context, tx pgx.Tx, org string, row queries.
 	if !ok || outcome != rowOutcome(row) || recorded.Valid != row.Valid || recorded.Complete != row.Complete {
 		return nil, ErrChainInvalid
 	}
-	return &recorded.Passes, nil
+	return &recorded, nil
+}
+
+// listReleasedBy is the sorted distinct people of the counted releases for a
+// list row whose decision passes because of a release, or nil when it wasn't
+// released or a deny stops it. An overruled row uses the judgement denyViews
+// already made; otherwise the recorded decision is recomputed from what the
+// log held when it was recorded, as ExplainHold does, never from JudgeNow.
+func listReleasedBy(ctx context.Context, tx pgx.Tx, org string, row queries.Decision, info denyRowInfo, recorded *facts.DecisionRecorded, now time.Time) (*[]string, error) {
+	if info.state == apigen.DenyStateStops {
+		return nil, nil
+	}
+	if info.state == apigen.DenyStateOverruled {
+		if info.judged == nil {
+			return nil, ErrChainInvalid
+		}
+		people := countedReleasePeople(info.judged.decision)
+		return &people, nil
+	}
+	if recorded == nil || !recorded.Passes || !row.RecordedSeq.Valid {
+		return nil, nil
+	}
+	status, _, err := outcomeStatus(rowOutcome(row))
+	if err != nil {
+		return nil, err
+	}
+	if status != apigen.DecisionSummaryStatusHeld && status != apigen.DecisionSummaryStatusPending {
+		return nil, nil
+	}
+	policy, err := facts.PolicyByHash(ctx, tx, org, row.PolicyHash)
+	if err != nil {
+		if errors.Is(err, facts.ErrInvalid) || errors.Is(err, facts.ErrNotFound) {
+			return nil, ErrChainInvalid
+		}
+		return nil, fmt.Errorf("api: load recorded policy: %w", err)
+	}
+	snap, err := facts.SnapshotBefore(ctx, tx, org, row.Repo, row.Pr, row.RecordedSeq.Int64)
+	if err != nil {
+		if errors.Is(err, facts.ErrInvalid) || errors.Is(err, facts.ErrNotFound) {
+			return nil, ErrChainInvalid
+		}
+		return nil, fmt.Errorf("api: load recorded snapshot: %w", err)
+	}
+	if !snapshotMatches(snap, row) {
+		return nil, ErrChainInvalid
+	}
+	records, err := facts.ReleaseRecordsForDecision(ctx, tx, org, row.DecisionID)
+	if err != nil {
+		if errors.Is(err, facts.ErrInvalid) {
+			return nil, ErrChainInvalid
+		}
+		return nil, fmt.Errorf("api: load release facts: %w", err)
+	}
+	deniesBefore := make([]release.CommitDeny, 0, len(info.denies))
+	for _, d := range info.denies {
+		if d.Record.Seq < row.RecordedSeq.Int64 {
+			deniesBefore = append(deniesBefore, d)
+		}
+	}
+	_, d, err := checkRecordedDecision(ctx, tx, rowKey(row), row, policy, snap, *recorded, records, release.EngineDenies(deniesBefore), now)
+	if err != nil {
+		return nil, err
+	}
+	people := countedReleasePeople(d)
+	return &people, nil
 }
 
 // ListPRs lists one item per (repo, PR) that has at least one decision, using
-// each PR's latest decision, newest first. It revalidates the caller's token
+// the PR's decision for its latest snapshot when it has one, else its latest
+// decision, newest first. It revalidates the caller's token
 // inside one REPEATABLE READ, READ ONLY transaction. Every returned row is
 // checked against its verified decision.recorded fact and every title comes
 // from the PR's latest verified input; any mismatch fails the whole page with
@@ -266,6 +374,19 @@ func (s *Service) ListPRs(ctx context.Context, p Principal, params ListPRsParams
 	if err != nil {
 		return apigen.PRList{}, err
 	}
+	var policyHash string
+	hasPolicy := false
+	_, policyHash, err = facts.LatestPolicy(ctx, tx, p.Org)
+	switch {
+	case err == nil:
+		hasPolicy = true
+	case errors.Is(err, facts.ErrNotFound):
+	case errors.Is(err, facts.ErrInvalid):
+		return apigen.PRList{}, ErrChainInvalid
+	default:
+		return apigen.PRList{}, fmt.Errorf("api: load latest policy: %w", err)
+	}
+	now := s.now().UTC().Truncate(time.Microsecond)
 	hasMore := len(rows) > params.Limit
 	if hasMore {
 		rows = rows[:params.Limit]
@@ -274,14 +395,37 @@ func (s *Service) ListPRs(ctx context.Context, p Principal, params ListPRsParams
 	inputs := make([]*facts.PRInput, 0, len(rows))
 	for _, row := range rows {
 		decision := decisionFromPageRow(row)
-		passes, err := loadRecordedPasses(ctx, tx, p.Org, decision)
+		recorded, err := loadRecorded(ctx, tx, p.Org, decision)
 		if err != nil {
 			return apigen.PRList{}, err
+		}
+		var passes *bool
+		if recorded != nil {
+			v := recorded.Passes
+			passes = &v
 		}
 		if params.Status == statusNeedsRelease && (passes == nil || *passes) {
 			return apigen.PRList{}, ErrChainInvalid
 		}
-		summary, err := buildDecisionSummary(ctx, q, views, p.Org, decision)
+		snap, _, err := facts.LatestSnapshotWithSeq(ctx, tx, p.Org, row.Repo, row.Pr)
+		if err != nil {
+			if errors.Is(err, facts.ErrInvalid) || errors.Is(err, facts.ErrNotFound) {
+				return apigen.PRList{}, ErrChainInvalid
+			}
+			return apigen.PRList{}, fmt.Errorf("api: load latest snapshot: %w", err)
+		}
+		if snap.Repo != row.Repo || snap.PR != row.Pr {
+			return apigen.PRList{}, ErrChainInvalid
+		}
+		info, err := views.row(ctx, decision)
+		if err != nil {
+			return apigen.PRList{}, err
+		}
+		summary, err := buildDecisionSummaryWithState(ctx, q, p.Org, decision, info.state)
+		if err != nil {
+			return apigen.PRList{}, err
+		}
+		releasedBy, err := listReleasedBy(ctx, tx, p.Org, decision, info, recorded, now)
 		if err != nil {
 			return apigen.PRList{}, err
 		}
@@ -296,12 +440,23 @@ func (s *Service) ListPRs(ctx context.Context, p Principal, params ListPRsParams
 		default:
 			return apigen.PRList{}, fmt.Errorf("api: load latest pr.input: %w", err)
 		}
+		outdated := outdatedBy(decision, true, snap, hasPolicy, policyHash)
+		var decidedIn *int64
+		if outdated != nil && hasPolicy {
+			if decidedIn, err = decidedInPR(ctx, q, p.Org, decision, snap, policyHash); err != nil {
+				return apigen.PRList{}, err
+			}
+		}
 		items = append(items, apigen.PRSummary{
-			Owner:    p.Org,
-			Repo:     row.Repo,
-			Number:   row.Pr,
-			Decision: summary,
-			Passes:   passes,
+			Owner:       p.Org,
+			Repo:        row.Repo,
+			Number:      row.Pr,
+			Decision:    summary,
+			Passes:      passes,
+			OutdatedBy:  outdated,
+			DecidedInPr: decidedIn,
+			ReleasedBy:  releasedBy,
+			DeniedBy:    buildDeniedBy(info.denies, info.state),
 		})
 	}
 	// Blob reads take their own pool connection, so end the transaction first:
@@ -441,10 +596,7 @@ func (s *Service) GetPR(ctx context.Context, p Principal, params GetPRParams) (a
 	}
 
 	current := hasSnap && hasDecision && hasPolicy &&
-		latestDecision.HeadSha == snap.Head &&
-		latestDecision.BaseSha == snap.Base &&
-		latestDecision.BaseRef == snap.BaseRef &&
-		latestDecision.PolicyHash == policyHash
+		outdatedBy(latestDecision, hasSnap, snap, hasPolicy, policyHash) == nil
 
 	detail := apigen.PRDetail{
 		Owner:   p.Org,

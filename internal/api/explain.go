@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -44,15 +45,14 @@ func explainVerdictName(k engine.VerdictKind) (apigen.ExplainHoldReasonVerdict, 
 	}
 }
 
-func explainReleasedSummary(d engine.Decision, approvals []release.Approval) string {
-	base := "Released: a person released this decision with a key"
+// countedReleasePeople is the sorted distinct people of the releases that
+// counted for a decision that passes because of a release.
+func countedReleasePeople(d engine.Decision) []string {
 	peopleSet := make(map[string]bool)
-	countedNonces := make(map[string]bool)
 	for _, r := range d.Releases {
 		if !r.Counted {
 			continue
 		}
-		countedNonces[r.Nonce] = true
 		for _, person := range r.People {
 			peopleSet[person] = true
 		}
@@ -62,6 +62,23 @@ func explainReleasedSummary(d engine.Decision, approvals []release.Approval) str
 		people = append(people, person)
 	}
 	sort.Strings(people)
+	return people
+}
+
+func explainReleasedSummary(d engine.Decision, approvals []release.Approval) string {
+	base := "Released: a person released this decision with a key"
+	countedNonces := make(map[string]bool)
+	people := countedReleasePeople(d)
+	peopleSet := make(map[string]bool, len(people))
+	for _, person := range people {
+		peopleSet[person] = true
+	}
+	for _, r := range d.Releases {
+		if !r.Counted {
+			continue
+		}
+		countedNonces[r.Nonce] = true
+	}
 	var signedAt time.Time
 	for _, a := range approvals {
 		if !countedNonces[a.Action.Nonce] || !peopleSet[a.PersonID] {
@@ -263,7 +280,7 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 		if !snapshotMatches(snap, row) {
 			return apigen.ExplainHold{}, ErrChainInvalid
 		}
-		if verified, err = checkRecordedDecision(ctx, tx, key, row, policy, snap, *recorded, releaseRecords, denies, now); err != nil {
+		if verified, _, err = checkRecordedDecision(ctx, tx, key, row, policy, snap, *recorded, releaseRecords, denies, now); err != nil {
 			return apigen.ExplainHold{}, err
 		}
 	}
@@ -287,17 +304,16 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 	current := err == nil
 	switch {
 	case err == nil:
-	case errors.Is(err, release.ErrUnverified), errors.Is(err, facts.ErrInvalid), errors.Is(err, facts.ErrNotFound):
-		return apigen.ExplainHold{}, ErrChainInvalid
-	case errors.Is(err, facts.ErrStale):
-		// DecideLatest stops before it reads the releases, and every stored
-		// release must verify even when none can count.
-		if len(denies) == 0 {
-			passSeq = 0
-		}
+	case errors.Is(err, facts.ErrStale), errors.Is(err, release.ErrKeyRevoked):
+		// A stale key stops DecideLatest before it reads the releases, and every
+		// stored release must verify even when none can count. A revoked key is
+		// only damage when it was revoked before the recorded pass, or when there
+		// is no pass: the pass itself stands, and there is nothing to release.
 		if _, err := release.VerifyCounted(ctx, tx, p.Org, row.DecisionID, releaseRecords, now, passSeq); err != nil {
 			return apigen.ExplainHold{}, ErrChainInvalid
 		}
+	case errors.Is(err, release.ErrUnverified), errors.Is(err, facts.ErrInvalid), errors.Is(err, facts.ErrNotFound):
+		return apigen.ExplainHold{}, ErrChainInvalid
 	default:
 		return apigen.ExplainHold{}, fmt.Errorf("api: decide from latest facts: %w", err)
 	}
@@ -426,15 +442,16 @@ func snapshotMatches(snap facts.PRSnapshot, row queries.Decision) bool {
 // log held when it was appended and returns the releases it was made with. Any
 // difference means a fact is wrong: ErrChainInvalid. Releases are verified as
 // of the newest one, so a recorded release stays released after its request
-// expires. On a commit with denies, the releases a recorded pass counted are
-// judged as they stood then, as decision.combine does.
-func checkRecordedDecision(ctx context.Context, tx pgx.Tx, key engine.Key, row queries.Decision, policy engine.Policy, snap facts.PRSnapshot, recorded facts.DecisionRecorded, records []facts.ReleaseRecord, denies []engine.Deny, now time.Time) (release.Verified, error) {
+// expires. Their keys and GitHub links are judged as they stood when the pass was
+// recorded, so revoking a key or linking another account later changes nothing,
+// while a key revoked before the pass still fails.
+func checkRecordedDecision(ctx context.Context, tx pgx.Tx, key engine.Key, row queries.Decision, policy engine.Policy, snap facts.PRSnapshot, recorded facts.DecisionRecorded, records []facts.ReleaseRecord, denies []engine.Deny, now time.Time) (release.Verified, engine.Decision, error) {
 	verdicts, err := facts.VerdictsForDecisionBefore(ctx, tx, key.Org, row.DecisionID, row.RecordedSeq.Int64)
 	if err != nil {
 		if errors.Is(err, facts.ErrInvalid) {
-			return release.Verified{}, ErrChainInvalid
+			return release.Verified{}, engine.Decision{}, ErrChainInvalid
 		}
-		return release.Verified{}, fmt.Errorf("api: load recorded verdicts: %w", err)
+		return release.Verified{}, engine.Decision{}, fmt.Errorf("api: load recorded verdicts: %w", err)
 	}
 	var before []facts.ReleaseRecord
 	var newest time.Time
@@ -450,21 +467,29 @@ func checkRecordedDecision(ctx context.Context, tx pgx.Tx, key engine.Key, row q
 		now = newest
 	}
 	var passSeq int64
-	if len(denies) > 0 && recorded.Passes {
+	if recorded.Passes {
 		passSeq = row.RecordedSeq.Int64
 	}
 	verified, err := release.VerifyCounted(ctx, tx, key.Org, row.DecisionID, before, now, passSeq)
 	if err != nil {
-		return release.Verified{}, ErrChainInvalid
+		return release.Verified{}, engine.Decision{}, ErrChainInvalid
+	}
+	if !engine.DeniesStop(denies) {
+		// VerifyCounted keeps every release before the pass, but combine left out
+		// one that had expired by then, and so must the people named here. Only on
+		// a stopped commit can an earlier pass have kept an expired one counting.
+		verified.Releases = slices.DeleteFunc(verified.Releases, func(r engine.Release) bool {
+			return now.Unix() > r.Action.Expires
+		})
 	}
 	class := changeclass.Classify(policy, snap)
 	d := engine.Decide(policy, verdicts, verified.Releases, facts.NewSubject(key, row.Pr, class, snap, denies))
 	if recorded.DecisionID != row.DecisionID || recorded.Class != class || recorded.Outcome != d.Outcome ||
 		recorded.Valid != d.Valid || recorded.Complete != d.Complete || recorded.Passes != d.Passes() ||
 		recorded.Deny != facts.RecordedDeny(d.Deny) {
-		return release.Verified{}, ErrChainInvalid
+		return release.Verified{}, engine.Decision{}, ErrChainInvalid
 	}
-	return verified, nil
+	return verified, d, nil
 }
 
 // releaseViewer tells a signed-in person whether approveReleaseRequest would

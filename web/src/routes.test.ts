@@ -22,7 +22,7 @@ describe("S-59-1 tiny routes", () => {
     expect(parseRoute("/setup")).toEqual({ kind: "setup" });
     expect(parseRoute("/keys")).toEqual({ kind: "keys" });
     expect(parseRoute("/prs")).toEqual({ kind: "prs" });
-    expect(parseRoute("/holds")).toEqual({ kind: "holds" });
+    expect(parseRoute("/holds")).toEqual({ kind: "prs" });
     expect(parseRoute("/policy")).toEqual({ kind: "policy" });
     expect(parseRoute("/policy/edit")).toEqual({ kind: "policy-edit" });
     expect(parseRoute("/posture")).toEqual({ kind: "posture" });

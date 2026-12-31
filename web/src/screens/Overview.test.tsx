@@ -34,6 +34,7 @@ import {
   type MiniNode,
 } from "../testing/miniDom";
 import { OverviewScreen } from "./Overview";
+import { prSummary } from "../testing/prSummary";
 import { SetupScreen, type SetupScreenProps } from "./Setup";
 
 function currentPath(): string {
@@ -148,28 +149,18 @@ function key(overrides: Partial<CredentialSummary> = {}): CredentialSummary {
 }
 
 function heldPR(number = 7, title = "Edit CI", decisionId = "d".repeat(64)): PRSummary {
-  return {
+  return prSummary({
     owner: "acme",
     repo: "app",
     number,
     title,
     passes: false,
     decision: {
-      deny_state: "none",
       decision_id: decisionId,
-      head_sha: "1".repeat(40),
-      base_sha: "2".repeat(40),
-      base_ref: "main",
       policy_hash: "a".repeat(64),
-      class: "ordinary",
-      status: "held",
-      complete: true,
-      valid: true,
-      opened_seq: 12,
-      recorded_seq: 15,
       verdicts: [{ check: "ci-workflow-edits", kind: "deny" }],
     },
-  };
+  });
 }
 
 function pendingChange(overrides: Partial<ProposalSummary> = {}): ProposalSummary {
@@ -489,8 +480,8 @@ describe("S-259-11b Needs you rows", () => {
         })}
       />,
     );
-    expect(withCursor).toContain("100+ pull requests need a release");
-    expect(withCursor).toContain('href="/holds"');
+    expect(withCursor).toContain("100+ pull requests need a decision");
+    expect(withCursor).toContain('href="/prs"');
     expect(withCursor).toContain("See all");
     expect((withCursor.match(/data-testid="pr-row-reason"/g) ?? []).length).toBe(5);
 
@@ -502,7 +493,7 @@ describe("S-259-11b Needs you rows", () => {
         })}
       />,
     );
-    expect(noCursor).toContain("100 pull requests need a release");
+    expect(noCursor).toContain("100 pull requests need a decision");
   });
 
   it("shows 100 changes with and without a cursor", () => {
@@ -569,7 +560,7 @@ describe("S-259-11b Needs you rows", () => {
       "Needs 1 person to release it. You worked on this pull request, so someone else has to release it.",
     );
     expect(blocked).toMatch(
-      /<a[^>]*class="button button-secondary"[^>]*aria-label="Review and release app #7"/,
+      /<a[^>]*class="button button-secondary"[^>]*aria-label="Review app #7"/,
     );
 
     const canSign = renderToStaticMarkup(
@@ -585,7 +576,7 @@ describe("S-259-11b Needs you rows", () => {
     );
     expect(canSign).toContain("Needs 1 person to release it. You can release it.");
     expect(canSign).toMatch(
-      /<a[^>]*class="button button-primary"[^>]*aria-label="Review and release app #7"/,
+      /<a[^>]*class="button button-primary"[^>]*aria-label="Review app #7"/,
     );
   });
 
@@ -861,6 +852,132 @@ describe("S-259-11d Overview health and activity on screen", () => {
       />,
     );
     expect(first).toContain("No activity yet.");
+  });
+});
+
+describe("S-366-10 Home rows follow the list's state table", () => {
+  it("S-366-10a shows the loading line and no count while the held read is pending", () => {
+    const html = renderToStaticMarkup(
+      <OverviewScreen
+        session={SESSION}
+        reads={loadedReads({ held: { data: undefined, error: null, settled: false } })}
+      />,
+    );
+    expect(html).toContain("Loading Home…");
+    expect(html).not.toContain("pull request");
+    expect(html).not.toContain("Nothing needs you");
+  });
+
+  it("S-366-10b shows the error banner and never nothing needs you when the first read fails", () => {
+    const html = renderToStaticMarkup(
+      <OverviewScreen
+        session={SESSION}
+        reads={loadedReads({
+          held: { data: undefined, error: "The gate had an error.", settled: true, stale: true },
+        })}
+      />,
+    );
+    expect(html).toContain("The gate had an error.");
+    expect(html).not.toContain("Nothing needs you");
+    expect(html).not.toContain("Nothing needs a decision");
+  });
+
+  it("S-366-10c keeps rows and the stale note on a failed refresh, and never nothing needs you", () => {
+    const html = renderToStaticMarkup(
+      <OverviewScreen
+        session={SESSION}
+        reads={loadedReads({
+          held: {
+            data: { items: [heldPR()], nextCursor: null },
+            error: "The gate had an error.",
+            settled: true,
+            stale: true,
+          },
+        })}
+      />,
+    );
+    expect(html).toContain("Edit CI");
+    expect(html).toContain("Couldn&#x27;t refresh. This may be out of date. Use Refresh.");
+    expect(html).not.toContain("Nothing needs you");
+  });
+
+  it("S-366-10d leaves the block when a row is denied or has a newer version", () => {
+    const denied = prSummary({
+      ...heldPR(),
+      decision: { ...heldPR().decision, deny_state: "stops" },
+      denied_by: { people: [PERSON_B], needed: 1, reason: "No." },
+    });
+    const outdated = prSummary({ ...heldPR(), outdated_by: "pull_request" });
+    for (const item of [denied, outdated]) {
+      const html = renderToStaticMarkup(
+        <OverviewScreen
+          session={SESSION}
+          reads={loadedReads({
+            held: { data: { items: [item], nextCursor: null }, error: null, settled: true },
+          })}
+        />,
+      );
+      expect(html).not.toContain("pull request needs a decision");
+      expect(html).not.toContain("pull requests need a decision");
+      expect(html).not.toContain("Review app #7");
+      expect(html).toContain("Nothing needs you.");
+    }
+  });
+
+  it("S-366-10d never says nothing needs you while another pull request holds the decision", () => {
+    const denied = {
+      decision: { ...heldPR().decision, deny_state: "stops" as const },
+      denied_by: { people: [PERSON_B], needed: 1, reason: "No." },
+    };
+    for (const outdated_by of ["pull_request", "rules"] as const) {
+      for (const own of [{}, denied]) {
+        const item = prSummary({ ...heldPR(), ...own, outdated_by, decided_in_pr: 9 });
+        const html = renderToStaticMarkup(
+          <OverviewScreen
+            session={SESSION}
+            reads={loadedReads({
+              held: { data: { items: [item], nextCursor: null }, error: null, settled: true },
+            })}
+          />,
+        );
+        expect(html).not.toContain("Nothing needs you");
+        expect(html).not.toContain("needs a decision");
+      }
+    }
+  });
+
+  it("S-366-10e recent activity says passed, never passed its checks", () => {
+    const html = renderToStaticMarkup(
+      <OverviewScreen
+        session={SESSION}
+        reads={loadedReads({
+          events: {
+            data: {
+              events: [
+                {
+                  v: 1,
+                  org: "acme",
+                  seq: 1,
+                  at: "2026-12-28T11:55:00Z",
+                  type: "decision.recorded",
+                  actor: "app",
+                  subject: "d".repeat(64),
+                  writer: "mc_app",
+                  payload: { outcome: "approved", passes: true, deny: "none" },
+                  prev_hash: "a",
+                  hash: "b",
+                },
+              ],
+              head: 1,
+            },
+            error: null,
+            settled: true,
+          },
+        })}
+      />,
+    );
+    expect(html).toContain("A pull request passed");
+    expect(html).not.toContain("passed its checks");
   });
 });
 

@@ -133,7 +133,7 @@ test("S-259-11g Overview on the real stack", async ({ browser }) => {
       });
       const needs = page.getByTestId("overview-needs");
       await expect(needs).toContainText("Held PR for Overview", { timeout: 20_000 });
-      await expect(needs).toContainText("1 pull request needs a release");
+      await expect(needs).toContainText("1 pull request needs a decision");
       await expect(needs).toContainText(
         "Needs 1 person to release it. You can release it.",
         { timeout: 20_000 },
