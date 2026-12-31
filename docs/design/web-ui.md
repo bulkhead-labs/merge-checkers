@@ -563,6 +563,8 @@ claim too.
   disagree. Every answer goes into it by itself (`learn`): `getPR`, `explainHold`
   (also when the `getPR` beside it failed, or when it was read for the reason of a
   refusal), a release request, the answer to a signature or a start, and their 409s.
+- Apart from denies, the badge is about the decision on screen alone. It can still say
+  Released while the banner and the box say that a newer version is waiting.
 - Two answers can disagree, and either can be the newer one. They are ordered by what
   only grows: denies, signatures, requests that ran out or were replaced by another
   one, finished checks. Everything else can be taken back, because the policy, the base
@@ -619,11 +621,19 @@ claim too.
   later, that lists more denies, or that is open in an answer asked for after the other
   one was known. When none of these tells, neither ends, and the page offers a key for
   neither until a later answer settles it.
+- An `explainHold` that allows a release and names no request can overlap an answer that
+  shows the reader's signature on an open one. That request may have run out since, so
+  the page says neither that the reader has signed nor that they can sign, until a later
+  answer settles it. A request that the reader hasn't signed keeps its key meanwhile.
 - `superseded` isn't final. The gate works it out at each read from the current policy
   and commit, and the same request is `open` again when a change is taken back. An
-  answer asked for since that shows it open ends it. The same goes for a 409 to a
-  signature: until then the key isn't offered again for that request.
+  answer asked for since that shows it open ends it. So does one that shows that the
+  decision is current and this request is over: then it ran out or was replaced, and the
+  page says so. The same request being open again also ends a 409 to a signature: until
+  then the key isn't offered again for that request.
 - A signature belongs to a request. No missing or failed `explainHold` takes it away.
+  While that request is `superseded`, or may be over, an `explainHold` that wasn't asked
+  for since doesn't tell the reader that they can sign.
 - A Refresh in which every read worked starts again, except for signatures and ended
   requests. `superseded` and a 409 stay too, until an answer as above ends them. This
   only decides what the page offers. The gate decides what counts.
@@ -741,7 +751,8 @@ claim too.
   that had it is gone.
 - After a failed signature, or when the page's last reread failed as the
   confirmation closed, the box doesn't repeat an older "You can.". It says "Couldn't
-  check who can release it" until the page is read again.
+  check who can release it" until the page is read again. It says the same while the
+  reader's signature is on a request that may be over.
 - `log` also shows after the confirmation has closed. A Refresh in which every read
   worked ends it, and connects live updates again.
 - A released PR says who released it by login, using the summary only when it
@@ -833,7 +844,8 @@ claim too.
   any more. Close this and start again." When the page can't tell whether another
   request is newer, or `explainHold` says that the request is open again and its own last
   read doesn't, it says "We can't tell whether this request can still be signed. Close
-  this and start again."
+  this and start again." It says that too when the reader signed the request and it may
+  have run out since.
 - After a 409 to the signature the key isn't offered again for that request, also when
   the read that follows fails, until a later answer says that it is open for the reader: "The gate refused your signature, so this can't be signed
   any more. Close this and read what changed."

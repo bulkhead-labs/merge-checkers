@@ -191,6 +191,135 @@ describe("what the pull request page knows about the release", () => {
     });
   });
 
+  describe("rule 4: a request that ran out after a change was taken back", () => {
+    const gone = after(NOTHING, read(page(), hint({}, RELEASE)), about(request()), about(request({ status: "superseded" })));
+    const RAN_OUT = { text: "This request ran out or was replaced, so it can't be signed any more.", panel: "notice" };
+    const CHANGED = { text: "This pull request changed or was denied, so this can't be signed any more.", panel: "stale" };
+
+    it("S-470-1: a later answer that shows that the decision is current says that it ran out", () => {
+      for (const answer of [
+        alone(hint()),
+        alone(hint({}, OTHER)),
+        about(request({ id: OTHER, created: LATER })),
+        about(request({ id: OTHER, status: "expired", created: LATER })),
+      ]) {
+        const known = after(gone, answer);
+        expect(block(known)).toMatchObject(RAN_OUT);
+        expect(block(known, request({ status: "superseded" }))).toMatchObject(RAN_OUT);
+        expect(isOver(known, RELEASE)).toBe(true);
+      }
+    });
+
+    it("S-470-1: an answer that wasn't asked for since, or that is superseded too, doesn't", () => {
+      expect(block(learn(gone, about(request({ id: OTHER, created: LATER })), 0))).toMatchObject(CHANGED);
+      expect(block(learn(gone, alone(hint({}, OTHER)), 0))).toMatchObject(CHANGED);
+      expect(block(after(gone, about(request({ id: OTHER, status: "superseded", created: LATER }))))).toMatchObject(CHANGED);
+      // It says that a release can't start, so nothing shows that the change was taken back.
+      expect(block(after(gone, alone(NO_RELEASE)))?.panel).toBe("stale");
+    });
+
+    it("S-470-1: a request that had ended already is no different", () => {
+      const expired = after(NOTHING, read(page()), about(request({ status: "expired" })), about(request({ status: "superseded" })));
+      expect(block(expired)).toMatchObject(CHANGED);
+      expect(block(after(expired, alone(hint())))?.text).toBe("This request expired before enough people signed it.");
+      expect(block(learn(expired, alone(hint()), 0))).toMatchObject(CHANGED);
+    });
+
+    it("S-470-1: a request that enough people signed goes on saying that the pull request changed", () => {
+      const done = request({ signers: [BOB], satisfied: true, status: "superseded" });
+      const known = after(NOTHING, read(page()), about(done), alone(hint()));
+      expect(block(known, done)?.text).toContain("The pull request has changed since.");
+    });
+  });
+
+  describe("rule 4: the reader's signature is on a request that may have run out", () => {
+    const mine = request({ signers: [PERSON_ID], needed: 2 });
+    const start = after(NOTHING, read(page(), hint()));
+    const CANT_TELL = "We can't tell whether this request can still be signed.";
+    const both = (...answers: Answer[]) => together(start, ...answers);
+
+    it("S-470-3: an explainHold that overlaps it finds none open, in either order", () => {
+      for (const known of [both(alone(hint()), about(mine)), both(about(mine), alone(hint()))]) {
+        expect(block(known, mine)?.text).toBe(CANT_TELL);
+        expect(hasSignedPage(known)).toBe(false);
+        expect(decisionState(known)).toEqual({ state: "unknown", opens: "dialog" });
+        // A later answer settles it.
+        for (const answer of [about(mine), alone(hint({ viewer: "already_signed" }, RELEASE))]) {
+          expect(block(after(known, answer), mine)?.text).toBe("You've signed. Waiting for someone else.");
+        }
+        expect(block(after(known, alone(hint())), mine)?.text).toContain("ran out or was replaced");
+        expect(decisionState(after(known, alone(hint()))).state).toBe("can_sign");
+      }
+    });
+
+    it("S-470-3: the same when only another explainHold shows the signature", () => {
+      const signed = alone(hint({ viewer: "already_signed" }, RELEASE));
+      for (const known of [both(alone(hint()), signed), both(signed, alone(hint()))]) {
+        expect(hasSignedPage(known)).toBe(false);
+        expect(decisionState(known).state).not.toBe("already_signed");
+        expect(hasSignedPage(after(known, signed))).toBe(true);
+      }
+    });
+
+    it("S-470-3: a request that a later explainHold named is open, though an older start answer comes in after that", () => {
+      const none = learn(start, alone(hint()), start.time);
+      const named = after(none, alone(hint({ viewer: "already_signed" }, RELEASE)));
+      const known = learn(named, about(mine), start.time);
+      expect(requestFacts(known, RELEASE)?.unsure).toBeNull();
+      expect(block(known, mine)?.text).toBe("You've signed. Waiting for someone else.");
+      expect(hasSignedPage(known)).toBe(true);
+      // So is one that a later read of the request showed.
+      expect(hasSignedPage(learn(after(none, about(mine)), about(mine), start.time))).toBe(true);
+    });
+
+    it("S-470-3: one that the reader hasn't signed keeps its key", () => {
+      for (const known of [both(alone(hint()), about(request())), both(about(request()), alone(hint()))]) {
+        expect(requestFacts(known, RELEASE)?.unsure).toBeNull();
+        expect(block(known)).toBeNull();
+      }
+    });
+
+    it("S-470-3: one that lists a deny which the explainHold didn't know is newer", () => {
+      const stops = view("stops", D1);
+      const newer = request({ lists: [D1], signers: [PERSON_ID], needed: 2 });
+      for (const known of [both(alone(hint()), about(newer)), both(about(newer), alone(hint()))]) {
+        expect(hasSignedPage(known)).toBe(true);
+      }
+      // An explainHold that knew it can be the newer one, also when one from before the deny comes after it.
+      const knew = alone(hint({ denies: stops }));
+      expect(hasSignedPage(both(knew, about(newer)))).toBe(false);
+      expect(hasSignedPage(both(knew, alone(hint()), about(newer)))).toBe(false);
+    });
+
+    it("S-470-3: one that enough people signed isn't in doubt", () => {
+      const done = request({ signers: [PERSON_ID], satisfied: true, status: "released" });
+      for (const known of [both(alone(hint()), about(done)), both(about(done), alone(hint()))]) {
+        expect(requestFacts(known, RELEASE)?.unsure).toBeNull();
+      }
+    });
+
+    it("S-470-2: a hint that overlaps it doesn't say that the reader can sign", () => {
+      const other = alone(hint({}, OTHER));
+      for (const known of [
+        both(other, about(mine)),
+        both(about(mine), other),
+        // The gate says superseded, and the hint is from before the signature.
+        both(about({ ...mine, status: "superseded" }), other),
+        both(other, about({ ...mine, status: "superseded" })),
+      ]) {
+        expect(text(known)).toBe("Use Refresh.");
+        expect(decisionState(after(known, other)).state).toBe("can_sign");
+        expect(decisionState(after(known, alone(hint({ viewer: "already_signed" }, RELEASE)))).state).toBe("already_signed");
+      }
+      // A request that misses a deny is over for good, so the signature on it says nothing.
+      const stops = view("stops", D1);
+      const denied = both(about({ ...mine, status: "superseded" }), read(page(stops), hint({ denies: stops })));
+      expect(decisionState(denied).state).toBe("can_sign");
+      // Someone else's signature says nothing about the reader.
+      expect(decisionState(both(other, about(request({ signers: [BOB], needed: 2 })))).state).toBe("can_sign");
+    });
+  });
+
   it("rule 4: an older answer doesn't take back that enough people signed", () => {
     const done = request({ signers: [BOB], satisfied: true, status: "released" });
     const known = learn(after(NOTHING, read(page()), about(done)), about(request()), 0);
