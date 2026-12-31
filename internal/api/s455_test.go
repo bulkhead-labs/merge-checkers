@@ -699,3 +699,143 @@ func TestS455_ReleaseRequestKeyRevocationAndExpiry(t *testing.T) {
 		}
 	})
 }
+
+// TestS455_ReleaseStopsCountingOnTheSameCommit proves that a released request
+// changes back without a new commit, policy or deny: once a newer snapshot of
+// the same commit names the signer as someone who worked on it, the release no
+// longer counts and the request reads open, or expired when past its time.
+func TestS455_ReleaseStopsCountingOnTheSameCommit(t *testing.T) {
+	e := newS386Env(t, 0, nil)
+	id := e.seed(1, decisionSeed{InitiatorsComplete: true})
+	req := e.request(id)
+	if got, err := e.approve(e.aliceP, e.alice, req); err != nil || got.Status != apigen.ReleaseRequestStatusReleased {
+		t.Fatalf("approve = %s, %v, want released", got.Status, err)
+	}
+	e.combine(id)
+	e.snapshot(1, func(s *facts.PRSnapshot) { s.Initiators = append(s.Initiators, s256Alice) })
+	if got := e.get(req.ReleaseRequestId); got.Status != apigen.ReleaseRequestStatusOpen || got.Quorum.Satisfied || len(got.Approvals) != 1 {
+		t.Errorf("after the signer worked on the PR = %s satisfied %v approvals %d, want open, false, 1", got.Status, got.Quorum.Satisfied, len(got.Approvals))
+	}
+	if d := e.decision(id); d.Passes == nil || !*d.Passes {
+		t.Errorf("decision passes = %s, want the recorded true", boolText(d.Passes))
+	}
+	e.clock.Advance(2 * time.Hour)
+	if got := e.get(req.ReleaseRequestId).Status; got != apigen.ReleaseRequestStatusExpired {
+		t.Errorf("after expires_at = %s, want expired", got)
+	}
+}
+
+// TestS455_ReleasedWithoutARecordedPass proves that released does not say the
+// decision passes: a request signed in time still reads released when combine
+// ran only after it expired, and that combine recorded no pass.
+func TestS455_ReleasedWithoutARecordedPass(t *testing.T) {
+	e := newS386Env(t, 0, nil)
+	id := e.seed(1, decisionSeed{InitiatorsComplete: true})
+	req := e.request(id)
+	if _, err := e.approve(e.aliceP, e.alice, req); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.Advance(2 * time.Hour)
+	e.combine(id)
+	if got := e.get(req.ReleaseRequestId).Status; got != apigen.ReleaseRequestStatusReleased {
+		t.Errorf("request = %s, want released", got)
+	}
+	if d := e.decision(id); d.Passes == nil || *d.Passes {
+		t.Errorf("decision passes = %s, want false", boolText(d.Passes))
+	}
+}
+
+// TestS455_RevokedKeyFailsEveryRequestForTheDecision proves the scope of the
+// chain_invalid sentence: a revoked key behind a signature on one request also
+// fails reading another request for the same decision, and a pass recorded
+// again after the revocation no longer protects the release it counts.
+func TestS455_RevokedKeyFailsEveryRequestForTheDecision(t *testing.T) {
+	t.Run("signature on an older request", func(t *testing.T) {
+		e := newS386Env(t, 0, func(p *engine.Policy) { p.Release.Required = 2 })
+		id := e.seed(1, decisionSeed{InitiatorsComplete: true})
+		if _, err := e.approve(e.aliceP, e.alice, e.request(id)); err != nil {
+			t.Fatal(err)
+		}
+		e.clock.Advance(2 * time.Hour)
+		newer := e.request(id)
+		if got := e.get(newer.ReleaseRequestId); got.Status != apigen.ReleaseRequestStatusOpen || len(got.Approvals) != 0 {
+			t.Fatalf("newer request = %s with %d approvals, want open and unsigned", got.Status, len(got.Approvals))
+		}
+		e.revoke(e.alice.credentialID)
+		if _, err := e.svc.GetReleaseRequest(e.ctx, e.readP, newer.ReleaseRequestId); !errors.Is(err, api.ErrChainInvalid) {
+			t.Errorf("unsigned request after the other request's key was revoked = %v, want ErrChainInvalid", err)
+		}
+	})
+
+	t.Run("pass recorded again after the revocation", func(t *testing.T) {
+		e := newS386Env(t, 2, nil)
+		bobP, bobKey2 := e.session(e.bob), e.secondKey(e.bob, 1, false)
+		id := e.seed(1, decisionSeed{InitiatorsComplete: true})
+		e.deny(e.alice, id, s386Deny{})
+		req := e.request(id)
+		if _, err := e.approve(bobP, e.bob, req); err != nil {
+			t.Fatal(err)
+		}
+		e.combine(id)
+		e.revoke(e.bob.credentialID)
+		if got := e.get(req.ReleaseRequestId).Status; got != apigen.ReleaseRequestStatusReleased {
+			t.Fatalf("after the revocation = %s, want released", got)
+		}
+		// Both denies together stop the commit; the one the release does not
+		// list is too few alone, so the release still counts and combine records
+		// the pass again.
+		first := e.decision(id).RecordedSeq
+		e.deny(bobKey2, id, s386Deny{})
+		e.combine(id)
+		if d := e.decision(id); d.Passes == nil || !*d.Passes || *d.RecordedSeq <= *first {
+			t.Fatalf("decision = passes %s recorded at %d after %d, want true and recorded again", boolText(d.Passes), *d.RecordedSeq, *first)
+		}
+		if _, err := e.svc.GetReleaseRequest(e.ctx, e.readP, req.ReleaseRequestId); !errors.Is(err, api.ErrChainInvalid) {
+			t.Errorf("after the pass was recorded again = %v, want ErrChainInvalid", err)
+		}
+	})
+}
+
+// TestS455_StatusCanChangeWithTheClass proves the other way a recorded status
+// changes: a newer snapshot of the same commit puts the change in another
+// class, whose thresholds give another outcome, while `class` stays.
+func TestS455_StatusCanChangeWithTheClass(t *testing.T) {
+	e := newS256Env(t, s256Opts{policy: s256TwoChecks})
+	id := e.seed(1, decisionSeed{InitiatorsComplete: true, SkipRecorded: true, VerdictKind: engine.VerdictPass})
+	e.verdict(id, "second", engine.VerdictGrey)
+	e.snapshot(1, func(s *facts.PRSnapshot) { s.Complete = false })
+	e.deny(e.alice, id, s386Deny{})
+	e.combine(id)
+	before := e.decision(id)
+	if before.Status != apigen.DecisionStatusPending || !before.Complete {
+		t.Fatalf("as privileged = %s complete %v, want a complete pending", before.Status, before.Complete)
+	}
+	e.snapshot(1, func(*facts.PRSnapshot) {})
+	e.combine(id)
+	if after := e.decision(id); after.Status != apigen.DecisionStatusApproved || after.Class != before.Class {
+		t.Errorf("as ordinary = %s class %s, want approved and class %s", after.Status, after.Class, before.Class)
+	}
+}
+
+// TestS455_ReleasedUntilUnlistedDeniesStopAlone proves when a later deny ends
+// released: not when it stops the commit only together with a deny the request
+// lists, but when the unlisted denies are enough without it.
+func TestS455_ReleasedUntilUnlistedDeniesStopAlone(t *testing.T) {
+	e := newS386Env(t, 2, nil)
+	bobP := e.session(e.bob)
+	id := e.seed(1, decisionSeed{InitiatorsComplete: true})
+	e.deny(e.alice, id, s386Deny{})
+	req := e.request(id)
+	if _, err := e.approve(bobP, e.bob, req); err != nil {
+		t.Fatal(err)
+	}
+	e.combine(id)
+	e.deny(e.bob, id, s386Deny{})
+	if got, state := e.get(req.ReleaseRequestId).Status, e.decision(id).Denies.State; got != apigen.ReleaseRequestStatusReleased || state != apigen.DenyStateOverruled {
+		t.Errorf("one listed and one unlisted deny of two needed = %s, denies %s, want released and overruled", got, state)
+	}
+	e.deny(e.alice, id, s386Deny{raw: true})
+	if got := e.get(req.ReleaseRequestId).Status; got != apigen.ReleaseRequestStatusSuperseded {
+		t.Errorf("two unlisted denies = %s, want superseded", got)
+	}
+}

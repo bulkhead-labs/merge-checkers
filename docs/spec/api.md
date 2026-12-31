@@ -744,13 +744,10 @@ base64url) are `400 invalid_parameter`.
   [CredentialSummary]}`. `CredentialSummary = {credential_id, person,
   algorithm: ES256, aaguid, backup_eligible, sign_count, enrolled_at,
   usable_after, status: active|revoked, revoked_at|null}`. `status` is
-  `active` while no verified `credential.revoked` exists for the key, otherwise
-  `revoked` with `revoked_at` that event's time. `active` does not mean the key
-  can sign now (`usable_after` may be later and the current policy can still
-  refuse it); `revoked` is final (revoking the key again is refused and a
-  credential id cannot be enrolled twice) and does not undo a deny or reject
-  the key made. A release it signed keeps counting only when the commit has a
-  deny and the decision's pass was recorded before the revocation. Every projection
+  `revoked` once a verified `credential.revoked` exists for the key, with
+  `revoked_at` that event's time, and `active` until then;
+  `CredentialSummary.status` in [`api/openapi.yaml`](../../api/openapi.yaml)
+  says what each value means. Every projection
   row is cross-checked against verified `credential.enrolled`,
   `credential.revoked` and person facts (and the org's `credential.enrolled`
   subjects) in one `REPEATABLE READ, READ ONLY` transaction; any missing,
@@ -906,28 +903,15 @@ for that exact action.
   returns the derived `ReleaseRequest`; unknown or other-org ids are
   `404 not_found`; a projection row that disagrees with the verified
   `release.requested` event at created_seq, or any verified fact that fails
-  verification, is `500 chain_invalid`. `status` is derived on every read and
-  not stored: `superseded` when the latest verified policy hash, latest snapshot
-  head/base/base_ref, or latest decision for `(repo, pr)` differs from the
-  action (including its `base_ref`), or when the request counts no release and
-  a deny on the commit isn't in `overrules`; otherwise
-  `released` when the engine counts a release for the exact action; otherwise
-  `expired` when `now > expires` (at `expires` it is still `open`); otherwise
-  `open`. A `superseded` request reads `released` again if a release for it is
-  counted (also after `expires`, as on an A -> B -> A policy rollback that
-  makes the old decision latest again), otherwise `open` again if the same
-  policy, commit, base commit, base branch and decision are current again and
-  it has not expired, or `expired` if past `expires`. A request that counts no
-  release and whose `overrules` misses a deny on the commit stays `superseded`,
-  because denies are only added; a `released` request that misses a later deny
-  which does not stop the commit keeps reading `released`. A counted release
-  keeps counting after `expires`. After its signer's key is revoked it keeps
-  counting only when the commit has a deny and the decision's pass was recorded
-  before the revocation; when they do not hold, reading the request is
-  `500 chain_invalid` (#287). A
-  later stopping deny or a policy, commit, base commit, base branch or
-  decision change makes it read `superseded`; approvals already made stay
-  listed, and approving a superseded or expired request is `409 invalid_state`. `approvals` lists
+  verification, is `500 chain_invalid`. `status` is worked out on every
+  read and never stored. The first that fits wins: `superseded` when the latest
+  verified policy hash, latest snapshot head/base/base_ref or latest decision
+  for `(repo, pr)` differs from the action, or when the engine counts no release
+  for the action and a deny on the commit isn't in `overrules`; `released` when
+  the engine counts a release for the exact action; `expired` when
+  `now > expires`; otherwise `open`. `ReleaseRequest.status` in
+  [`api/openapi.yaml`](../../api/openapi.yaml) says what each value means and
+  when it can change back. `approvals` lists
   verified `release.recorded` records whose action equals the request action,
   ordered by `seq`. For superseded requests quorum is computed with the policy
   version at `action.policy_hash` and the decision's snapshot_seq so historical
@@ -1118,24 +1102,12 @@ specified in [`proposal-events.md`](proposal-events.md).
   row is `500 chain_invalid`.
 - `GET /v1/proposals/{proposal_id}` (`getProposal`, read) — returns `Proposal`;
   unknown or other-org ids are `404 not_found`, malformed ids
-  `400 invalid_parameter`. `status` is worked out in this order: `applied`
-  (verified `proposal.applied`; final), `rejected` (verified
-  `proposal.rejected`; final), `superseded` (a recorded `proposal.superseded`
-  event, or a base policy hash that is no longer the latest policy; only the
-  derived stale-base reading can return to `pending`, `approved` or `expired`
-  if that base hash becomes the latest again before a superseded event is
-  recorded), `approved` (quorum met and waiting to be applied: it waits for
-  `applies_at` and a sweep, refuses new approvals, does not expire while
-  waiting and can still be rejected until it applies), `expired`
-  (quorum unmet, base current, no closed event, `now > expires_at`; derived
-  from the clock and never stored) or `pending` (quorum unmet, base current,
-  `now <= expires_at`; creating the same change again while it is open and
-  unexpired returns it). A pending proposal becomes `applied` directly when an
-  approval meets quorum at or after `applies_at` (or `superseded` if applying
-  fails a precondition); an `expired` proposal cannot be approved, rejected or
-  applied and becomes `superseded` if its base policy is replaced or a newer
-  proposal replaces it. `ProposalSummary` items from
-  `listProposals` carry the same derived `status`, including derived `expired`.
+  `400 invalid_parameter`. `status` is the first of these that
+  fits: `applied`, `rejected` or `superseded` (its closing event), `superseded`
+  (base policy hash is not the latest), `approved` (quorum met), `expired`
+  (`now > expires_at` on the policy clock), `pending`. `Proposal.status` in
+  [`api/openapi.yaml`](../../api/openapi.yaml) says what each value means and
+  when it can change back; `ProposalSummary` uses the same rule.
   `display` is recomputed from the stored action as defensive plain
   text (quoted, control characters escaped, `<`/`>`/`&` escaped, capped,
   UTF-8); digest is recomputed from the stored action.
@@ -1287,26 +1259,11 @@ paths.
   DecisionSummary}` and
   `DecisionSummary = {decision_id, head_sha, base_sha, base_ref, policy_hash,
   class, status, complete, valid, opened_seq, recorded_seq|null,
-  verdicts:[{check, kind}], deny_state}`. `status` is `deciding` while no
-  `decision.recorded` is recorded (`outcome` is NULL), and some verdicts or a
-  person's deny may already exist while it reads `deciding`; once recorded it
-  never returns to `deciding`. Otherwise it is the recorded outcome: `held` (a
-  check error, advisory checks included; enough required deny weight to hold;
-  or invalid decision input), `pending` (no error and below the hold
-  threshold, with some check not yet reported or all reported and required
-  pass weight below the pass threshold), or `approved` (all checks reported,
-  no error, required deny weight below hold and required pass weight at or
-  above the pass threshold). `approved` does not mean every check passed:
-  advisory checks carry no weight and required checks that object may weigh
-  less than the hold threshold, so a check may have objected (denied). A
-  person's deny and a release change `passes` and `deny_state`,
-  not `status`; a new commit, base commit, base branch or policy is a new
-  decision. On a
-  commit that a deny has stopped, `decision.combine` records the result before
-  the checks finish and records it again as they report, so a `pending` record
-  can become `approved` or `held`. `getPR`'s `decision` and `getDecision` use
-  the same status mapping (`Decision` carries `denies` instead of
-  `deny_state`). The latest decision is selected per `(repo, pr)`
+  verdicts:[{check, kind}], deny_state}`. `status` is `deciding` while
+  `outcome` is NULL, otherwise the outcome of the latest `decision.recorded`.
+  `DecisionSummary.status` in [`api/openapi.yaml`](../../api/openapi.yaml)
+  says what each value means; `Decision` uses the same rule.
+  The latest decision is selected per `(repo, pr)`
   across all its base branches (the effective order above), and `base_ref` is
   the decision key's base branch. UI note: the `/prs` screen shows each row's
   base branch, the per-base GitHub check name `merge-checkers/<branch>` and
