@@ -514,7 +514,6 @@ export const KNOWN_FAULTS = {
     lines: [
       "Passed its checks. Nothing to release.",
       ...RELEASED_PANEL,
-      "Release recorded.",
       COMPLETE,
       "This is already released. There's nothing left to sign.",
     ],

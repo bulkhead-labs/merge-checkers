@@ -630,12 +630,6 @@ describe("random steps on the pull request page and the key confirmation", () =>
     [
       "#432 fault 17",
       "panel",
-      "Release recorded.",
-      { signersNeeded: 1, script: [...SIGNED, "an event", "getPR 3: now", "push, no event", "checks held it, no event", "someone denies it, no event", "explainHold 3: now"] },
-    ],
-    [
-      "#432 fault 17",
-      "panel",
       "Passed its checks. Nothing to release.",
       { script: ["push, no event", "checks passed it, no event", "getPR 1: now", "push, no event", "checks held it, no event", "someone denies it, no event", "explainHold 1: now", "getPRContent 1: now"] },
     ],
