@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,11 +42,52 @@ esac
 `
 
 const fakeMakeScript = `#!/bin/sh
-printf '%s\n' "$*" >> "$PRREADY_MAKE_LOG"
+dir="$(dirname "$0")"
+printf '%s\n' "$1" >> "$dir/calls.log"
+printf '%s\n' "$*" >> "$dir/args.log"
 if [ -n "${PRREADY_MAKE_ENV_LOG:-}" ]; then
-  printf 'MAKEFLAGS=%s\nMFLAGS=%s\nMAKELEVEL=%s\n' "${MAKEFLAGS-unset}" "${MFLAGS-unset}" "${MAKELEVEL-unset}" >> "$PRREADY_MAKE_ENV_LOG"
+  printf 'MAKEFLAGS=%s\nMFLAGS=%s\nMAKELEVEL=%s\nMAKEOVERRIDES=%s\nGNUMAKEFLAGS=%s\nMAKEFILES=%s\n' "${MAKEFLAGS-unset}" "${MFLAGS-unset}" "${MAKELEVEL-unset}" "${MAKEOVERRIDES-unset}" "${GNUMAKEFLAGS-unset}" "${MAKEFILES-unset}" >> "$PRREADY_MAKE_ENV_LOG"
 fi
 target="$1"
+if [ "$target" = "random-steps" ]; then
+  env > "$dir/walk-env.log"
+  seeds=""; report=""
+  for arg in "$@"; do
+    case "$arg" in
+      WALK_SEEDS=*) seeds="${arg#WALK_SEEDS=}" ;;
+      WALK_REPORT=*) report="${arg#WALK_REPORT=}" ;;
+    esac
+  done
+  start="${seeds%%-*}"; end="${seeds##*-}"
+  mode=pass
+  if [ -f "$dir/walk-mode" ]; then mode="$(cat "$dir/walk-mode")"; fi
+  if [ "$mode" = "no-report" ]; then exit 0; fi
+  if [ "$mode" = "fail" ]; then
+    printf '{"testResults":[{"assertionResults":[{"title":"stub random walk: seed %s","status":"failed"}]}]}\n' "$start" > "$report"
+    printf 'stub random steps failed at seed %s\n' "$start" >&2
+    exit 1
+  fi
+  json='{"testResults":[{"assertionResults":['
+  i="$start"
+  first=1
+  while [ "$i" -le "$end" ]; do
+    status=passed
+    if [ "$mode" = "missing" ] && [ "$i" = "$start" ]; then
+      i=$((i + 1))
+      continue
+    fi
+    if [ "$mode" = "skipped" ] && [ "$i" = "$start" ]; then
+      status=skipped
+    fi
+    if [ "$first" = 0 ]; then json="$json,"; fi
+    first=0
+    json="$json{\"title\":\"stub random walk: seed $i\",\"status\":\"$status\"}"
+    i=$((i + 1))
+  done
+  json="$json]}]}"
+  printf '%s\n' "$json" > "$report"
+  exit 0
+fi
 if [ "$target" = "check" ] && [ -n "${PRREADY_STRAY_FILE:-}" ]; then
   printf 'stray\n' > "$PRREADY_STRAY_FILE"
 fi
@@ -99,7 +141,7 @@ func newFixture(t *testing.T) *fixture {
 	f.binDir = t.TempDir()
 	logDir := t.TempDir()
 	f.ghLog = filepath.Join(logDir, "gh.log")
-	f.makeLog = filepath.Join(logDir, "make.log")
+	f.makeLog = filepath.Join(f.binDir, "calls.log")
 	f.envLog = filepath.Join(logDir, "make-env.log")
 	f.ghJSON = filepath.Join(logDir, "gh.json")
 	f.ghCount = filepath.Join(logDir, "gh-count")
@@ -120,7 +162,14 @@ func newFixture(t *testing.T) *fixture {
 		"docs/guide.md":             "guide\n",
 		"shared.txt":                "line1\nline2\nline3\n",
 		"web/src/App.tsx":           "export default 1;\n",
-		"Makefile":                  "base:\n\t@true\n",
+		"web/src/s419_random_steps.test.tsx": `import { it } from "vitest";
+import { withExtraSeeds } from "./testing/randomSteps";
+const SEEDS = [1, 2, 3];
+it.each(withExtraSeeds(SEEDS))("stub random walk: seed %i", (seed: number) => {
+  void seed;
+});
+`,
+		"Makefile": "base:\n\t@true\n",
 	}, "base")
 	gitCmd(t, f.dir, "remote", "add", "origin", f.origin)
 	gitCmd(t, f.dir, "push", "-q", "-u", "origin", "main")
@@ -239,6 +288,54 @@ func (f *fixture) runPR(pr int, extra map[string]string) (string, string, error)
 
 func (f *fixture) makeCalls() []string {
 	return readLogLines(f.t, f.makeLog)
+}
+
+func (f *fixture) makeArgs() []string {
+	return readLogLines(f.t, filepath.Join(f.binDir, "args.log"))
+}
+
+func (f *fixture) walkArgs() []string {
+	var out []string
+	for _, line := range f.makeArgs() {
+		if strings.HasPrefix(line, "random-steps ") {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+func (f *fixture) walkEnv() string {
+	data, err := os.ReadFile(filepath.Join(f.binDir, "walk-env.log"))
+	if err != nil {
+		f.t.Fatalf("read walk env log: %v", err)
+	}
+	return string(data)
+}
+
+func (f *fixture) setWalkMode(mode string) {
+	f.t.Helper()
+	if err := os.WriteFile(filepath.Join(f.binDir, "walk-mode"), []byte(mode), 0o644); err != nil {
+		f.t.Fatalf("write walk mode: %v", err)
+	}
+}
+
+// fixtureWalkTests is the random-step test in the fixture's base commit.
+func fixtureWalkTests() []WalkTest {
+	return []WalkTest{{Path: "web/src/s419_random_steps.test.tsx", Count: WalkCount("web/src/s419_random_steps.test.tsx")}}
+}
+
+// expectedWalkLine renders the paste block's random steps line for sha.
+func expectedWalkLine(t *testing.T, sha string, tests ...WalkTest) string {
+	t.Helper()
+	var parts []string
+	for _, wt := range tests {
+		start, end, err := WalkSeeds(sha, wt.Path, wt.Count)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts = append(parts, fmt.Sprintf("%s %d-%d", wt.Path, start, end))
+	}
+	return "- random steps: passed (" + strings.Join(parts, ", ") + ")\n"
 }
 
 func (f *fixture) ghCalls() []string {
@@ -558,7 +655,7 @@ func TestS_278_4_ScriptedE2EDecision(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Run failed: %v\n%s", err, stderr)
 		}
-		wantCalls := []string{"check", "build", "e2e"}
+		wantCalls := []string{"check", "random-steps", "build", "e2e"}
 		if calls := f.makeCalls(); !equalStrings(calls, wantCalls) {
 			t.Errorf("make calls = %v, want %v", calls, wantCalls)
 		}
@@ -569,6 +666,7 @@ func TestS_278_4_ScriptedE2EDecision(t *testing.T) {
 		}
 		wantBlock := "pr-ready: PR #5 at " + sha + "\n" +
 			"- make check: passed (15 passed, 0 skipped)\n" +
+			expectedWalkLine(t, sha, fixtureWalkTests()...) +
 			"- make build: passed (0 passed, 0 skipped)\n" +
 			"- make e2e: passed (7 passed, 0 skipped)\n"
 		if !strings.Contains(stdout, wantBlock) {
@@ -605,8 +703,8 @@ func TestS_278_4_ScriptedE2EDecision(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Run failed: %v\n%s", err, stderr)
 		}
-		if calls := f.makeCalls(); !equalStrings(calls, []string{"check", "build", "e2e"}) {
-			t.Errorf("make calls = %v, want [check build e2e]", calls)
+		if calls := f.makeCalls(); !equalStrings(calls, []string{"check", "random-steps", "build", "e2e"}) {
+			t.Errorf("make calls = %v, want [check random-steps build e2e]", calls)
 		}
 		for _, want := range []string{"web/src/ünï/f.ts", "web/**"} {
 			if !strings.Contains(stderr, want) {
@@ -632,8 +730,8 @@ func TestS_278_4_ScriptedE2EDecision(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Run failed: %v\n%s", err, stderr)
 		}
-		if calls := f.makeCalls(); !equalStrings(calls, []string{"check", "build", "e2e"}) {
-			t.Errorf("make calls = %v, want [check build e2e]", calls)
+		if calls := f.makeCalls(); !equalStrings(calls, []string{"check", "random-steps", "build", "e2e"}) {
+			t.Errorf("make calls = %v, want [check random-steps build e2e]", calls)
 		}
 		for _, want := range []string{`web/src/q"uote.ts`, `web/src/back\slash.ts`, "web/**"} {
 			if !strings.Contains(stderr, want) {
@@ -655,7 +753,7 @@ func TestS_278_4_ScriptedE2EDecision(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Run failed: %v\n%s", err, stderr)
 		}
-		wantCalls := []string{"check", "build", "e2e"}
+		wantCalls := []string{"check", "random-steps", "build", "e2e"}
 		if calls := f.makeCalls(); !equalStrings(calls, wantCalls) {
 			t.Errorf("make calls = %v, want %v", calls, wantCalls)
 		}
@@ -719,6 +817,7 @@ func TestS_278_5_FullPassAndFailures(t *testing.T) {
 		}
 		wantBlock := "pr-ready: PR #5 at " + f.head() + "\n" +
 			"- make check: passed (15 passed, 0 skipped)\n" +
+			expectedWalkLine(t, f.head(), fixtureWalkTests()...) +
 			"- make build: passed (0 passed, 0 skipped)\n" +
 			"- make e2e: passed (7 passed, 0 skipped)\n"
 		if !strings.HasSuffix(stdout, wantBlock) {
@@ -746,6 +845,7 @@ func TestS_278_5_FullPassAndFailures(t *testing.T) {
 		}
 		wantBlock := "pr-ready: PR #5 at " + f.head() + "\n" +
 			"- make check: passed (15 passed, 0 skipped)\n" +
+			"- random steps: skipped — no changed path under web/ (0 passed, 0 skipped)\n" +
 			"- make build: passed (0 passed, 0 skipped)\n" +
 			"- make e2e: skipped — no changed path matches .github/workflows/e2e.yml paths (0 passed, 0 skipped)\n"
 		if !strings.HasSuffix(stdout, wantBlock) {
@@ -758,8 +858,8 @@ func TestS_278_5_FullPassAndFailures(t *testing.T) {
 		calls  []string
 	}{
 		{"check", []string{"check"}},
-		{"build", []string{"check", "build"}},
-		{"e2e", []string{"check", "build", "e2e"}},
+		{"build", []string{"check", "random-steps", "build"}},
+		{"e2e", []string{"check", "random-steps", "build", "e2e"}},
 	} {
 		t.Run("failure in "+tc.target, func(t *testing.T) {
 			f := newFixture(t)
@@ -807,8 +907,8 @@ func TestS_278_5_FullPassAndFailures(t *testing.T) {
 		if !strings.Contains(stderr, "make e2e: missing") {
 			t.Errorf("stderr missing missing-summary reason:\n%s", stderr)
 		}
-		if calls := f.makeCalls(); len(calls) != 3 {
-			t.Errorf("make calls = %v, want [check build e2e]", calls)
+		if calls := f.makeCalls(); !equalStrings(calls, []string{"check", "random-steps", "build", "e2e"}) {
+			t.Errorf("make calls = %v, want [check random-steps build e2e]", calls)
 		}
 		requireNoBlock(t, stdout)
 	})

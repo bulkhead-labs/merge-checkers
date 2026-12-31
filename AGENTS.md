@@ -323,7 +323,13 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   or merges it; it reads the e2e path list (`on.push.paths`) from
   `.github/workflows/e2e.yml` at runtime, needs git 2.38 or newer for
   `git merge-tree --write-tree`, and
-  has no skip or bypass flag or environment override.
+  has no skip or bypass flag or environment override. When a changed path is
+  under `web/`, it also walks new random-step sequences for every
+  `web/src/*_random_steps.test.tsx`, derived from the head commit, through the
+  `random-steps` target; a failure stops before `make build` and names the seed,
+  its steps and the rerun command, and the walk child gets only `PATH`, `HOME`,
+  `TMPDIR` and `LANG`, with its Vitest JSON report required to show every asked
+  seed passed.
 - Milestones M1 to M7 on GitHub follow the build order in the technical
   design.
 - This file is the single source of rules. Harness-specific files (such as
