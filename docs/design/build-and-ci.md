@@ -239,6 +239,11 @@ of daily work.
    `web/`; the same head always gets the same sequences. For the rest of
    the page, closed sections too, `web/src/testing/wholePage.ts` lists the words about
    the checks that an answer can make false. Other words there aren't checked.
+   `web/src/s367_random_steps.test.tsx` does the same for the whole approval page of a
+   change, with its rows in `web/src/testing/changeModel.ts`.
+   `web/src/testing/ruleChanges.json` has a rules change for every field a policy can have;
+   after adding a field, write it again with
+   `go test ./internal/policydiff -run TestS_367_2 -update-web`.
 3. **Stack loop, minutes:** `make e2e` depends on `web` (builds the real Vite
    UI into the embedded assets) and `web-e2e-deps` (`npm ci --ignore-scripts`
    in `e2e/web`), then runs `go test -tags e2e -count=1 -timeout 20m -json

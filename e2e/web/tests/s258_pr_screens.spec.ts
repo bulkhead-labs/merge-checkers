@@ -121,7 +121,9 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
         enrollment_delay_seconds: 0,
       });
       await approveProposal(alice, policy);
-      await expectSignersInPanel(page, "applied proposal 1280x720");
+      const signer = page.getByTestId("proposal-state").locator("li");
+      await expect(signer).toContainText("alice (You)");
+      await expect(signer).toBeInViewport({ ratio: 1 });
 
       pr1 = await pushPR({
         branch: "s258-long",
@@ -537,6 +539,7 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
       });
       await page.goto(appOrigin() + pending.approve_url, { waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("proposal")).toBeVisible({ timeout: 15_000 });
+      await page.getByTestId("technical-details").locator("summary").click();
       await expect(page.getByTestId("proposal-digest")).toBeVisible({ timeout: 15_000 });
       await expectScreenFits(page, {
         screen: "proposal",
@@ -545,17 +548,16 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
       expect(
         await domBefore(
           page,
-          'section[aria-labelledby="proposal-action-title"]',
-          '[data-testid="sign-panel"]',
+          '[data-testid="proposal-people-sentence"]',
+          '[data-testid="proposal-state"]',
         ),
       ).toBe(true);
       const proposalOrder = await focusOrder(page, ".proposal-screen");
-      const viewPolicy = proposalOrder.findIndex((entry) => entry.startsWith("href:/policy"));
-      const panelBody = proposalOrder.indexOf("testid:sign-panel-body");
+      // As on the pull request page, the decision box comes before the details.
       const approveIndex = proposalOrder.indexOf("testid:proposal-approve-button");
-      expect(viewPolicy).toBeGreaterThanOrEqual(0);
-      expect(panelBody).toBeGreaterThan(viewPolicy);
-      expect(approveIndex).toBeGreaterThan(panelBody);
+      const viewPolicy = proposalOrder.findIndex((entry) => entry.startsWith("href:/policy"));
+      expect(approveIndex).toBeGreaterThanOrEqual(0);
+      expect(viewPolicy).toBeGreaterThan(approveIndex);
     });
 
     await test.step("S-258-11 Edit rules button look, CopyField ring and nav wrap", async () => {

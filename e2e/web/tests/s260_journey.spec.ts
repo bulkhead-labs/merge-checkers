@@ -4,6 +4,7 @@ import path from "node:path";
 
 import {
   appOrigin,
+  approveOnScreen,
   enrollKey,
   newHuman,
   openReleaseDialog,
@@ -144,8 +145,7 @@ test("S-260-1 mc play follows the person through demo steps 1 to 12", async ({ b
         loaded: page.getByTestId("proposal"),
       });
       await screenshot(page, "02-starter-rules-proposal.png");
-      await approve.click();
-      await expect(page.getByText("Proposal applied.", { exact: true })).toBeVisible();
+      await approveOnScreen(page, WAIT);
       // The Setup screen shows the required-check status once a repo is gated.
       await page.goto(appOrigin() + "/setup", { waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("setup-enforce-status")).toContainText(
@@ -242,8 +242,7 @@ test("S-260-1 mc play follows the person through demo steps 1 to 12", async ({ b
         loaded: page.getByTestId("proposal"),
       });
       await screenshot(page, "06-ai-review-check-proposal.png");
-      await approve.click();
-      await expect(page.getByText("Proposal applied.", { exact: true })).toBeVisible();
+      await approveOnScreen(page, WAIT);
       await waitPlayStage("ai_applied");
     });
 

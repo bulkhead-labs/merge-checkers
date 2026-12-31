@@ -351,11 +351,11 @@ describe("S-276-2 and S-276-3 My keys page", () => {
       .json({ items: [person(PERSON_ID, "alice", roles[0]), person(BOB, "bob", roles[1])] });
     await clickId(TEST_IDS.keysRevokeButton);
   }
-  const NOT_ENOUGH = "Not enough other admins have a usable key to approve a new invite link now.";
+  const NOT_ENOUGH = "Not enough other admins have a usable key to approve a new key now.";
 
   it.each<[string, [string, string], PolicyDocument["governance"], string]>([
-    ["a member", ["member", "admin"], {}, "a new invite link that another admin approves"],
-    ["an admin with a second effective admin", ["admin", "admin"], { admin_quorum: 1 }, "that another admin approves"],
+    ["a member", ["member", "admin"], {}, "you will need another admin to approve it"],
+    ["an admin with a second effective admin", ["admin", "admin"], { admin_quorum: 1 }, "you will need another admin to approve it"],
     ["an admin when every admin must sign", ["admin", "admin"], {}, NOT_ENOUGH],
     ["the sole admin", ["admin", "member"], { admin_quorum: 1 }, NOT_ENOUGH],
   ])("tells %s the truth about getting back in", async (_name, roles, governance, words) => {
@@ -378,7 +378,7 @@ describe("S-276-2 and S-276-3 My keys page", () => {
     expect(dialogText()).toContain(
       "you can't release or approve anything until another key becomes usable at 2026-12-29 12:00 UTC",
     );
-    expect(dialogText()).not.toMatch(/sign in|invite link/);
+    expect(dialogText()).not.toMatch(/sign in|new key/);
     await gate.close();
     gate = new FakeGate();
     const refused = credential({ credential_id: "Other", backup_eligible: true });
@@ -410,7 +410,7 @@ describe("S-276-2 and S-276-3 My keys page", () => {
     await gate.request("/policy").problem(500, "internal");
     await clickId(TEST_IDS.keysRevokeButton);
     expect(dialogText()).toContain("can't tell whether your other keys can release or approve");
-    expect(dialogText()).toContain("depends on other admins being able to approve a new invite link");
+    expect(dialogText()).toContain("depends on other admins being able to approve it");
     await clickId(TEST_IDS.revokeKeyCancel);
     expect(dialogText()).toBeNull();
 

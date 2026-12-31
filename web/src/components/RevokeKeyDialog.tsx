@@ -58,18 +58,20 @@ export function keyRecoveryText(warning: LastKeyWarning, owner: string | null): 
       const other = owner === null ? "other " : "";
       const signers =
         recovery.count === 1
-          ? `${owner === null ? "another" : "an"} admin approves`
-          : `${recovery.count} ${other}admins approve`;
-      return `To get a new key, ${who} will need a new invite link that ${signers}.`;
+          ? `${owner === null ? "another" : "an"} admin`
+          : `${recovery.count} ${other}admins`;
+      return `To get a new key, ${who} will need ${signers} to approve it.`;
     }
     case "none": {
       const first = recovery.canAddFirst
-        ? ` Add another key${owner === null ? "" : ` for ${owner}`} first and wait until it is usable.`
+        ? owner === null
+          ? " Add another key first and wait until it is usable."
+          : ` Another key for ${owner} should be added first, and be usable.`
         : "";
-      return `Not enough other admins have a usable key to approve a new invite link now.${first}`;
+      return `Not enough other admins have a usable key to approve a new key now.${first}`;
     }
     case "unknown":
-      return `Getting a new key then depends on ${owner === null ? "other " : ""}admins being able to approve a new invite link.`;
+      return `Getting a new key then depends on ${owner === null ? "other " : ""}admins being able to approve it.`;
   }
 }
 

@@ -5,7 +5,7 @@ import { expect } from "playwright/test";
 import type { Locator, Page } from "playwright";
 
 import { getBootstrapInvite } from "./control";
-import { appOrigin, type M2Human } from "./ui";
+import { appOrigin, approveOnScreen, type M2Human } from "./ui";
 
 /** A new gate to signed starter rules, with "No wait" and one person to release. */
 export async function setUpGate(
@@ -39,13 +39,9 @@ export async function setUpGate(
 
 /** Signs the change on screen once and waits until it applied. */
 export async function signChange(page: Page): Promise<void> {
-  const approve = page.getByTestId("proposal-approve-button");
-  await expect(approve).toBeEnabled({ timeout: 15_000 });
+  await expect(page.getByTestId("proposal-approve-button")).toBeEnabled({ timeout: 15_000 });
   expect(new URL(page.url()).pathname).toMatch(/^\/proposals\/prp_[0-9a-f]{32}$/);
-  await approve.click();
-  await expect(page.getByText("Proposal applied.", { exact: true })).toBeVisible({
-    timeout: 15_000,
-  });
+  await approveOnScreen(page);
 }
 
 export async function openPeople(page: Page): Promise<void> {
@@ -83,10 +79,9 @@ export async function addPerson(page: Page, login: string): Promise<string> {
   await page.getByTestId("people-form-login").fill(login);
   await expect(page.getByRole("radio", { name: /^Member/ })).toBeChecked();
   await page.getByTestId("people-form-submit").click();
-  await expect(page.getByTestId("proposal-people-sentence")).toHaveText(
-    `Adds ${login} to this gate as a Member.`,
-    { timeout: 15_000 },
-  );
+  await expect(page.locator("#proposal-title")).toHaveText(`Add ${login} as a member`, {
+    timeout: 15_000,
+  });
   await signChange(page);
   return takeInviteLink(page);
 }

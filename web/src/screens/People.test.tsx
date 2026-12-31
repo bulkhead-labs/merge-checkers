@@ -460,7 +460,7 @@ describe("the People page", () => {
     await gate.event("credential.revoked", (ms) => vi.advanceTimersByTimeAsync(ms));
     await answer([alice, bob], [key(alice, "KeyA"), key(bob, "KeyB")]);
     expect(el(TEST_IDS.revokeKeyDialog).textContent).toContain(
-      "bob will need a new invite link that an admin approves",
+      "bob will need an admin to approve it",
     );
     await gate.event("credential.enrolled", (ms) => vi.advanceTimersByTimeAsync(ms));
     await answer([alice, bob], [key(alice, "KeyA"), key(bob, "KeyB"), spare]);

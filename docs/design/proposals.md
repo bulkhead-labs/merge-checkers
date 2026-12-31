@@ -251,7 +251,7 @@ Policy, people and keys should change only through a proposal that admins read i
   behind a new check. The diff never changes `display`, the digest or the signed action, and the signer does not read it. MCP `propose_change` returns
   the same fields and its small fallback keeps `effect` and omits
   `policy_diff`.
-- A field the diff doesn't know counts as loosening. Rounding also goes towards loosening, so the diff is built to warn too often rather than too rarely. Known gaps: price, limits and capability of an added or removed model endpoint are not shown, and a few invisible characters get no warning.
+- A field the diff doesn't know counts as loosening. Rounding also goes towards loosening, so the diff is built to warn too often rather than too rarely. Known gaps: the diff has no record for the price, limits and capability of an added or removed model endpoint, and a few invisible characters get no warning. The approval page compares both documents itself and lists every value that has no record under "Also in this change".
 - Raising `release.denies_required` counts as loosening, because stopping a PR takes more people, and lowering it as tightening. Omitted means 1, so switching between omitted and 1 is neutral.
 - If stored `class_paths` are invalid, every PR counts as privileged.
 - Checks are compared by id, and the diff looks at which rules still cover each path.

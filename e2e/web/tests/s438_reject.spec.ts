@@ -31,7 +31,7 @@ test("S-377-1 a rejected change closes and can be suggested again", async ({ bro
     await rejectProposal(alice, first.proposal_id);
     await expect(page.getByText("alice rejected this change on")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("proposal")).toContainText(
-      "It was not applied and the rules stay the same.",
+      "It was not applied.",
     );
     await expect(page.getByTestId("proposal-approve-button")).toHaveCount(0);
 

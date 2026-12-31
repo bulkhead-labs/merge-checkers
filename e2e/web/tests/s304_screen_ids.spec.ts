@@ -3,7 +3,13 @@ import type { Page, Route } from "playwright";
 
 import { createProposal, pushPR } from "./support/control";
 import { setUpGate } from "./support/people";
-import { appOrigin, newHuman, openReleasePage } from "./support/ui";
+import {
+  appOrigin,
+  approvalsText,
+  newHuman,
+  openReleasePage,
+  openTechnicalDetails,
+} from "./support/ui";
 import { expectScreenFits } from "./support/overflow";
 
 test.setTimeout(170_000);
@@ -210,6 +216,7 @@ test("S-304-1 S-304-3 S-304-4 screen test ids appear only once a screen has load
         screen: "proposal",
         loaded: page.getByTestId("proposal"),
       });
+      await openTechnicalDetails(page);
       const proposalRows = await page
         .getByTestId("proposal")
         .locator("table.action-fields tbody tr")
@@ -226,11 +233,12 @@ test("S-304-1 S-304-3 S-304-4 screen test ids appear only once a screen has load
         (await page.getByTestId("proposal-quorum").textContent()) ?? ""
       ).replace(/\s+/g, " ");
       expect(proposalQuorum).toContain(
-        `${pendingProposal.quorum.approved_people} / ${pendingProposal.quorum.required_people} people approved`,
+        approvalsText(
+          pendingProposal.quorum.approved_people,
+          pendingProposal.quorum.required_people,
+        ),
       );
-      expect(proposalQuorum).toContain(
-        pendingProposal.quorum.satisfied ? "satisfied" : "not yet satisfied",
-      );
+      await expect(page.getByTestId("proposal-state")).toHaveAttribute("data-state", "pending");
     });
   } finally {
     await alice.close();

@@ -57,9 +57,11 @@ test("S-276-2 a second key from My keys ends the last-key warnings", async ({ br
     // With another usable key it goes straight to the change.
     await expect(page.locator(".keys-screen")).not.toContainText("Keep at least two keys");
     await page.getByTestId("keys-revoke-button").first().click();
+    await expect(page.locator("#proposal-title")).toHaveText("Remove one of your keys", {
+      timeout: 15_000,
+    });
     await expect(page.getByTestId("proposal-people-sentence")).toContainText(
-      "Revokes a key of alice (You)",
-      { timeout: 15_000 },
+      "Removing it is for good.",
     );
     await expect(page.getByTestId("proposal-last-key-warning")).toHaveCount(0);
     await expectScreenFits(page, {

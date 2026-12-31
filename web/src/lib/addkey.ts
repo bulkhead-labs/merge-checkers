@@ -7,7 +7,7 @@ import type {
 } from "../api/client";
 import { errorMessage, FlowError, gateErrorMessage, signingFailure } from "../auth/flows";
 import { formatWait } from "../policy/setup";
-import { proposalRejectedSentence } from "../screens/Proposal";
+import { proposalRejectedSentence } from "./changestate";
 import { formatWhen } from "./keystate";
 
 /**

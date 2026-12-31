@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EventRecord, Proposal, ProposalSummary } from "./api/client";
 import { auditRows } from "./lib/auditwords";
 import { pendingChanges } from "./lib/overview";
-import { proposalApprovalNotice } from "./screens/Proposal";
+import { changeState } from "./lib/changestate";
 import { FakeGate, PERSON_ID } from "./testing/gate";
 import { byTestId, click } from "./testing/miniDom";
 import { TEST_IDS } from "./testids";
@@ -21,9 +21,9 @@ const PEOPLE = {
     { person_id: REJECTER, github_login: "bob", roles: ["admin"] },
   ],
 };
-const BY_BOB = "bob rejected this change on 2026-12-26T12:05:00Z. It was not applied and the rules stay the same.";
+const BY_BOB = "bob rejected this change on 2026-12-26T12:05:00Z. It was not applied.";
 const BY_AN_ADMIN =
-  "An admin rejected this change on 2026-12-26T12:05:00Z. It was not applied and the rules stay the same.";
+  "An admin rejected this change on 2026-12-26T12:05:00Z. It was not applied.";
 
 function change(overrides: object = {}): Proposal {
   return {
@@ -87,8 +87,10 @@ function showsRejected(sentence: string): void {
   expect(gate.text).toContain(sentence);
   expect(shown(TEST_IDS.proposalApproveButton)).toBe(false);
   expect(shown(TEST_IDS.proposalInviteCreateButton)).toBe(false);
-  expect(gate.text).not.toContain("Waiting for");
-  expect(gate.text).not.toContain("will apply automatically");
+  expect(byTestId(gate.page, TEST_IDS.proposalState)!.getAttribute("data-state")).toBe("rejected");
+  expect(gate.text).not.toMatch(/more admins? needs? to approve/);
+  expect(gate.text).not.toContain("It won't start if");
+  expect(gate.text).not.toContain("It starts once");
 }
 
 describe("S-377-1 the proposal page of a rejected change", () => {
@@ -113,7 +115,7 @@ describe("S-377-1 the proposal page of a rejected change", () => {
       quorum: { required_people: 1, approved_people: 1, satisfied: true },
     });
     showsRejected(BY_BOB);
-    expect(gate.text).not.toContain("awaiting delay");
+    expect(gate.text).not.toContain("not in effect yet");
   });
 
   it("shows only the error when the first read fails", async () => {
@@ -134,7 +136,7 @@ describe("S-377-1 the proposal page of a rejected change", () => {
     await event("proposal.rejected");
     await gate.request(PATH).drop();
     // The old state stays, but not as the current one.
-    expect(gate.text).toContain("Waiting for 2 more admin approvals.");
+    expect(gate.text).toContain("2 more admins need to approve this.");
     expect(shown(TEST_IDS.staleNote)).toBe(true);
 
     await event("proposal.rejected");
@@ -148,15 +150,20 @@ describe("S-377-1 the proposal page of a rejected change", () => {
     await answerPeople();
     await gate.request(PATH).json(change());
     await gate.act(() => click(byTestId(gate.page, TEST_IDS.proposalApproveButton)));
+    await gate.act(() => click(byTestId(gate.page, TEST_IDS.keyConfirmationConfirm)));
     await gate.prompts[0]!.touchKey();
     await gate.request(`${PATH}/approve`, "POST").problem(409, "invalid_state");
     await gate.request(PATH).json(REJECTED);
     showsRejected(BY_BOB);
-    expect(gate.text).not.toContain("Approval recorded");
+    expect(gate.text).not.toContain("You approved this");
+    // The dialog is still open, says why, and has nothing left to press.
+    expect(byTestId(gate.page, TEST_IDS.keyConfirmation)!.textContent).toContain(`Rejected. ${BY_BOB}`);
+    expect(shown(TEST_IDS.keyConfirmationConfirm)).toBe(false);
   });
 
   it("never calls it approved", () => {
-    expect(proposalApprovalNotice(REJECTED)).toBe("Approval recorded — the proposal is no longer open.");
+    const mine = { ...REJECTED, approvals: [{ person_id: PERSON_ID, credential_id: "c", signed_at: "2026-12-26T12:01:00Z", seq: 2 }] };
+    expect(changeState(mine, PERSON_ID, null, Date.now())).toMatchObject({ title: "Rejected", text: [BY_AN_ADMIN], open: false });
   });
 });
 

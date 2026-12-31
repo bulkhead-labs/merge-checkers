@@ -106,6 +106,26 @@ interface SigningPage {
   display: string;
   changed: string;
   recorded: string;
+  /** The page's Approve opens a dialog, whose own button asks for the key. */
+  confirms: boolean;
+  count(signed: number): string;
+  /** One of two approvals, with which the reader can still sign. */
+  partial: object;
+  partialName: string;
+  /** What the failure line says once the reload has failed too. */
+  notLoaded: string;
+}
+
+const BOB = "per_" + "b".repeat(32);
+/** The reader's own, and somebody else's. */
+const ONE_OF_TWO = oneOfTwo(PERSON_ID);
+const BOBS = oneOfTwo(BOB);
+
+function oneOfTwo(person_id: string) {
+  return {
+    quorum: { required_people: 2, approved_people: 1, satisfied: false },
+    approvals: [{ person_id, credential_id: "cred", signed_at: "2026-12-26T12:05:00Z", seq: 9 }],
+  };
 }
 
 const SIGNING_PAGES: SigningPage[] = [
@@ -119,6 +139,11 @@ const SIGNING_PAGES: SigningPage[] = [
     display: TEST_IDS.releaseDisplay,
     changed: "release-request-changed",
     recorded: "Approval recorded — waiting for 1 more",
+    confirms: false,
+    count: (signed) => `${signed} / 2 people approved`,
+    partial: ONE_OF_TWO,
+    partialName: "alice (You)",
+    notLoaded: "We couldn't load the latest state. Use Refresh before you try again.",
   },
   {
     name: "proposal approval",
@@ -129,16 +154,19 @@ const SIGNING_PAGES: SigningPage[] = [
     digest: TEST_IDS.proposalDigest,
     display: TEST_IDS.proposalDisplay,
     changed: "proposal-changed",
-    recorded: "Approval recorded — waiting for 1 more",
+    recorded: "You approved this",
+    confirms: true,
+    count: (signed) => `${signed} of 2 approvals so far`,
+    partial: BOBS,
+    partialName: "bob",
+    notLoaded: "We couldn't load the latest state. Close this and use Refresh before you try again.",
   },
 ];
 
-const PEOPLE = { items: [{ person_id: PERSON_ID, github_login: "alice", roles: ["admin"] }] };
-
-const ONE_OF_TWO = {
-  quorum: { required_people: 2, approved_people: 1, satisfied: false },
-  approvals: [
-    { person_id: PERSON_ID, credential_id: "cred", signed_at: "2026-12-26T12:05:00Z", seq: 9 },
+const PEOPLE = {
+  items: [
+    { person_id: PERSON_ID, github_login: "alice", roles: ["admin"] },
+    { person_id: BOB, github_login: "bob", roles: ["admin"] },
   ],
 };
 
@@ -147,6 +175,15 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
   /** Another action under the same id. */
   const swapped = (letter: string) =>
     record(letter, { digest: "Z".repeat(43), display: "another action" });
+  /** Opens the key prompt: from the page's button, or from the dialog it opened. */
+  const sign = async () => {
+    if (!page.confirms || !byTestId(gate.page, TEST_IDS.keyConfirmation)) {
+      await clickId(page.sign);
+    }
+    if (page.confirms && byTestId(gate.page, TEST_IDS.keyConfirmation)) {
+      await clickId(TEST_IDS.keyConfirmationConfirm);
+    }
+  };
   const signDisabled = () => byTestId(gate.page, page.sign)?.hasAttribute("disabled");
   const showsUnchanged = (letter: string) => {
     expect(textOf(page.digest)).toBe(letter.repeat(43));
@@ -173,7 +210,7 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
       showsUnchanged("a");
       expect(byTestId(gate.page, page.changed)).not.toBeNull();
       expect(signDisabled()).toBe(true);
-      await clickId(page.sign);
+      await sign();
       expect(gate.prompts).toHaveLength(0);
 
       // Refresh loads the new action and allows signing it.
@@ -193,7 +230,7 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
       await event(page.event);
       await gate.request(path("a")).json(record("a", ONE_OF_TWO));
     }
-    expect(gate.text).toContain("1 / 2 people approved");
+    expect(gate.text).toContain(page.count(1));
     expect(gate.text).toContain("Unknown person (per_aaaa…) (You)");
     // Live events don't pile up requests behind a hanging one.
     expect(gate.waiting("/people")).toHaveLength(1);
@@ -211,13 +248,13 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
   it("changes nothing but names when they arrive under an open key prompt", async () => {
     gate.holdPeople = true;
     await gate.open(path("a"));
-    await gate.request(path("a")).json(record("a", ONE_OF_TWO));
+    await gate.request(path("a")).json(record("a", page.partial));
     await event(page.event);
     const inFlight = gate.request(path("a"));
-    await clickId(page.sign);
+    await sign();
     await gate.request("/people").json(PEOPLE);
     await inFlight.json(swapped("a"));
-    expect(gate.text).toContain("alice (You)");
+    expect(gate.text).toContain(page.partialName);
     showsUnchanged("a");
     expect(byTestId(gate.page, page.changed)).toBeNull();
     expect(gate.waiting(path("a"))).toHaveLength(0);
@@ -231,7 +268,7 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
     await openLoaded();
     await event(page.event);
     await gate.request(path("a")).json(record("a", ONE_OF_TWO));
-    expect(gate.text).toContain("1 / 2 people approved");
+    expect(gate.text).toContain(page.count(1));
     showsUnchanged("a");
   });
 
@@ -239,7 +276,7 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
     await openLoaded();
     await event(page.event);
     const inFlight = gate.request(path("a"));
-    await clickId(page.sign);
+    await sign();
     expect(gate.prompts.map((prompt) => prompt.digest)).toEqual(["a".repeat(43)]);
     await inFlight.json(swapped("a"));
     showsUnchanged("a");
@@ -248,7 +285,7 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
 
   it("starts no refetch while the key prompt is open and one when it closes", async () => {
     await openLoaded();
-    await clickId(page.sign);
+    await sign();
     await event(page.event);
     await event(page.event);
     expect(gate.waiting(path("a"))).toHaveLength(0);
@@ -263,7 +300,7 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
     await clickNamed("Refresh");
     const [first, second] = gate.waiting(path("a"));
     await second!.json(record("a"));
-    await clickId(page.sign);
+    await sign();
     expect(gate.prompts).toHaveLength(1);
     await first!.json(swapped("a"));
     showsUnchanged("a");
@@ -280,12 +317,12 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
     await clickNamed("Refresh");
     await gate.waiting(path("a"))[1]!.json(record("a", ONE_OF_TWO));
     await older.json(record("a"));
-    expect(gate.text).toContain("1 / 2 people approved");
+    expect(gate.text).toContain(page.count(1));
   });
 
   it("carries no result, answer or error into another request", async () => {
     await openLoaded();
-    await clickId(page.sign);
+    await sign();
     await gate.prompts[0]!.touchKey();
     await gate.request(`${path("a")}/approve`, "POST").json(record("a", ONE_OF_TWO));
     expect(gate.text).toContain(page.recorded);
@@ -301,7 +338,7 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
     showsUnchanged("b");
     expect(gate.text).not.toContain(page.recorded);
     expect(byTestId(gate.page, page.changed)).toBeNull();
-    await clickId(page.sign);
+    await sign();
     expect(gate.prompts[1]!.digest).toBe("b".repeat(43));
 
     // Leaving with B's key prompt open opens A normally.
@@ -314,7 +351,7 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
   it("says the latest state is shown only when the reload worked", async () => {
     await openLoaded();
     const signAndDrop = async () => {
-      await clickId(page.sign);
+      await sign();
       await gate.prompts[gate.prompts.length - 1]!.touchKey();
       await gate.request(`${path("a")}/approve`, "POST").drop();
       expect(textOf(TEST_IDS.errorBanner)).toBe(
@@ -324,13 +361,14 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
     await signAndDrop();
     await gate.request(path("a")).drop();
     expect(textOf(TEST_IDS.errorBanner)).toBe(
-      "We couldn't confirm that your signature arrived. We couldn't load the latest state. Use Refresh before you try again.",
+      `We couldn't confirm that your signature arrived. ${page.notLoaded}`,
     );
     // It may have counted, so nobody signs again until a read works.
     expect(signDisabled()).toBe(true);
     await gate.request(path("a")).problem(500, "internal");
     expect(signDisabled()).toBe(true);
     await clickId(page.sign);
+    expect(byTestId(gate.page, TEST_IDS.keyConfirmationConfirm)).toBeNull();
     expect(gate.prompts).toHaveLength(1);
     await event(page.event);
     await gate.request(path("a")).json(record("a"));
@@ -344,7 +382,7 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
     expect(textOf(TEST_IDS.errorBanner)).toBe(
       "We couldn't confirm that your signature arrived. The latest state is shown.",
     );
-    expect(gate.text).toContain("1 / 2 people approved");
+    expect(gate.text).toContain(page.count(1));
     // Nor once a later read has failed: the state on screen may be old by then.
     await gate.request(path("a")).drop();
     expect(textOf(TEST_IDS.errorBanner)).toBe("We couldn't confirm that your signature arrived.");
@@ -352,16 +390,22 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
 
   it("takes 'Nothing was signed' back once the reader's signature shows", async () => {
     await openLoaded();
-    await clickId(page.sign);
+    await sign();
     await gate.prompts[0]!.cancel();
     await gate.request(path("a")).json(record("a"));
     expect(gate.text).toContain("Nothing was signed.");
     await event(page.event);
     await gate.request(path("a")).json(record("a", ONE_OF_TWO));
-    expect(gate.text).toContain("1 / 2 people approved");
+    expect(gate.text).toContain(page.count(1));
     expect(gate.text).not.toContain("Nothing was signed.");
+    if (page.confirms) {
+      // Somebody who has approved a change can't approve it again.
+      expect(byTestId(gate.page, page.sign)).toBeNull();
+      expect(byTestId(gate.page, TEST_IDS.keyConfirmationConfirm)).toBeNull();
+      return;
+    }
     // It is about this attempt, so an older signature doesn't hide it.
-    await clickId(page.sign);
+    await sign();
     await gate.prompts[1]!.cancel();
     await gate.request(path("a")).json(record("a", ONE_OF_TWO));
     expect(gate.text).toContain("Nothing was signed.");
@@ -371,7 +415,7 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
     await openLoaded();
     for (const code of ["invalid_state", "conflict"]) {
       for (const works of [true, false]) {
-        await clickId(page.sign);
+        await sign();
         await gate.prompts[gate.prompts.length - 1]!.touchKey();
         await gate.request(`${path("a")}/approve`, "POST").problem(409, code);
         const reload = gate.request(path("a"));
@@ -387,7 +431,7 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
 
   it("does not swap the text when the reload after a failure signs something else", async () => {
     await openLoaded();
-    await clickId(page.sign);
+    await sign();
     await gate.prompts[0]!.touchKey();
     await gate.request(`${path("a")}/approve`, "POST").problem(409, "invalid_state");
     await gate.request(path("a")).json(swapped("a"));
@@ -406,15 +450,15 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
     expect(gate.waiting(path("a"))).toHaveLength(0);
     showsUnchanged("a");
     await event(page.event);
-    await gate.request(path("a")).json(record("a", ONE_OF_TWO));
-    expect(gate.text).toContain("1 / 2 people approved");
+    await gate.request(path("a")).json(record("a", page.partial));
+    expect(gate.text).toContain(page.count(1));
 
-    await clickId(page.sign);
+    await sign();
     await gate.prompts[0]!.touchKey();
     await gate.act(() => void vi.advanceTimersByTime(10 * LIVE_REQUEST_TIMEOUT_MS));
     const twoOfTwo = { quorum: { required_people: 2, approved_people: 2, satisfied: true } };
     await gate.request(`${path("a")}/approve`, "POST").json(record("a", twoOfTwo));
-    expect(gate.text).toContain("2 / 2 people approved");
+    expect(gate.text).toContain(page.count(2));
     expect(byTestId(gate.page, TEST_IDS.errorBanner)).toBeNull();
   });
 
@@ -424,7 +468,7 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
     expect(gate.waiting(path("a"))).toHaveLength(1);
     await gate.request(path("a")).json(record("a"));
     await gate.request(path("a")).json(record("a", ONE_OF_TWO));
-    expect(gate.text).toContain("1 / 2 people approved");
+    expect(gate.text).toContain(page.count(1));
   });
 
   it("runs one refetch at a time, so steady events still update the page", async () => {
@@ -434,14 +478,14 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
     await event(page.event);
     expect(gate.waiting(path("a"))).toHaveLength(1);
     await gate.request(path("a")).json(record("a", ONE_OF_TWO));
-    expect(gate.text).toContain("1 / 2 people approved");
+    expect(gate.text).toContain(page.count(1));
     await gate.act(() => void vi.advanceTimersByTime(300));
     expect(gate.waiting(path("a"))).toHaveLength(1);
   });
 
   it("keeps the notice true when someone else signs later", async () => {
     await openLoaded();
-    await clickId(page.sign);
+    await sign();
     await gate.prompts[0]!.touchKey();
     await gate.request(`${path("a")}/approve`, "POST").json(record("a", ONE_OF_TWO));
     expect(gate.text).toContain(page.recorded);
@@ -452,6 +496,7 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
       }),
     );
     expect(gate.text).not.toContain("waiting for");
+    expect(gate.text).not.toContain("more admin");
   });
 });
 
@@ -488,22 +533,25 @@ describe("S-258-6 an open invite survives live updates", () => {
 
     await clickId(TEST_IDS.proposalInviteDismissButton);
     await gate.request(path).json(gone);
-    expect(gate.text).toContain("This proposal was superseded");
+    expect(gate.text).toContain("Out of date");
     expect(shownInvite()).toBeNull();
     expect(findAll(gate.page, (el) => el.value === INVITE_URL)).toEqual([]);
   });
 
-  it("says the proposal was reloaded after a refused invite only when it was", async () => {
+  it("reads the change again after a refused invite, and the refusal says nothing of that read", async () => {
     await gate.open(path);
     await gate.request(path).json(applied);
     for (const works of [false, true]) {
       await clickId(TEST_IDS.proposalInviteCreateButton);
       await createInvite().problem(409, "invalid_state");
-      const reload = gate.request(path);
-      await (works ? reload.json(applied) : reload.drop());
-      expect(gate.text.includes("The latest state is shown.")).toBe(works);
-      expect(gate.text.includes("We couldn't load the latest state.")).toBe(!works);
-      await gate.request(path).json(applied);
+      const refused = "No invite link was made: the gate said that this change can't give one.";
+      expect(gate.text).toContain(refused);
+      expect(gate.waiting(path)).toHaveLength(1);
+      await (works ? gate.request(path).json(applied) : gate.request(path).drop());
+      expect(gate.text).toContain(refused);
+      expect(gate.text).not.toContain("latest state");
+      // An older answer on screen is said once, by the page's own note.
+      expect(gate.text.includes("Couldn't refresh. This may be out of date.")).toBe(!works);
     }
   });
 });

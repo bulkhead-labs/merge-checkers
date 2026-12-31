@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { CredentialSummary, PersonEntry, PolicyDocument, PolicyReleaseRule, Proposal, ProposalPolicy, Session } from "../api/client";
 import { TEST_IDS } from "../testids";
 import type { KeyContext } from "../lib/useRevokeFacts";
-import { ChangePeople, changedPeople } from "./ChangePeople";
+import { ProposalScreen } from "../screens/Proposal";
+import { changedPeople } from "./ChangePeople";
 
 const ALICE = "per_" + "a".repeat(32);
 const BOB = "per_" + "b".repeat(32);
@@ -43,11 +44,21 @@ function render(
   action: Record<string, unknown>,
   { keyContext = { kind: "idle" } as KeyContext, extra = {}, names = NAMES } = {},
 ): string {
-  const proposal = { action, status: "pending", ...extra } as unknown as Proposal;
+  const proposal = {
+    action: { org: "acme", base_policy_hash: "b", applies_at: 1, nonce: "n", expires: 2, ...action },
+    status: "pending",
+    approvals: [],
+    quorum: { required_people: 1, approved_people: 0, satisfied: false },
+    effect: { kind: "neutral", egress: false, waits: false, delay_seconds: 0 },
+    created_at: "2026-12-27T11:00:00Z",
+    applies_at: "2026-12-27T11:00:00Z",
+    expires_at: "2026-12-28T11:00:00Z",
+    ...extra,
+  } as unknown as Proposal;
+  // The whole page, because the words come from it: what is shown must be shown together.
   return renderToStaticMarkup(
-    <ChangePeople
-      proposal={proposal}
-      policy={null}
+    <ProposalScreen
+      view={{ kind: "loaded", proposal }}
       names={names}
       keyContext={keyContext}
       session={SESSION}
@@ -56,18 +67,20 @@ function render(
   );
 }
 
-const UNSIGNED = "not part of what you sign";
+const UNSIGNED = "not part of what a key signs";
 
 describe("S-201-8 who a change is about", () => {
   it("names the person in plain words and says which names are unsigned", () => {
     const add = render({ action: "person.add", github_login: "carol", roles: ["admin"] });
-    expect(add).toContain("Adds carol to this gate as an Admin.");
+    expect(add).toContain("Add carol as an admin");
     expect(add).not.toContain(UNSIGNED);
     const enroll = render({ action: "key.enroll", person_id: BOB });
-    expect(enroll).toContain("Lets bob add a key with a new invite link");
+    expect(enroll).toContain("Let bob add a key");
+    expect(enroll).toContain("This change is for one new key.");
     expect(enroll).toContain(UNSIGNED);
-    expect(render({ action: "key.enroll", person_id: ALICE })).toContain("Lets alice (You) add");
-    expect(render({ action: "key.enroll", person_id: GONE })).toContain("Unknown person (per_9999…)");
+    expect(enroll).toContain(`>${BOB}<`);
+    expect(render({ action: "key.enroll", person_id: ALICE })).toContain("Add a key to your account");
+    expect(render({ action: "key.enroll", person_id: GONE })).toContain("Let Unknown person (per_9999…) add a key");
   });
 
   it("lists the logins behind changed release and admin ids only", () => {
@@ -80,6 +93,8 @@ describe("S-201-8 who a change is about", () => {
               { path: "release.approvers", before: `["${ALICE}"]`, after: `["${ALICE}","${BOB}"]` },
               { path: "repos", before: GONE, after: "" },
             ],
+            total_changes: 2,
+            omitted: { loosening: 0, tightening: 0, neutral: 0 },
           },
         },
       },
@@ -87,10 +102,13 @@ describe("S-201-8 who a change is about", () => {
     expect(html).toContain(TEST_IDS.proposalPeopleNames);
     expect(html).toContain(`<strong>bob</strong>, added to the release list <span class="mono break-all">${BOB}</span>`);
     expect(html).toContain("<strong>alice (You)</strong>, stays on the release list");
-    expect(html.match(/<li>/g)).toHaveLength(2);
-    expect(html).not.toContain(GONE);
+    const people = html.slice(html.indexOf(TEST_IDS.proposalPeopleNames), html.indexOf(UNSIGNED));
+    expect(people.match(/<li>/g)).toHaveLength(2);
+    expect(people).not.toContain(GONE);
     expect(html).toContain(UNSIGNED);
-    expect(render({ action: "policy.change" })).toBe("");
+    const none = render({ action: "policy.change" });
+    expect(none).not.toContain(TEST_IDS.proposalPeopleNames);
+    expect(none).not.toContain(UNSIGNED);
   });
 
   it("marks each person added, removed or unchanged on every changed list", () => {
@@ -148,7 +166,8 @@ describe("S-276-3 last key on the approval page", () => {
 
   it("names the owner and warns only about a last usable key", () => {
     const last = revoke("K1", loaded([key("K1", BOB), key("K2", BOB, { backup_eligible: true }), key("A", ALICE)]));
-    expect(last).toContain("Revokes a key of bob: Hardware or device key, added 2026-12-20 12:00 UTC.");
+    expect(last).toContain("Remove a key of bob");
+    expect(last).toContain("Hardware or device key, added 2026-12-20 12:00 UTC. Removing it is for good.");
     expect(last).toContain(TEST_IDS.proposalLastKeyWarning);
     expect(last).toContain("This is bob&#x27;s last usable key.");
     expect(revoke("K1", loaded([key("K1", BOB), key("K2", BOB)]))).not.toContain(
@@ -158,7 +177,7 @@ describe("S-276-3 last key on the approval page", () => {
     expect(own).toContain("This is your last usable key.");
     expect(own).toContain("you can&#x27;t sign in, release or approve anything");
     expect(own).toContain("Not enough other admins have a usable key");
-    expect(last).toContain("bob will need a new invite link that an admin approves.");
+    expect(last).toContain("bob will need an admin to approve it.");
     expect(revoke("K1", loaded([key("K1", BOB)]), { status: "applied" })).not.toContain(
       TEST_IDS.proposalLastKeyWarning,
     );

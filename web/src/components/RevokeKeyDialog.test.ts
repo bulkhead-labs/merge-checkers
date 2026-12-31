@@ -37,17 +37,17 @@ describe("S-276-3 last-key words", () => {
 
   it("says who can approve a new link, or that too few can", () => {
     expect(keyRecoveryText(warning(), null)).toBe(
-      "To get a new key, you will need a new invite link that another admin approves.",
+      "To get a new key, you will need another admin to approve it.",
     );
     expect(keyRecoveryText(warning({ recovery: { kind: "admins", count: 2 } }), null)).toContain(
-      "that 2 other admins approve.",
+      "you will need 2 other admins to approve it.",
     );
     expect(keyRecoveryText(warning(), "bob")).toBe(
-      "To get a new key, bob will need a new invite link that an admin approves.",
+      "To get a new key, bob will need an admin to approve it.",
     );
     const none = (canAddFirst: boolean) => warning({ recovery: { kind: "none", canAddFirst } });
     expect(keyRecoveryText(none(true), null)).toBe(
-      "Not enough other admins have a usable key to approve a new invite link now. Add another key first and wait until it is usable.",
+      "Not enough other admins have a usable key to approve a new key now. Add another key first and wait until it is usable.",
     );
     expect(keyRecoveryText(none(false), null)).not.toContain("Add another key");
     expect(keyRecoveryText(warning({ recovery: { kind: "unknown" } }), null)).toContain(

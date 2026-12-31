@@ -52,7 +52,7 @@ test("S-369-3 a member adds a key after an admin approved it", async ({ browser 
     await signChange(alice.page);
     // The admin's page can't know that bob goes on without a link.
     await expect(alice.page.getByTestId("proposal")).toContainText(
-      "If this approval hasn't been used yet, it gives one invite link.",
+      "only if no key was added with it yet",
     );
 
     await page.getByTestId("keys-refresh-button").click();

@@ -319,11 +319,37 @@ async function readFieldRows(
   });
 }
 
+/** What the decision box of a change says about its approvals. */
+export function approvalsText(approved: number, required: number): string {
+  return `${approved} of ${required} ${required === 1 ? "approval" : "approvals"} so far`;
+}
+
+/** The gate says that the change on screen was applied, and it takes no more approvals. */
+export async function expectApplied(page: Page, timeout = 15_000): Promise<void> {
+  const state = page.getByTestId("proposal-state");
+  await expect(state).toHaveAttribute("data-state", "applied", { timeout });
+  await expect(state).toContainText("This change was applied.");
+  await expect(page.getByTestId("proposal-approve-button")).toHaveCount(0);
+}
+
+/** Opens the key confirmation of the change on screen, signs, and waits until it applied. */
+export async function approveOnScreen(page: Page, timeout = 15_000): Promise<void> {
+  const approve = page.getByTestId("proposal-approve-button");
+  await expect(approve).toBeEnabled({ timeout });
+  await approve.click();
+  const confirm = page.getByTestId("key-confirmation-confirm");
+  await expect(confirm).toHaveText("Approve with your key", { timeout });
+  await confirm.click();
+  await expect(page.getByTestId("key-confirmation")).toHaveCount(0, { timeout });
+  await expectApplied(page, timeout);
+}
+
 async function assertProposalFields(
   page: Page,
   proposal: ProposalResponse,
 ): Promise<void> {
   await expect(page.getByTestId("proposal")).toBeVisible({ timeout: 15_000 });
+  await openTechnicalDetails(page);
   const rows = await readActionTable(page, "proposal", proposal.action.action);
   await expect(page.getByTestId("proposal-digest")).toHaveText(proposal.digest, {
     timeout: 15_000,
@@ -360,9 +386,7 @@ async function assertProposalFields(
       expect(rows[key]).toBe(actionDisplayValue(value));
     }
   }
-  const jsonEl = page.locator(
-    'section[aria-labelledby="proposal-action-title"] pre.action-json',
-  );
+  const jsonEl = page.getByTestId("proposal").locator("pre.action-json");
   await expect(jsonEl).toBeVisible({ timeout: 15_000 });
   const jsonText = await jsonEl.evaluate((el) => el.textContent ?? "");
   expect(JSON.parse(jsonText)).toEqual(proposal.action);
@@ -395,28 +419,17 @@ export async function approveProposal(
   await expect(page.getByTestId("proposal")).toBeVisible({ timeout: 15_000 });
   await assertProposalFields(page, proposal);
   const quorum = page.getByTestId("proposal-quorum");
-  await expect(quorum).toContainText(
-    `${proposal.quorum.approved_people} / ${proposal.quorum.required_people} people approved`,
-  );
-  await expect(quorum).toContainText("not yet satisfied");
-  const approve = page.getByTestId("proposal-approve-button");
-  await expect(approve).toBeVisible();
-  await approve.click();
-  await expect(page.getByText("Proposal applied.", { exact: true })).toBeVisible({
-    timeout: 15_000,
-  });
-  await expect(quorum).toContainText("satisfied");
-  await expect(page.getByTestId("proposal-approve-button")).toHaveCount(0);
+  const { approved_people, required_people } = proposal.quorum;
+  await expect(quorum).toContainText(approvalsText(approved_people, required_people));
+  await expect(page.getByTestId("proposal-state")).toHaveAttribute("data-state", "pending");
+  await approveOnScreen(page);
+  await expect(quorum).toContainText(approvalsText(required_people, required_people));
   if (options.reloadAfter) {
     await page.reload({ waitUntil: "domcontentloaded" });
     await expect(page.getByTestId("proposal")).toBeVisible({ timeout: 15_000 });
     await assertProposalFields(page, proposal);
-    await expect(page.getByText("Proposal applied.", { exact: true })).toBeVisible();
-    await expect(page.getByTestId("proposal-approve-button")).toHaveCount(0);
-    const qText = (await quorum.innerText()).replace(/\s+/g, " ");
-    expect(qText).toContain(
-      `${proposal.quorum.required_people} / ${proposal.quorum.required_people} people approved · satisfied`,
-    );
+    await expectApplied(page);
+    await expect(quorum).toContainText(approvalsText(required_people, required_people));
   }
 }
 

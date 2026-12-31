@@ -1,16 +1,10 @@
-import type {
-  CredentialSummary,
-  Proposal,
-  ProposalPolicy,
-  Session,
-} from "../api/client";
-import { formatWhen, lastKeyWarning } from "../lib/keystate";
+import type { CredentialSummary, Proposal, ProposalPolicy, Session } from "../api/client";
+import { knowsAction, revokedKey } from "../lib/changewords";
+import { formatWhen } from "../lib/keystate";
 import { personName } from "../lib/prwords";
 import type { KeyContext } from "../lib/useRevokeFacts";
 import { TEST_IDS } from "../testids";
-import { Callout } from "./Callout";
 import { backupKind } from "./KeyType";
-import { keyRecoveryText, lastKeyText } from "./RevokeKeyDialog";
 
 type Names = Record<string, string> | null;
 
@@ -36,7 +30,7 @@ const LIST_NAMES = { "release.approvers": "release list", "governance.admins": "
 /** People in the release and admin lists that this change touches, each once. */
 export function changedPeople(proposal: Proposal, policy: ProposalPolicy | null): ChangedPerson[] {
   const diff = proposal.policy_diff;
-  if (proposal.action.action !== "policy.change" || !diff) {
+  if (proposal.action.action !== "policy.change" || !diff?.changes) {
     return [];
   }
   const people = new Map<string, string[]>();
@@ -64,7 +58,7 @@ export function changedPeople(proposal: Proposal, policy: ProposalPolicy | null)
   return [...people].map(([id, marks]) => ({ id, marks }));
 }
 
-/** One plain sentence for a change to a person or a key; null for a policy change. */
+/** One line about a change to a person or a key, for a list; null for a policy change. */
 export function peopleSentence(
   proposal: Pick<Proposal, "action">,
   names: Names,
@@ -89,56 +83,6 @@ export function peopleSentence(
   }
 }
 
-function LastKeyCallout({
-  context,
-  credentialId,
-  names,
-  session,
-  now,
-}: {
-  context: KeyContext;
-  credentialId: string;
-  names: Names;
-  session: Session;
-  now: number;
-}) {
-  if (context.kind === "idle" || context.kind === "loading") {
-    return (
-      <p className="hint" role="status">
-        Checking whether this is somebody&apos;s last usable key…
-      </p>
-    );
-  }
-  const target =
-    context.kind === "loaded"
-      ? context.facts.keys.find((key) => key.credential_id === credentialId)
-      : undefined;
-  if (context.kind === "error" || !target) {
-    return (
-      <Callout tone="warning" role="status" testId={TEST_IDS.proposalLastKeyWarning}>
-        The keys didn&apos;t load, so this page can&apos;t tell whether this is somebody&apos;s last
-        usable key. Use Refresh to check again.
-      </Callout>
-    );
-  }
-  const warning = lastKeyWarning(credentialId, context.facts, now);
-  if (!warning) {
-    return null;
-  }
-  const ownerId = target.person.person_id;
-  const owner =
-    ownerId === session.person.person_id
-      ? null
-      : personName(ownerId, { [ownerId]: target.person.github_login, ...names });
-  const recovery = keyRecoveryText(warning, owner);
-  return (
-    <Callout tone="warning" role="status" testId={TEST_IDS.proposalLastKeyWarning}>
-      {lastKeyText(warning, owner)}
-      {recovery ? ` ${recovery}` : ""}
-    </Callout>
-  );
-}
-
 export interface ChangePeopleProps {
   proposal: Proposal;
   /** Set only when the full policies match this change. */
@@ -146,35 +90,31 @@ export interface ChangePeopleProps {
   names: Names;
   keyContext: KeyContext;
   session: Session;
-  now: number;
 }
 
-/**
- * Says who a change is about, beside the signed ids. Logins found by id come
- * from the People list, which is not signed, so the page says so.
- */
-export function ChangePeople({
-  proposal,
-  policy,
-  names,
-  keyContext,
-  session,
-  now,
-}: ChangePeopleProps) {
-  const action = proposal.action;
-  const key =
-    action.action === "key.revoke" && keyContext.kind === "loaded"
-      ? (keyContext.facts.keys.find((item) => item.credential_id === action.credential_id) ?? null)
-      : null;
-  const sentence = peopleSentence(proposal, names, session, key);
-  const changed = changedPeople(proposal, policy);
-  if (!sentence && changed.length === 0) {
+/** Which names on the page aren't signed, and where the id that is signed stands. */
+function unsignedNames(action: Proposal["action"], keyContext: KeyContext, listed: boolean): string | null {
+  if (listed) {
+    return "Names come from the People list and are not part of what a key signs. The ids beside them are.";
+  }
+  // An action with something unknown in it has no name in its words, and its ids stand elsewhere.
+  if (!knowsAction(action)) {
     return null;
   }
-  const unsigned = action.action !== "person.add" && (action.action !== "key.revoke" || key !== null);
+  if (action.action === "key.enroll") {
+    return "Names come from the People list and are not part of what a key signs. The person's id is. You'll find it under Technical details.";
+  }
+  return revokedKey(action, keyContext)
+    ? "Whose key this is comes from the key list and is not part of what a key signs. The key's id is. You'll find it under Technical details."
+    : null;
+}
+
+/** The people a rule change lists by id, and which names on the page aren't signed. */
+export function ChangePeople({ proposal, policy, names, keyContext, session }: ChangePeopleProps) {
+  const changed = changedPeople(proposal, policy);
+  const unsigned = unsignedNames(proposal.action, keyContext, changed.length > 0);
   return (
     <>
-      {sentence ? <p data-testid={TEST_IDS.proposalPeopleSentence}>{sentence}</p> : null}
       {changed.length > 0 ? (
         <>
           <h4>People in this change</h4>
@@ -189,20 +129,7 @@ export function ChangePeople({
           </ul>
         </>
       ) : null}
-      {unsigned ? (
-        <p className="hint">
-          Names come from the People list and are not part of what you sign. The ids are.
-        </p>
-      ) : null}
-      {action.action === "key.revoke" && proposal.status === "pending" ? (
-        <LastKeyCallout
-          context={keyContext}
-          credentialId={action.credential_id}
-          names={names}
-          session={session}
-          now={now}
-        />
-      ) : null}
+      {unsigned ? <p className="hint">{unsigned}</p> : null}
     </>
   );
 }
