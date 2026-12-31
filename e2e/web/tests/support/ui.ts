@@ -16,12 +16,11 @@ import {
   CdpWebAuthn,
   PINNED_AUTHENTICATOR_OPTIONS,
 } from "./webauthn";
+import { installWebKitPasskeys } from "./webkit_passkeys";
 
 export interface M2Human {
   context: BrowserContext;
   page: Page;
-  cdp: CdpWebAuthn;
-  auth: Awaited<ReturnType<CdpWebAuthn["addAuthenticator"]>>;
   close: () => Promise<void>;
 }
 
@@ -34,6 +33,27 @@ function parsedApp(): URL {
 }
 
 export function appOrigin(): string {
+  // The WebKit HTTPS gate sets MC_E2E_APP_ORIGIN to the https://localhost:<port>
+  // origin the browser opens; every other run keeps the http://localhost origin
+  // of the dev stack.
+  const raw = process.env.MC_E2E_APP_ORIGIN;
+  if (raw) {
+    let parsed: URL;
+    try {
+      parsed = new URL(raw);
+    } catch {
+      throw new Error("MC_E2E_APP_ORIGIN is not a URL");
+    }
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.pathname !== "/" ||
+      parsed.search !== "" ||
+      parsed.hash !== ""
+    ) {
+      throw new Error("MC_E2E_APP_ORIGIN must be an https origin with no path");
+    }
+    return parsed.origin;
+  }
   const parsed = parsedApp();
   if (!parsed.port) {
     throw new Error("MC_APP_URL has no port");
@@ -42,7 +62,9 @@ export function appOrigin(): string {
 }
 
 async function doPreflight(): Promise<void> {
-  const url = appOrigin() + "/sign-in";
+  // Node would refuse the HTTPS gate's test certificate, so the preflight
+  // always uses the plain loopback MC_APP_URL.
+  const url = new URL("/sign-in", parsedApp()).toString();
   let resp: Response;
   try {
     resp = await fetch(url, { redirect: "manual" });
@@ -85,16 +107,35 @@ export async function newHuman(
   options: { backupEligible?: boolean; backupState?: boolean; deviceScaleFactor?: number } = {},
 ): Promise<M2Human> {
   await preflightUI();
-  const context = await browser.newContext(
-    options.deviceScaleFactor && options.deviceScaleFactor > 0
+  const browserName = browser.browserType().name();
+  if (browserName !== "chromium" && browserName !== "webkit") {
+    throw new Error(`test passkeys are not supported in ${browserName}`);
+  }
+  if (browserName === "webkit" && (options.backupEligible || options.backupState)) {
+    throw new Error("WebKit test passkeys cannot report as synced or backup eligible");
+  }
+  const context = await browser.newContext({
+    ...(options.deviceScaleFactor && options.deviceScaleFactor > 0
       ? { deviceScaleFactor: options.deviceScaleFactor }
-      : {},
-  );
+      : {}),
+    ...(browserName === "webkit" ? { ignoreHTTPSErrors: true } : {}),
+  });
   try {
+    if (browserName === "webkit") {
+      await installWebKitPasskeys(context);
+      const page = await context.newPage();
+      return {
+        context,
+        page,
+        close: async () => {
+          await context.close();
+        },
+      };
+    }
     const page = await context.newPage();
     const cdp = await CdpWebAuthn.enable(page);
     try {
-      const auth = await cdp.addAuthenticator({
+      await cdp.addAuthenticator({
         ...PINNED_AUTHENTICATOR_OPTIONS,
         defaultBackupEligibility: options.backupEligible ?? false,
         defaultBackupState: options.backupState ?? false,
@@ -102,8 +143,6 @@ export async function newHuman(
       return {
         context,
         page,
-        cdp,
-        auth,
         close: async () => {
           try {
             await cdp.close();

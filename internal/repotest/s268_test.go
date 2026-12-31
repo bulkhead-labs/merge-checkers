@@ -46,6 +46,11 @@ func TestS_268_1_DraftPRsRunCIOnlyWhenReady(t *testing.T) {
 		requireDraftGuard(t, job, tc.name+".jobs."+tc.job)
 	}
 
+	// The separate WebKit job carries the same draft guard.
+	e2eJobs := stringMap(t, e2e["jobs"], "e2e.jobs")
+	webkitJob := stringMap(t, e2eJobs["e2e-webkit"], "e2e.jobs.e2e-webkit")
+	requireDraftGuard(t, webkitJob, "e2e.jobs.e2e-webkit")
+
 	e2ePR := stringMap(t, stringMap(t, e2e["on"], "e2e.on")["pull_request"], "e2e.on.pull_request")
 	for _, forbidden := range []string{"paths", "paths-ignore"} {
 		if _, ok := e2ePR[forbidden]; ok {
@@ -95,6 +100,8 @@ func TestS_268_4_SkippedDraftRunIsNotGreenCheck(t *testing.T) {
 	}
 	e2eJob := stringMap(t, stringMap(t, e2e["jobs"], "e2e.jobs")["e2e"], "e2e.jobs.e2e")
 	requireDraftSafeJobName(t, e2eJob, "e2e.jobs.e2e", workflowE2EJobName, workflowDraftE2ESkippedName, "e2e")
+	webkitJob := stringMap(t, stringMap(t, e2e["jobs"], "e2e.jobs")["e2e-webkit"], "e2e.jobs.e2e-webkit")
+	requireDraftSafeJobName(t, webkitJob, "e2e.jobs.e2e-webkit", workflowE2EWebkitJobName, workflowDraftE2EWebkitSkippedName, "e2e-webkit")
 
 	// Nothing may treat a skipped draft run as green: the docs say a skipped
 	// run is not green and that merge needs a real successful `check` and
@@ -102,6 +109,7 @@ func TestS_268_4_SkippedDraftRunIsNotGreenCheck(t *testing.T) {
 	agents := strings.ToLower(strings.Join(strings.Fields(readRepoFile(t, "AGENTS.md")), " "))
 	for _, want := range []string{
 		"check-draft-skipped",
+		"e2e-webkit-draft-skipped",
 		"skipped run is not green",
 		"conclusion `success`",
 		"exact head",
@@ -115,6 +123,7 @@ func TestS_268_4_SkippedDraftRunIsNotGreenCheck(t *testing.T) {
 	for _, want := range []string{
 		"check-draft-skipped",
 		"e2e-draft-skipped",
+		"e2e-webkit-draft-skipped",
 		"skipped run is not green",
 		"conclusion `success`",
 		"exact head",
@@ -128,6 +137,7 @@ func TestS_268_4_SkippedDraftRunIsNotGreenCheck(t *testing.T) {
 	for _, want := range []string{
 		"check-draft-skipped",
 		"e2e-draft-skipped",
+		"e2e-webkit-draft-skipped",
 		"skipped run is not green",
 		"conclusion `success`",
 		"exact head",

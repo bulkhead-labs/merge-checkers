@@ -127,8 +127,11 @@ Every release, approval and settings change is a WebAuthn signature over the exa
   virtual authenticator through Playwright adds browser coverage, with its
   backup flags set to exercise both policies. Chromium (and Brave, by
   executable path) covers the passkey flows through the CDP virtual
-  authenticator; Firefox and WebKit run the passkey-free screens only because
-  they have no CDP virtual authenticator. The harness pins
+  authenticator; WebKit (Safari's engine) runs the main passkey path (S-201-9)
+  through Playwright's own test passkeys over an HTTPS gate, which report a
+  hardware or device key with an all-zero AAGUID and no synced backup;
+  Firefox, which has no CDP virtual authenticator and no test passkey, runs
+  the passkey-free screens only. The harness pins
   `playwright@1.66.1` and Chromium revision **1260** (`e2e/web/` owns the
   lockfile) and drives the virtual authenticator through the CDP WebAuthn
   domain. Its AAGUID is fixed and nonzero

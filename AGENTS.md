@@ -69,10 +69,13 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
    after it was ready, and mark it ready again once the fix is final, local
    checks pass and the next review is ready. Merge only once CI is green on
    that head and the review passes: a skipped, missing, pending, cancelled or
-   red run is not green, so merge only when the `check` and `e2e` runs on the
-   exact head have conclusion `success` (GitHub's `main` ruleset requires both
-   `check` and `e2e`); both run on every ready PR, and `e2e` passes without a
-   browser when no listed path is touched. Until
+   red run is not green, so merge only when the `check`, `e2e` and
+   `e2e-webkit` runs on the exact head have conclusion `success` (GitHub's
+   `main` ruleset requires both `check` and `e2e`; agents also do not merge on
+   a red, missing or cancelled `e2e-webkit`); all three run on every ready PR,
+   `e2e` passes without a browser when no listed path is touched, and
+   `e2e-webkit` runs WebKit's passkey scenarios in its own job beside `e2e` and
+   passes without a browser when no listed path is touched. Until
    CI exists, `make check` must pass locally; before `make check` exists, the
    review alone gates. This rule changes when Merge Checkers gates this repo.
 5. **The technical design is part of every PR.** Each PR links the files
@@ -124,18 +127,21 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   job as success, which would satisfy the required `check` or `e2e` context on
   an untested head, so the jobs carry a conditional name
   (`${{ github.event.pull_request.draft == true && 'check-draft-skipped' || 'check' }}`
-  for `check`, and the same with `e2e-draft-skipped` / `e2e` for `e2e`):
+  for `check`, the same with `e2e-draft-skipped` / `e2e` for `e2e`, and
+  `e2e-webkit-draft-skipped` / `e2e-webkit` for the separate WebKit job):
   GitHub does not evaluate the conditional name for a skipped job, so a draft
-  run reports a different name and never `check` or `e2e`; only a real
-  non-draft run, a push to `main` or a manual run reports `check` or `e2e`.
+  run reports a different name and never `check`, `e2e` or `e2e-webkit`; only
+  a real non-draft run, a push to `main` or a manual run reports `check`, `e2e`
+  or `e2e-webkit`.
   Mark ready with
   `gh pr ready` only when the code is final, local `make check`/`make build`
   pass and review is ready, which runs CI once on that head; return to draft
-  with `gh pr ready --undo` for fix rounds; merge only when the `check` and
-  `e2e` runs on the exact head have conclusion `success` (the `main` ruleset
-  requires both `check` and `e2e`, and both run on every ready PR; `e2e`
-  passes without a browser when no listed path is touched, and pushes to
-  `main` stay path-filtered). `cancel-in-progress` is
+  with `gh pr ready --undo` for fix rounds; merge only when the `check`, `e2e`
+  and `e2e-webkit` runs on the exact head have conclusion `success` (the
+  `main` ruleset requires both `check` and `e2e`; agents also do not merge on
+  a red, missing or cancelled `e2e-webkit`. All three run on every ready PR;
+  `e2e` and `e2e-webkit` pass without a browser when no listed path is
+  touched, and pushes to `main` stay path-filtered). `cancel-in-progress` is
   `${{ github.event_name == 'pull_request' }}` and the concurrency group is
   `${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}`:
   PR runs supersede each other per PR, while every `main` push or manual run
@@ -168,14 +174,17 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
 - `e2e/web/` is a separate npm Playwright project with its own exact-pinned
   `package-lock.json` (`playwright@1.66.1`, Chromium revision 1260);
   `make web-e2e-deps` installs it with `npm ci --ignore-scripts` (no browser
-  download) and `make web-e2e-check` only runs `tsc --noEmit`. Browser tests
-  drive Chrome's virtual authenticator directly through the CDP WebAuthn
-  domain in `e2e/web/tests/support/webauthn.ts`; no third-party WebAuthn or
-  CBOR library and no experimental Playwright WebAuthn API. `MC_E2E_BROWSER`
-  selects the browser (`chromium` default, `firefox`, `webkit`, `brave`);
-  Chromium keeps the full suite, Firefox and WebKit run only the passkey-free
-  specs listed for them in `e2e/web/browser-matrix.json`, and Brave needs
-  `MC_E2E_BRAVE_PATH=/abs/path/to/brave` and runs the full Chromium list
+  download) and `make web-e2e-check` only runs `tsc --noEmit`. Chromium (and
+  Brave) tests drive Chrome's virtual authenticator directly through the CDP WebAuthn
+  domain in `e2e/web/tests/support/webauthn.ts`; WebKit has no CDP,
+  so its tests use Playwright's own test passkeys in
+  `e2e/web/tests/support/webkit_passkeys.ts` (the only file allowed to use
+  `context.credentials`). No third-party WebAuthn or CBOR library is used.
+  `MC_E2E_BROWSER` selects the browser (`chromium` default, `firefox`,
+  `webkit`, `brave`); Chromium keeps the full suite, WebKit also runs the main
+  passkey path (S-201-9) over a test HTTPS gate, Firefox runs only the
+  passkey-free specs listed for it in `e2e/web/browser-matrix.json`, and Brave
+  needs `MC_E2E_BRAVE_PATH=/abs/path/to/brave` and runs the full Chromium list
   locally only. `e2e/web/browser-matrix.json` is the single source of truth
   for each browser's spec files and expected test-title ids and for classifying
   every `e2e/stack` Go test; `make check` guards it, and a test a browser
@@ -259,10 +268,14 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   runs browser-free tests plus that browser's tests. Brave needs
   `MC_E2E_BRAVE_PATH=/abs/path/to/brave`; Firefox and WebKit are not installed
   by default, and their missing-browser run fails clearly with no Chromium
-  fallback. CI runs the extra Firefox and WebKit runs on pushes to
-  `main` and `workflow_dispatch` only (never on pull requests). CI runs the same
-  loop in `.github/workflows/e2e.yml` on every non-draft `pull_request` (CI
-  runs when marked ready for review), path-filtered pushes to `main` and
+  fallback. CI runs the Firefox tests on pushes to `main` and
+  `workflow_dispatch` only (never on pull requests). CI runs WebKit in its own
+  `e2e-webkit` job beside `e2e` on every ready `pull_request` that needs
+  browser tests, on pushes to `main` and on `workflow_dispatch`, under the
+  same cap and scope guard, with its own browser cache key (WebKit revision
+  2413) and evidence name. CI runs the same loop in
+  `.github/workflows/e2e.yml` on every non-draft `pull_request` (CI runs when
+  marked ready for review), path-filtered pushes to `main` and
   `workflow_dispatch` (Node from `.nvmrc`, Go from `go.mod`, the Go cache
   restored from the key `ci.yml` saves and never saved by e2e, cached Chromium
   revision 1260 headless shell, `TMPDIR=/var/tmp`, 45-minute job cap,
