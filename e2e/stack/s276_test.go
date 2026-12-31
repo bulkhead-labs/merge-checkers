@@ -3,13 +3,24 @@
 package stack
 
 import (
+	"net/url"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/e2eweb"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 )
+
+func portOfURL(t *testing.T, raw string) string {
+	t.Helper()
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Port() == "" {
+		t.Fatalf("URL %q has no port: %v", raw, err)
+	}
+	return parsed.Port()
+}
 
 // waitCounts waits until the log holds exactly these numbers of events.
 func (fx *m2Fixture) waitCounts(want map[string]int) []apigen.EventRecord {
@@ -31,7 +42,7 @@ func (fx *m2Fixture) waitCounts(want map[string]int) []apigen.EventRecord {
 }
 
 func TestS_201_9_AddTeammateWhoReleases(t *testing.T) {
-	fx := newM2Fixture(t, startM2Stack(t))
+	fx := newBrowserM2Fixture(t)
 	runM2Playwright(t, fx, "s201_9_people.spec.ts", "S-201-9")
 
 	fx.requireAuditOK()
@@ -65,9 +76,33 @@ func TestS_201_9_AddTeammateWhoReleases(t *testing.T) {
 	if !slices.Equal(pair.Release.Approvers, both) || pair.Release.Required != 2 {
 		t.Errorf("release rule after the pickers = %+v, want %v with 2 required", pair.Release, both)
 	}
+	// S-361-2: the verified log holds the gate's origin and each key's
+	// AAGUID. WebKit runs the HTTPS gate and Playwright's test passkeys (all
+	// zero AAGUID); Chromium holds today's http://localhost origin and the
+	// CDP virtual authenticator's fixed AAGUID.
+	wantOrigin := "http://localhost:" + portOfURL(t, fx.appURL)
+	wantAAGUID := m2FakeAAGUID
+	if activeBrowser == e2eweb.BrowserWebKit {
+		wantOrigin = fx.browserOrigin
+		wantAAGUID = "00000000000000000000000000000000"
+	}
+	rps := eventsOfType(evs, facts.TypeGateRPConfigured)
+	if len(rps) != 1 {
+		t.Fatalf("gate.rp_configured events = %d, want 1", len(rps))
+	}
+	rp := decodeEventPayload[facts.GateRPConfigured](t, rps[0])
+	if rp.RPID != "localhost" || rp.Origin != wantOrigin {
+		t.Errorf("gate.rp_configured = %+v, want rp_id localhost origin %s", rp, wantOrigin)
+	}
 	owners := map[string]int{}
-	for _, cred := range credentialEnrolledByID(t, evs) {
+	for id, cred := range credentialEnrolledByID(t, evs) {
 		owners[cred.PersonID]++
+		if cred.AAGUID != wantAAGUID {
+			t.Errorf("key %s AAGUID = %q, want %q", id, cred.AAGUID, wantAAGUID)
+		}
+		if cred.BackupEligible {
+			t.Errorf("key %s is backup eligible, want a hardware or device key that is not synced", id)
+		}
 	}
 	if owners[aliceID] != 1 || owners[bobID] != 1 {
 		t.Errorf("keys by person = %v, want one each for alice and bob", owners)

@@ -62,23 +62,28 @@ exec "$E2ESCOPE_BIN" "$@"
 
 func scopeStep(t *testing.T) (int, map[string]any, []map[string]any) {
 	t.Helper()
+	return scopeStepForJob(t, "e2e")
+}
+
+func scopeStepForJob(t *testing.T, jobID string) (int, map[string]any, []map[string]any) {
+	t.Helper()
 	doc, _ := e2eWorkflow(t)
 	jobs := stringMap(t, doc["jobs"], "e2e.jobs")
-	job := stringMap(t, jobs["e2e"], "e2e.jobs.e2e")
+	job := stringMap(t, jobs[jobID], "e2e.jobs."+jobID)
 	rawSteps, ok := job["steps"].([]any)
 	if !ok {
-		t.Fatal("e2e job has no steps list")
+		t.Fatalf("%s job has no steps list", jobID)
 	}
 	steps := make([]map[string]any, len(rawSteps))
 	for i, raw := range rawSteps {
-		steps[i] = stringMap(t, raw, fmt.Sprintf("e2e.steps[%d]", i))
+		steps[i] = stringMap(t, raw, fmt.Sprintf("%s.steps[%d]", jobID, i))
 	}
 	for i, step := range steps {
 		if id, _ := step["id"].(string); id == "scope" {
 			return i, step, steps
 		}
 	}
-	t.Fatal("e2e workflow has no step with id scope")
+	t.Fatalf("e2e workflow %s job has no step with id scope", jobID)
 	return -1, nil, nil
 }
 
@@ -466,91 +471,100 @@ func gitCmdScopeCheckout(t *testing.T, repoDir, rev, target string) {
 }
 
 func TestS_284_1_EveryLaterStepNeedsNonSkipVerdict(t *testing.T) {
-	scopeIdx, scopeStep, steps := scopeStep(t)
-	if got, _ := scopeStep["if"].(string); got != "github.event_name == 'pull_request'" {
-		t.Errorf("scope step if = %q, want github.event_name == 'pull_request'", scopeStep["if"])
-	}
-	const verdictCond = "steps.scope.outputs.verdict != 'skip'"
-	scopeBeforeRun := false
-	for i, step := range steps {
-		uses, _ := step["uses"].(string)
-		if i < scopeIdx {
-			if _, isRun := step["run"]; isRun {
-				t.Errorf("step %d before scope is a run step; scope must be the first run step", i)
+	for _, jobID := range []string{"e2e", "e2e-webkit"} {
+		t.Run(jobID, func(t *testing.T) {
+			scopeIdx, scopeStep, steps := scopeStepForJob(t, jobID)
+			if got, _ := scopeStep["if"].(string); got != "github.event_name == 'pull_request'" {
+				t.Errorf("scope step if = %q, want github.event_name == 'pull_request'", scopeStep["if"])
 			}
-			continue
-		}
-		if i == scopeIdx {
-			scopeBeforeRun = true
-			continue
-		}
-		ifExpr, _ := step["if"].(string)
-		if !strings.Contains(ifExpr, verdictCond) {
-			t.Errorf("step %d after scope must run only when verdict != 'skip'; if = %q", i, ifExpr)
-			continue
-		}
-		switch {
-		case strings.HasPrefix(uses, "actions/upload-artifact@"):
-			if !strings.Contains(ifExpr, "always()") {
-				t.Errorf("upload step if = %q, want always() && %s", ifExpr, verdictCond)
-			}
-		case strings.HasPrefix(uses, "actions/cache/save@"):
-			for _, want := range []string{"success()", verdictCond, "steps.go-cache.outputs.cache-hit != 'true'"} {
-				if !strings.Contains(ifExpr, want) {
-					t.Errorf("Go cache save if = %q missing %q", ifExpr, want)
+			const verdictCond = "steps.scope.outputs.verdict != 'skip'"
+			scopeBeforeRun := false
+			for i, step := range steps {
+				uses, _ := step["uses"].(string)
+				if i < scopeIdx {
+					if _, isRun := step["run"]; isRun {
+						t.Errorf("step %d before scope is a run step; scope must be the first run step", i)
+					}
+					continue
+				}
+				if i == scopeIdx {
+					scopeBeforeRun = true
+					continue
+				}
+				ifExpr, _ := step["if"].(string)
+				if !strings.Contains(ifExpr, verdictCond) {
+					t.Errorf("step %d after scope must run only when verdict != 'skip'; if = %q", i, ifExpr)
+					continue
+				}
+				switch {
+				case strings.HasPrefix(uses, "actions/upload-artifact@"):
+					if !strings.Contains(ifExpr, "always()") {
+						t.Errorf("upload step if = %q, want always() && %s", ifExpr, verdictCond)
+					}
+				case strings.HasPrefix(uses, "actions/cache/save@"):
+					for _, want := range []string{"success()", verdictCond, "steps.go-cache.outputs.cache-hit != 'true'"} {
+						if !strings.Contains(ifExpr, want) {
+							t.Errorf("Go cache save if = %q missing %q", ifExpr, want)
+						}
+					}
+				default:
+					nonPRCond := verdictCond + " && github.event_name != 'pull_request'"
+					if jobID == "e2e-webkit" {
+						if ifExpr != verdictCond {
+							t.Errorf("step %d if = %q, want only %q (WebKit also runs on pull requests)", i, ifExpr, verdictCond)
+						}
+					} else if ifExpr != verdictCond && ifExpr != nonPRCond {
+						t.Errorf("step %d if = %q, want only %q (or %q for main-only extra browser steps)", i, ifExpr, verdictCond, nonPRCond)
+					}
+				}
+				if _, ok := step["continue-on-error"]; ok && !strings.HasPrefix(uses, "actions/cache/save@") {
+					t.Errorf("step %d sets continue-on-error; only the Go cache save may", i)
 				}
 			}
-		default:
-			nonPRCond := verdictCond + " && github.event_name != 'pull_request'"
-			if ifExpr != verdictCond && ifExpr != nonPRCond {
-				t.Errorf("step %d if = %q, want only %q (or %q for main-only extra browser steps)", i, ifExpr, verdictCond, nonPRCond)
+			if !scopeBeforeRun {
+				t.Fatal("scope step not found in workflow steps")
 			}
-		}
-		if _, ok := step["continue-on-error"]; ok && !strings.HasPrefix(uses, "actions/cache/save@") {
-			t.Errorf("step %d sets continue-on-error; only the Go cache save may", i)
-		}
-	}
-	if !scopeBeforeRun {
-		t.Fatal("scope step not found in workflow steps")
-	}
-	// The setup-node and Go cache restore steps must exist and be after scope.
-	foundSetupNode, foundGoCache := false, false
-	for i, step := range steps {
-		uses, _ := step["uses"].(string)
-		if strings.HasPrefix(uses, "actions/setup-node@") {
-			foundSetupNode = true
-			if i < scopeIdx {
-				t.Errorf("setup-node step %d must come after scope step %d", i, scopeIdx)
+			// The setup-node and Go cache restore steps must exist and be after scope.
+			foundSetupNode, foundGoCache := false, false
+			for i, step := range steps {
+				uses, _ := step["uses"].(string)
+				if strings.HasPrefix(uses, "actions/setup-node@") {
+					foundSetupNode = true
+					if i < scopeIdx {
+						t.Errorf("setup-node step %d must come after scope step %d", i, scopeIdx)
+					}
+				}
+				if strings.HasPrefix(uses, "actions/cache/restore@") {
+					foundGoCache = true
+					if i < scopeIdx {
+						t.Errorf("Go cache restore step %d must come after scope step %d", i, scopeIdx)
+					}
+				}
 			}
-		}
-		if strings.HasPrefix(uses, "actions/cache/restore@") {
-			foundGoCache = true
-			if i < scopeIdx {
-				t.Errorf("Go cache restore step %d must come after scope step %d", i, scopeIdx)
+			if !foundSetupNode {
+				t.Error("e2e workflow has no setup-node step")
 			}
-		}
-	}
-	if !foundSetupNode {
-		t.Error("e2e workflow has no setup-node step")
-	}
-	if !foundGoCache {
-		t.Error("e2e workflow has no Go cache restore step")
+			if !foundGoCache {
+				t.Error("e2e workflow has no Go cache restore step")
+			}
+		})
 	}
 }
 
 func TestS_284_2_SingleJobNoNeedsAndNoPullRequestPaths(t *testing.T) {
 	doc, _ := e2eWorkflow(t)
 	jobs := stringMap(t, doc["jobs"], "e2e.jobs")
-	if len(jobs) != 1 || jobs["e2e"] == nil {
-		t.Fatalf("jobs = %v, want exactly one job e2e", mapKeys(jobs))
+	if len(jobs) != 2 || jobs["e2e"] == nil || jobs["e2e-webkit"] == nil {
+		t.Fatalf("jobs = %v, want exactly e2e and e2e-webkit", mapKeys(jobs))
 	}
-	job := stringMap(t, jobs["e2e"], "e2e.jobs.e2e")
-	for _, forbidden := range []string{"needs", "continue-on-error"} {
-		if _, ok := job[forbidden]; ok {
-			t.Errorf("jobs.e2e must not set %s: e2e must report its own result", forbidden)
+	for _, jobID := range []string{"e2e", "e2e-webkit"} {
+		job := stringMap(t, jobs[jobID], "e2e.jobs."+jobID)
+		for _, forbidden := range []string{"needs", "continue-on-error"} {
+			if _, ok := job[forbidden]; ok {
+				t.Errorf("jobs.%s must not set %s: each job reports its own result", jobID, forbidden)
+			}
 		}
 	}
-
 	triggers := stringMap(t, doc["on"], "e2e.on")
 	pr := stringMap(t, triggers["pull_request"], "e2e.on.pull_request")
 	for _, forbidden := range []string{"paths", "paths-ignore"} {

@@ -229,30 +229,69 @@ func TestS_52_3_PinnedPlaywrightProjectAndCDPHelper(t *testing.T) {
 	// test environment.
 	allowedEnv := map[string]bool{
 		"MC_APP_URL":              true,
+		"MC_E2E_APP_ORIGIN":       true,
 		"MC_E2E_INVITE_URL":       true,
 		"MC_E2E_RELEASE_SHIFT_MS": true,
 		"MC_E2E_BROWSER":          true,
 		"MC_E2E_BRAVE_PATH":       true,
+		"MC_E2E_CONTROL_URL":      true,
+		"MC_E2E_CONTROL_TOKEN":    true,
 	}
-	tsFiles := []string{config, helper}
-	entries, err := os.ReadDir(filepath.Join(root, "e2e", "web", "tests"))
+	type tsSource struct {
+		rel  string
+		text string
+	}
+	tsFiles := []tsSource{
+		{rel: "e2e/web/playwright.config.ts", text: config},
+		{rel: "e2e/web/tests/support/webauthn.ts", text: helper},
+	}
+	err := filepath.WalkDir(filepath.Join(root, "e2e", "web", "tests"), func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".ts") {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		tsFiles = append(tsFiles, tsSource{rel: filepath.ToSlash(rel), text: readRepoFile(t, filepath.ToSlash(rel))})
+		return nil
+	})
 	if err != nil {
 		t.Fatalf("read e2e/web/tests: %v", err)
 	}
-	for _, entry := range entries {
-		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".spec.ts") {
-			tsFiles = append(tsFiles, readRepoFile(t, filepath.Join("e2e", "web", "tests", entry.Name())))
+	experimental := regexp.MustCompile(`\.credentials\s*\.\s*(install|add|save|export|import|clear|delete)|context\(\)\.credentials|context\.credentials`)
+	envRead := regexp.MustCompile(`process\.env\.([A-Z0-9_]+)`)
+	const composeFile = "e2e/web/tests/support/webkit_passkeys.ts"
+	composeFound := false
+	for _, src := range tsFiles {
+		if src.rel == composeFile {
+			composeFound = true
+			continue
+		}
+		if experimental.MatchString(src.text) {
+			t.Errorf("%s uses Playwright's browserContext.credentials API; only webkit_passkeys.ts may", src.rel)
+		}
+		for _, match := range envRead.FindAllStringSubmatch(src.text, -1) {
+			if !allowedEnv[match[1]] {
+				t.Errorf("%s reads process.env.%s; only non-secret loopback settings are allowed", src.rel, match[1])
+			}
 		}
 	}
-	experimental := regexp.MustCompile(`\.credentials\s*\.\s*(install|add|save|export|import|clear|delete)|context\(\)\.credentials`)
-	envRead := regexp.MustCompile(`process\.env\.([A-Z0-9_]+)`)
-	for _, content := range tsFiles {
-		if experimental.MatchString(content) {
-			t.Errorf("e2e/web uses Playwright's experimental WebAuthn API")
+	if !composeFound {
+		t.Errorf("e2e/web/tests/support/webkit_passkeys.ts is missing")
+	} else {
+		webkit := readRepoFile(t, composeFile)
+		for _, want := range []string{"context.credentials.install()", "addInitScript", "PublicKeyCredential"} {
+			if !strings.Contains(webkit, want) {
+				t.Errorf("%s missing %q", composeFile, want)
+			}
 		}
-		for _, match := range envRead.FindAllStringSubmatch(content, -1) {
+		for _, match := range envRead.FindAllStringSubmatch(webkit, -1) {
 			if !allowedEnv[match[1]] {
-				t.Errorf("e2e/web test reads process.env.%s; only non-secret loopback settings are allowed", match[1])
+				t.Errorf("%s reads process.env.%s; only non-secret loopback settings are allowed", composeFile, match[1])
 			}
 		}
 	}

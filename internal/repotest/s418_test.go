@@ -46,6 +46,10 @@ func TestS_418_1_WorkflowInstallRetriesWithinCaps(t *testing.T) {
 	if timeout, ok := job["timeout-minutes"].(int); !ok || timeout != 45 {
 		t.Errorf("e2e job timeout-minutes = %v, want the 45-minute cap kept", job["timeout-minutes"])
 	}
+	webkitJob := stringMap(t, jobs["e2e-webkit"], "e2e.jobs.e2e-webkit")
+	if timeout, ok := webkitJob["timeout-minutes"].(int); !ok || timeout != 45 {
+		t.Errorf("e2e-webkit job timeout-minutes = %v, want the 45-minute cap", webkitJob["timeout-minutes"])
+	}
 	perms := stringMap(t, doc["permissions"], "e2e.permissions")
 	if len(perms) != 1 || perms["contents"] != "read" {
 		t.Errorf("permissions = %v, want exactly {contents: read}", perms)
@@ -119,55 +123,84 @@ func TestS_418_1_WorkflowInstallRetriesWithinCaps(t *testing.T) {
 	caps := map[string]int{
 		"scripts/playwright-install-with-deps.sh 3 140 --only-shell chromium": 10,
 		"make e2e": 30,
-		"scripts/playwright-install-with-deps.sh 3 520 firefox webkit": 30,
-		"make e2e-browser MC_E2E_BROWSER=firefox":                      15,
-		"make e2e-browser MC_E2E_BROWSER=webkit":                       15,
+		"scripts/playwright-install-with-deps.sh 3 520 firefox": 30,
+		"make e2e-browser MC_E2E_BROWSER=firefox":               15,
+		"scripts/playwright-install-with-deps.sh 3 520 webkit":  30,
+		"make e2e-browser MC_E2E_BROWSER=webkit":                10,
 	}
 	pinned := regexp.MustCompile(`^[^@\s]+@[0-9a-f]{40}$`)
 	seen := map[string]int{}
-	stepsRaw, _ := job["steps"].([]any)
-	for i, raw := range stepsRaw {
-		step := stringMap(t, raw, fmt.Sprintf("step %d", i))
-		if uses, ok := step["uses"].(string); ok && !pinned.MatchString(uses) {
-			t.Errorf("step %d uses %q, want a 40-character commit SHA pin", i, uses)
-		}
-		run, _ := step["run"].(string)
-		run = strings.TrimSpace(run)
-		if _, ok := step["continue-on-error"]; ok && !strings.Contains(stepUses(step), "actions/cache/save@") {
-			t.Errorf("step %d (%q) sets continue-on-error; only the Go cache save may", i, run)
-		}
-		capMinutes, ok := caps[run]
-		if !ok {
-			continue
-		}
-		seen[run]++
-		if timeout, _ := step["timeout-minutes"].(int); timeout != capMinutes {
-			t.Errorf("%q timeout-minutes = %v, want %d", run, step["timeout-minutes"], capMinutes)
-		}
-		switch run {
-		case "make e2e":
-			if ifExpr, _ := step["if"].(string); ifExpr != "steps.scope.outputs.verdict != 'skip'" {
-				t.Errorf("make e2e if = %q, want only the verdict guard", ifExpr)
+	for _, tc := range []struct {
+		id   string
+		job  map[string]any
+		path string
+	}{
+		{id: "e2e", job: job, path: "e2e.jobs.e2e"},
+		{id: "e2e-webkit", job: webkitJob, path: "e2e.jobs.e2e-webkit"},
+	} {
+		stepsRaw, _ := tc.job["steps"].([]any)
+		for i, raw := range stepsRaw {
+			step := stringMap(t, raw, fmt.Sprintf("%s step %d", tc.id, i))
+			if uses, ok := step["uses"].(string); ok && !pinned.MatchString(uses) {
+				t.Errorf("%s step %d uses %q, want a 40-character commit SHA pin", tc.id, i, uses)
 			}
-		case "scripts/playwright-install-with-deps.sh 3 140 --only-shell chromium":
-			fields := strings.Fields(run)
-			attempts, _ := strconv.Atoi(fields[1])
-			seconds, _ := strconv.Atoi(fields[2])
-			checkInstallBudget(t, run, attempts, seconds, capMinutes, 1, chromiumSlowMirrorSeconds)
-		case "scripts/playwright-install-with-deps.sh 3 520 firefox webkit":
-			requireNonPRStepIf(t, step, "Firefox/WebKit install")
-			fields := strings.Fields(run)
-			attempts, _ := strconv.Atoi(fields[1])
-			seconds, _ := strconv.Atoi(fields[2])
-			incident := firefoxWebkitIncidentDownloadSeconds + attempts*(installAptUpdateSeconds+installStartupSeconds) + installDpkgSeconds
-			checkInstallBudget(t, run, attempts, seconds, capMinutes, 2, incident)
-			// Worst observed slow-mirror job total with the install step at its cap.
-			worstJob := (2*60 + 16) + (3*60 + 48) + (6*60 + 44) + capMinutes*60 + (1*60 + 8) + 3
-			if worstJob >= 45*60 {
-				t.Errorf("worst observed job total = %d s, want under the 45-minute (2700 s) job cap", worstJob)
+			run, _ := step["run"].(string)
+			run = strings.TrimSpace(run)
+			if _, ok := step["continue-on-error"]; ok && !strings.Contains(stepUses(step), "actions/cache/save@") {
+				t.Errorf("%s step %d (%q) sets continue-on-error; only the Go cache save may", tc.id, i, run)
 			}
-		default:
-			requireNonPRStepIf(t, step, run)
+			capMinutes, ok := caps[run]
+			if !ok {
+				continue
+			}
+			seen[run]++
+			if timeout, _ := step["timeout-minutes"].(int); timeout != capMinutes {
+				t.Errorf("%s %q timeout-minutes = %v, want %d", tc.id, run, step["timeout-minutes"], capMinutes)
+			}
+			switch run {
+			case "make e2e":
+				if ifExpr, _ := step["if"].(string); ifExpr != "steps.scope.outputs.verdict != 'skip'" {
+					t.Errorf("make e2e if = %q, want only the verdict guard", ifExpr)
+				}
+			case "scripts/playwright-install-with-deps.sh 3 140 --only-shell chromium":
+				fields := strings.Fields(run)
+				attempts, _ := strconv.Atoi(fields[1])
+				seconds, _ := strconv.Atoi(fields[2])
+				checkInstallBudget(t, run, attempts, seconds, capMinutes, 1, chromiumSlowMirrorSeconds)
+			case "scripts/playwright-install-with-deps.sh 3 520 firefox":
+				requireNonPRStepIf(t, step, "Firefox install")
+				fields := strings.Fields(run)
+				attempts, _ := strconv.Atoi(fields[1])
+				seconds, _ := strconv.Atoi(fields[2])
+				incident := firefoxWebkitIncidentDownloadSeconds + attempts*(installAptUpdateSeconds+installStartupSeconds) + installDpkgSeconds
+				checkInstallBudget(t, run, attempts, seconds, capMinutes, 1, incident)
+				// Worst observed slow-mirror e2e job total with the Firefox install at its cap.
+				worstJob := (2*60 + 16) + (3*60 + 48) + (6*60 + 44) + capMinutes*60 + 42 + 3
+				if worstJob >= 45*60 {
+					t.Errorf("worst observed e2e job total = %d s, want under the 45-minute (2700 s) job cap", worstJob)
+				}
+			case "scripts/playwright-install-with-deps.sh 3 520 webkit":
+				if ifExpr, _ := step["if"].(string); ifExpr != "steps.scope.outputs.verdict != 'skip'" {
+					t.Errorf("WebKit install if = %q, want only the verdict guard (runs on pull requests too)", ifExpr)
+				}
+				fields := strings.Fields(run)
+				attempts, _ := strconv.Atoi(fields[1])
+				seconds, _ := strconv.Atoi(fields[2])
+				incident := firefoxWebkitIncidentDownloadSeconds + attempts*(installAptUpdateSeconds+installStartupSeconds) + installDpkgSeconds
+				checkInstallBudget(t, run, attempts, seconds, capMinutes, 1, incident)
+				// Worst case e2e-webkit job with install and run both at their caps:
+				// setup 136, install 1800, run 600, upload 3.
+				worstJob := (2*60 + 16) + capMinutes*60 + 10*60 + 3
+				if worstJob >= 45*60 {
+					t.Errorf("worst case e2e-webkit job total = %d s, want under the 45-minute (2700 s) job cap", worstJob)
+				}
+			case "make e2e-browser MC_E2E_BROWSER=webkit":
+				if ifExpr, _ := step["if"].(string); ifExpr != "steps.scope.outputs.verdict != 'skip'" {
+					t.Errorf("WebKit e2e if = %q, want only the verdict guard (runs on pull requests too)", ifExpr)
+				}
+			default:
+				requireNonPRStepIf(t, step, run)
+			}
 		}
 	}
 	for run := range caps {

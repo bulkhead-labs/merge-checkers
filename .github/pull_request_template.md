@@ -23,7 +23,7 @@ Scenario ids and the tests that prove them:
 - [ ] Critical design outside the milestone brief: label `needs-abdul` + `critical-design`
 - [ ] User experience outside the milestone brief: label `needs-abdul` + `ux`
 - [ ] Blocker, or on the always-stop list: label `needs-abdul` + `blocker`
-- [ ] None of the above: agents may merge once the PR is ready and the `check` and `e2e` runs on the exact head have conclusion `success` (GitHub's `main` ruleset requires both `check` and `e2e`; `e2e` runs on every ready PR and passes without a browser when no listed path is touched); a skipped, missing, pending, cancelled or red run is not green (draft pushes run no CI, and the draft-guarded jobs' conditional name (`check-draft-skipped` / `check`) is not evaluated for a skipped job, so a draft run never reports `check`)
+- [ ] None of the above: agents may merge once the PR is ready and the `check`, `e2e` and `e2e-webkit` runs on the exact head have conclusion `success` (GitHub's `main` ruleset requires both `check` and `e2e`; agents also do not merge on a red, missing or cancelled `e2e-webkit`. All three run on every ready PR; `e2e` and `e2e-webkit` pass without a browser when no listed path is touched); a skipped, missing, pending, cancelled or red run is not green (draft pushes run no CI, and the draft-guarded jobs' conditional names (`check-draft-skipped` / `check`, `e2e-draft-skipped` / `e2e`, `e2e-webkit-draft-skipped` / `e2e-webkit`) are not evaluated for a skipped job, so a draft run never reports them)
 
 ## Checks
 - [ ] Opened as a draft; returned to draft (`gh pr ready --undo`) for fix rounds; marked ready once the code is final, local checks pass and review is ready

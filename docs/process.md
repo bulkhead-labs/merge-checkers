@@ -90,16 +90,19 @@ alone), the review passes and no blocking label applies. A draft PR is never
 merged: mark it ready first so CI runs once on the final head. A skipped run
 is not green: GitHub reports a job skipped by its `if:` guard as success, so
 the draft-guarded jobs carry a conditional name
-(`${{ github.event.pull_request.draft == true && 'check-draft-skipped' || 'check' }}`
-and the same with `e2e-draft-skipped` / `e2e`), which GitHub does not evaluate
-for a skipped job: a draft run reports some other name and never `check` or
-`e2e`, and only a real non-draft run, a push to `main` or a manual run reports
-`check` or `e2e`. The `main` ruleset requires both `check` and `e2e`, so a
-draft head has no successful `check` or `e2e` and stays blocked; merge only
-when the `check` and `e2e` runs on the exact head have conclusion `success`,
-never a skipped, missing, pending, cancelled or red run. Both run on every
-ready PR, and `e2e` passes without a browser when no listed path is touched
-(pushes to `main` stay path-filtered).
+(`${{ github.event.pull_request.draft == true && 'check-draft-skipped' || 'check' }}`,
+the same with `e2e-draft-skipped` / `e2e`, and `e2e-webkit-draft-skipped` /
+`e2e-webkit` for the separate WebKit job), which GitHub does not evaluate for
+a skipped job: a draft run reports some other name and never `check`, `e2e` or
+`e2e-webkit`, and only a real non-draft run, a push to `main` or a manual run
+reports `check`, `e2e` or `e2e-webkit`. The `main` ruleset requires both
+`check` and `e2e`, so a draft head has no successful `check` or `e2e` and
+stays blocked; merge only when the `check`, `e2e` and `e2e-webkit` runs on the
+exact head have conclusion `success`, never a skipped, missing, pending,
+cancelled or red run. All three run on every ready PR, and `e2e` and
+`e2e-webkit` pass without a browser when no listed path is touched (pushes to
+`main` stay path-filtered). Agents also do not merge on a red, missing or
+cancelled `e2e-webkit`, even though GitHub's ruleset does not require it.
 A PR labelled `needs-abdul` waits for Abdul. The branch is deleted on merge.
 Afterwards, close the issue if the PR didn't, and update the status tables in
 `docs/design/` if the PR didn't.

@@ -162,20 +162,45 @@ func TestS_358_6_BrowserMatrixGuard(t *testing.T) {
 		}
 	}
 
-	// (e) the files listed for Firefox and WebKit contain no passkey/CDP
-	// helpers: no CDP virtual authenticator can run in those browsers.
+	// (e) Firefox lists only passkey-free specs: it has no CDP virtual
+	// authenticator and no test passkey. WebKit lists the main passkey path
+	// (S-201-9), but no WebKit spec may use the Chromium CDP helper directly or
+	// ask for a synced key: Playwright's test key reports itself as a hardware
+	// or device key that is not synced.
 	passkeyHelpers := []string{
 		"CdpWebAuthn", "newHuman", "enrollKey", "signIn", "createCredential", "getAssertion", "newCDPSession",
 	}
-	for _, browser := range []string{e2eweb.BrowserFirefox, e2eweb.BrowserWebKit} {
-		for specFile := range m.Browsers[browser] {
-			text := readRepoFile(t, filepath.Join("e2e", "web", "tests", specFile))
-			for _, helper := range passkeyHelpers {
-				if strings.Contains(text, helper) {
-					t.Errorf("%s browser lists %s, which uses passkey/CDP helper %s in a browser without CDP virtual authentication", browser, specFile, helper)
-				}
+	for specFile := range m.Browsers[e2eweb.BrowserFirefox] {
+		text := readRepoFile(t, filepath.Join("e2e", "web", "tests", specFile))
+		for _, helper := range passkeyHelpers {
+			if strings.Contains(text, helper) {
+				t.Errorf("firefox browser lists %s, which uses passkey/CDP helper %s in a browser without test passkeys", specFile, helper)
 			}
 		}
+	}
+	chromiumOnlyHelpers := []string{"CdpWebAuthn", "newCDPSession", "WebAuthn.enable", "WebAuthn.addVirtualAuthenticator", "WebAuthn.getCredentials"}
+	for specFile := range m.Browsers[e2eweb.BrowserWebKit] {
+		text := readRepoFile(t, filepath.Join("e2e", "web", "tests", specFile))
+		for _, helper := range chromiumOnlyHelpers {
+			if strings.Contains(text, helper) {
+				t.Errorf("webkit browser lists %s, which uses the Chromium key helper %s", specFile, helper)
+			}
+		}
+		for _, synced := range []string{"Synced passkey", "backupEligible", "backupState"} {
+			if strings.Contains(text, synced) {
+				t.Errorf("webkit browser lists %s, which asks for a synced or backup key (%s); Playwright's test key is not synced", specFile, synced)
+			}
+		}
+	}
+	if !m.HasSpec(e2eweb.BrowserWebKit, "s201_9_people.spec.ts") {
+		t.Error("webkit browser matrix is missing s201_9_people.spec.ts (S-201-9)")
+	}
+	ids, err := m.ExpectedIDs(e2eweb.BrowserWebKit, "s201_9_people.spec.ts")
+	if err != nil || !reflect.DeepEqual(ids, []string{"S-201-9"}) {
+		t.Errorf("webkit expected ids for s201_9_people.spec.ts = %v, %v; want [S-201-9]", ids, err)
+	}
+	if m.HasSpec(e2eweb.BrowserWebKit, "s54_enroll.spec.ts") {
+		t.Error("webkit matrix must keep s54_enroll out: it checks the http://localhost origin")
 	}
 
 	// (f) every func Test... in e2e/stack is classified exactly once, and a
@@ -364,6 +389,7 @@ func TestS_358_5_PlaywrightConfigBrave(t *testing.T) {
 		"MC_E2E_RELEASE_SHIFT_MS": true,
 		"MC_E2E_CONTROL_URL":      true,
 		"MC_E2E_CONTROL_TOKEN":    true,
+		"MC_E2E_APP_ORIGIN":       true,
 		"MC_E2E_BROWSER":          true,
 		"MC_E2E_BRAVE_PATH":       true,
 		// MC_INVITE_URL is only named by the s123 boundary check that rejects
@@ -407,28 +433,49 @@ func TestS_358_7_WorkflowAndDocs(t *testing.T) {
 		t.Errorf("e2e job timeout-minutes = %v, want the 45-minute cap kept", job["timeout-minutes"])
 	}
 	stepsRaw, _ := job["steps"].([]any)
-	foundInstall, foundFirefox, foundWebKit := false, false, false
+	foundInstall, foundFirefox := false, false
 	for _, raw := range stepsRaw {
 		step := stringMap(t, raw, "step")
 		run, _ := step["run"].(string)
 		switch strings.TrimSpace(run) {
-		case "scripts/playwright-install-with-deps.sh 3 520 firefox webkit":
+		case "scripts/playwright-install-with-deps.sh 3 520 firefox":
 			foundInstall = true
-			requireNonPRStepIf(t, step, "Firefox/WebKit install")
+			requireNonPRStepIf(t, step, "Firefox install")
 		case "make e2e-browser MC_E2E_BROWSER=firefox":
 			foundFirefox = true
 			requireNonPRStepIf(t, step, "Firefox e2e")
 		case "make e2e-browser MC_E2E_BROWSER=webkit":
-			foundWebKit = true
-			requireNonPRStepIf(t, step, "WebKit e2e")
+			t.Error("e2e job must not run WebKit: WebKit has its own e2e-webkit job")
 		case "make e2e":
 			if ifExpr, _ := step["if"].(string); strings.Contains(ifExpr, "pull_request") {
 				t.Errorf("default chromium make e2e step must run on pull requests too: if = %q", ifExpr)
 			}
 		}
 	}
-	if !foundInstall || !foundFirefox || !foundWebKit {
-		t.Errorf("e2e.yml extra browser steps missing: install=%v firefox=%v webkit=%v", foundInstall, foundFirefox, foundWebKit)
+	if !foundInstall || !foundFirefox {
+		t.Errorf("e2e.yml main-only Firefox steps missing: install=%v firefox=%v", foundInstall, foundFirefox)
+	}
+	webkitJob := stringMap(t, jobs["e2e-webkit"], "e2e.jobs.e2e-webkit")
+	if timeout, ok := webkitJob["timeout-minutes"].(int); !ok || timeout != 45 {
+		t.Errorf("e2e-webkit job timeout-minutes = %v, want 45", webkitJob["timeout-minutes"])
+	}
+	webkitSteps, _ := webkitJob["steps"].([]any)
+	foundWebkitInstall, foundWebkitRun := false, false
+	for _, raw := range webkitSteps {
+		step := stringMap(t, raw, "e2e-webkit step")
+		run, _ := step["run"].(string)
+		switch strings.TrimSpace(run) {
+		case "scripts/playwright-install-with-deps.sh 3 520 webkit":
+			foundWebkitInstall = true
+		case "make e2e-browser MC_E2E_BROWSER=webkit":
+			foundWebkitRun = true
+			if ifExpr, _ := step["if"].(string); ifExpr != "steps.scope.outputs.verdict != 'skip'" {
+				t.Errorf("e2e-webkit run step must run on pull requests too: if = %q", ifExpr)
+			}
+		}
+	}
+	if !foundWebkitInstall || !foundWebkitRun {
+		t.Errorf("e2e-webkit job steps missing: install=%v run=%v", foundWebkitInstall, foundWebkitRun)
 	}
 	// The PR scope step and path filter stay untouched; extra browsers must
 	// never be installed or run on pull requests.

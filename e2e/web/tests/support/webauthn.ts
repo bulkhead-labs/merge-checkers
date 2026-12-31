@@ -1,10 +1,10 @@
 // Shared Playwright/Chromium helpers for the browser tests.
 //
 // Chrome's virtual authenticator is driven directly through the Chrome
-// DevTools Protocol (CDP) WebAuthn domain. We deliberately do not use
-// Playwright's experimental browser-context WebAuthn API or any third-party
-// WebAuthn helper library, so the tests exercise the same
-// navigator.credentials surface the product UI uses.
+// DevTools Protocol (CDP) WebAuthn domain, so Chromium tests exercise the same
+// navigator.credentials surface the product UI uses and no third-party
+// WebAuthn or CBOR library is used. WebKit has no CDP domain; the WebKit run
+// uses Playwright's own test passkeys in webkit_passkeys.ts instead.
 
 import type { CDPSession, Page } from "playwright";
 

@@ -40,6 +40,7 @@
       "s364_dialog.spec.ts": ["S-364-6"]
     },
     "webkit": {
+      "s201_9_people.spec.ts": ["S-201-9"],
       "s52_1_harness.spec.ts": ["S-52-1"],
       "s259_11_setup_status_unknown.spec.ts": ["S-259-11"],
       "s364_dialog.spec.ts": ["S-364-6"]
@@ -87,6 +88,7 @@
       "TestS_16_3_RestartAfterSIGKILLNoDuplicateNoStranding",
       "TestS_16_4_TwoStacksSideBySideCleanUp",
       "TestS_36_2_RealStackTokenCreateAndReadHeldPR",
+      "TestS_361_3_HTTPSFrontChangesNothing",
       "TestS_45_2_McDemoTailAndCleanup",
       "TestS_45_4_McDemoKeep",
       "TestS_89_2_AppliedPolicyPolling"
