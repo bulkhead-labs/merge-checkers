@@ -1,0 +1,85 @@
+/**
+ * S-419-1 and S-419-2: the random walks catch two of the faults that reviews found
+ * on #405. Each mock puts one back in the functions behind the page, so these tests
+ * don't depend on how the page is built.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type * as PRWords from "./lib/prwords";
+import type * as ReleaseWords from "./lib/releasewords";
+import { runWalk, SEEDS } from "./testing/releaseWalk";
+
+const undone = vi.hoisted(() => ({ round: 0 }));
+
+vi.mock("./lib/releasewords", async (original) => {
+  const real = await original<typeof ReleaseWords>();
+  return {
+    ...real,
+    releaseBlock: (...args: Parameters<typeof real.releaseBlock>) => {
+      const block = real.releaseBlock(...args);
+      // The panel isn't told why there was nothing to sign.
+      return block && undone.round === 2 ? { ...block, panel: null } : block;
+    },
+  };
+});
+
+vi.mock("./lib/prwords", async (original) => {
+  const real = await original<typeof PRWords>();
+  return {
+    ...real,
+    releasePanelState: (...args: Parameters<typeof real.releasePanelState>) => {
+      const state = real.releasePanelState(...args);
+      if (undone.round === 2 && state.state === "can_sign") {
+        // The page doesn't forget an old hint that the reader can sign.
+        return { ...state, state: "could_sign" as never };
+      }
+      // A newer commit no longer ends a line about a signature.
+      return undone.round === 3 && state.state === "stale" ? { ...state, state: "unknown" as const } : state;
+    },
+  };
+});
+
+afterEach(() => {
+  undone.round = 0;
+});
+
+const walk = async (seed: number) =>
+  (await runWalk(seed, { sentences: new Set(), steps: new Set() })).problem;
+
+/** The first three fixed seeds that fail by saying this. */
+async function failures(says: RegExp): Promise<Array<{ seed: number; problem: string }>> {
+  const found: Array<{ seed: number; problem: string }> = [];
+  for (const seed of SEEDS) {
+    const problem = await walk(seed);
+    if (problem && says.test(problem)) {
+      found.push({ seed, problem });
+    }
+    if (found.length === 3) {
+      break;
+    }
+  }
+  return found;
+}
+
+describe("the random walks fail when they should", () => {
+  it.each([
+    ["S-419-1", 2, /the release panel says "You can release it\."\nbut the page has been told that (the reader has signed|the pull request was released) \(step \d+\)\./],
+    ["S-419-2", 3, /the release panel says "(Approval recorded — waiting for 1 more people|You've signed\. Waiting for someone else)\."\nbut the page has been told that there is a newer commit, base or policy \(step \d+\)\./],
+  ] as const)(
+    "%s finds round %i's fault of #405 and prints the seed and the steps",
+    async (_, round, says) => {
+      undone.round = round;
+      const found = await failures(says);
+      expect(found).toHaveLength(3);
+      for (const { seed, problem } of found) {
+        expect(problem).toMatch(new RegExp(`^seed ${seed}, step \\d+: `));
+        expect(problem).toMatch(/\nSteps: 1 .+ · 2 .+ · 3 /);
+        expect(problem).toContain(`-t "seed ${seed}$"`);
+      }
+      undone.round = 0;
+      for (const { seed } of found) {
+        expect(await walk(seed)).toBeNull();
+      }
+    },
+    60_000,
+  );
+});
