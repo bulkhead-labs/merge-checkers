@@ -39,6 +39,8 @@ export interface KeyConfirmationProps {
   actionLabel: string;
   onConfirm: () => void;
   onClose: () => void;
+  /** Goes back to the step before, until the signature is on its way. */
+  onBack?: () => void;
   returnFocus?: () => HTMLElement | null;
 }
 
@@ -59,10 +61,12 @@ export function KeyConfirmation({
   actionLabel,
   onConfirm,
   onClose,
+  onBack,
   returnFocus,
 }: KeyConfirmationProps) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const busy = phase !== "ready" && phase !== "blocked";
+  const unsent = phase === "ready" || phase === "prompt";
 
   useEffect(() => {
     // The key button is gone; if it had the focus, nothing has it now.
@@ -86,8 +90,13 @@ export function KeyConfirmation({
             <ProblemBanner message={error} />
             <div role="status">{message}</div>
           </div>
+          {onBack && unsent ? (
+            <Button data-testid={TEST_IDS.keyConfirmationBack} onClick={onBack}>
+              Back
+            </Button>
+          ) : null}
           <Button ref={closeRef} data-testid={TEST_IDS.keyConfirmationClose} onClick={onClose}>
-            {phase === "ready" || phase === "prompt" ? "Cancel" : "Close"}
+            {unsent ? "Cancel" : "Close"}
           </Button>
           {phase === "blocked" ? null : (
             // Not `disabled` while busy: that would drop the focus.

@@ -426,9 +426,12 @@ function waitsForGate(state: DecisionStateName): boolean {
 /** When the reader's key can be used, once getPR says that it is waiting too. */
 function waitsUntil(known: Known): Sentence | null {
   const { state, key_usable_at: at } = known.detail?.viewer_deny ?? {};
-  return state === "key_waiting" && at
+  const minute = 60_000;
+  const time = new Date(Math.ceil(Date.parse(at ?? "") / minute) * minute);
+  // Rounded up: at the minute before, the key can still be waiting.
+  return state === "key_waiting" && Number.isFinite(time.getTime())
     ? [
-        `New keys wait before they can be used here. Yours can be used from ${formatWhen(at)}. See `,
+        `New keys wait before they can be used here. Yours can be used from ${formatWhen(time.toISOString())}. See `,
         { link: "/keys", text: "My keys" },
         ".",
       ]

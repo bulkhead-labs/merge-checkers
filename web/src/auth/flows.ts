@@ -6,6 +6,8 @@ import {
   type AddKeyConfirmation,
   type AddKeyConfirmResponse,
   type CredentialSummary,
+  type DenyBeginResponse,
+  type DenyFinishResponse,
   type DoctorReport,
   type EnrollGitHubFinishResponse,
   type EnrollInviteInspection,
@@ -27,7 +29,7 @@ import {
   type Session,
   type WebAuthnAssertion,
 } from "../api/client";
-import { isValidInviteToken, normalizeSetupCode } from "../lib/base64url";
+import { decodeBase64Url, isValidInviteToken, normalizeSetupCode } from "../lib/base64url";
 import { proposalPath, releaseRequestPath, resolveApproveUrl } from "../routes";
 import type { Attempt } from "./attempt";
 import { WebAuthnError, type WebAuthnClient } from "./webauthn";
@@ -1047,6 +1049,93 @@ export async function startReleaseRequest(
     return await deps.client.post("/release-requests", { body: { decision_id: decisionId } });
   } catch (error) {
     throw toFlowError(error, "Could not start the release request.");
+  }
+}
+
+export interface PullRef {
+  owner: string;
+  repo: string;
+  number: number;
+}
+
+/** A FlowError code: the answer to a started deny isn't for what was asked. */
+export const DENY_WRONG_ANSWER_CODE = "deny_wrong_answer";
+
+/**
+ * True when an answer denies this pull request with exactly this reason, and the key would
+ * sign the deny that it names. The digest isn't worked out again here, as with a release.
+ */
+export function answersDeny(answer: DenyBeginResponse, pull: PullRef, reason: string): boolean {
+  try {
+    const { action, options, deny_id, needed } = answer;
+    const digest = Array.from(decodeBase64Url(options.challenge), (byte) => byte.toString(16).padStart(2, "0"));
+    return (
+      action.action === "deny" &&
+      action.org.toLowerCase() === pull.owner.toLowerCase() &&
+      action.repo.toLowerCase() === pull.repo.toLowerCase() &&
+      action.pr === pull.number &&
+      action.reason === reason &&
+      digest.length === 32 &&
+      digest.join("") === deny_id &&
+      (options.allow_credential_ids?.length ?? 0) > 0 &&
+      needed >= 1
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Starts a deny. It writes nothing, and no key prompt may open unless this returns. */
+export async function beginDenyFlow(
+  client: ApiClient,
+  pull: PullRef,
+  reason: string,
+): Promise<DenyBeginResponse> {
+  let answer: DenyBeginResponse;
+  try {
+    answer = await client.post("/prs/{owner}/{repo}/{number}/deny/begin", {
+      params: { owner: pull.owner, repo: pull.repo, number: pull.number },
+      body: { reason },
+    });
+  } catch (error) {
+    throw toFlowError(error, "Could not start the deny.");
+  }
+  if (!answersDeny(answer, pull, reason)) {
+    throw new FlowError("The gate answered for something else.", undefined, DENY_WRONG_ANSWER_CODE);
+  }
+  return answer;
+}
+
+/**
+ * Signs the deny on screen with one of the keys that the gate named, and sends it. Call it
+ * from the click handler: the browser wants a click for the prompt.
+ */
+export async function finishDenyFlow(
+  { options, deny_id: id }: DenyBeginResponse,
+  pull: PullRef,
+  deps: Omit<ReleaseApprovalDeps, "storage">,
+): Promise<DenyFinishResponse> {
+  try {
+    const assertion = await deps.webauthn.freshAssertion({
+      digest: options.challenge,
+      rpId: options.rp_id,
+      credentialIds: options.allow_credential_ids,
+      timeoutMs: options.timeout_ms,
+      signal: deps.signal,
+    });
+    stopIfAborted(deps.signal);
+    deps.onSending?.();
+    const answer = await deps.client.post("/prs/{owner}/{repo}/{number}/deny/finish", {
+      params: { owner: pull.owner, repo: pull.repo, number: pull.number },
+      body: { assertion },
+    });
+    if (answer.deny_id !== id) {
+      // Without a status it counts as a lost answer.
+      throw new FlowError("The gate answered for another deny.");
+    }
+    return answer;
+  } catch (error) {
+    throw toFlowError(error, "Could not sign the deny.");
   }
 }
 

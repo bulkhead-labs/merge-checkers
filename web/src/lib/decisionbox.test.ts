@@ -69,12 +69,12 @@ function box(detail: PRDetail, explain: ExplainHold | null = null, view: BoxView
   return boxOf(knownFrom(detail, explain, PERSON_ID), view);
 }
 function boxOf(known: Known, view: BoxView = {}) {
-  const { state, title, text, notes, button } = decisionBox(known, { names: NAMES, ...view });
+  const { state, title, text, notes, buttons } = decisionBox(known, { names: NAMES, ...view });
   return {
     state,
     says: [title, ...text.map(plain)],
     notes: notes.map((note) => [note.strong, note.text].filter(Boolean).join(" ")),
-    button: button && `${button.label} (${button.does})`,
+    button: buttons.map(({ label, does }) => `${label} (${does})`).join(", ") || null,
   };
 }
 const banners = (detail: PRDetail, explain: ExplainHold | null = null, view: BoxView = {}) =>

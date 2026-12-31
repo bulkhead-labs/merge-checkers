@@ -721,7 +721,7 @@ export const SENTENCES: Sentence[] = [
   },
   { text: "Waiting for the other checks", in: "panel", falseWhen: (c) => cardsMiss(c) ?? checkMissing(c) },
   { text: "There's a newer result", in: "page", falseWhen: newerResult },
-  { text: "This page was read before it. Use Refresh to see it.", in: "panel", falseWhen: newerResult },
+  { text: "This page was read before the newest result. Use Refresh to see it.", in: "panel", falseWhen: newerResult },
   {
     text: "Still waiting for {checks}.",
     in: "panel",

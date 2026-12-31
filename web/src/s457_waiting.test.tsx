@@ -34,7 +34,7 @@ const box = (waiting: string) =>
 const NAMED = box("first-check");
 const UNNAMED = box("at least one check");
 const BEHIND =
-  "There's a newer result\nThis page was read before it. Use Refresh to see it.\nStill waiting for first-check.\nA release has to wait until every check finishes.";
+  "There's a newer result\nThis page was read before the newest result. Use Refresh to see it.\nStill waiting for first-check.\nA release has to wait until every check finishes.";
 const RELEASE = "Your decision\nOne person needs to release it. You can.\nYou'll need your release key.";
 const FINISHED = "The checks have finished\nThe checks have finished. Use Refresh to see the result.";
 const BAD = "Don't release anything\nThe activity log failed its check: it has been damaged or changed. Tell whoever runs this server.";

@@ -13,11 +13,13 @@ export interface DecisionBoxProps {
   error?: string | null;
   boxRef?: Ref<HTMLElement>;
   buttonRef?: Ref<HTMLButtonElement>;
+  denyRef?: Ref<HTMLButtonElement>;
   onStartRelease?: () => void;
+  onDeny?: () => void;
   onReload?: () => void;
 }
 
-/** The decision box on the pull request page: the state in words, then the one action. */
+/** The decision box on the pull request page: the state in words, then what the reader can do. */
 export function DecisionBox({
   known,
   view,
@@ -25,10 +27,12 @@ export function DecisionBox({
   error = null,
   boxRef,
   buttonRef,
+  denyRef,
   onStartRelease,
+  onDeny,
   onReload,
 }: DecisionBoxProps) {
-  const { state, title, text, button, notes } = decisionBox(known, view);
+  const { state, title, text, buttons, notes } = decisionBox(known, view);
   return (
     <aside
       ref={boxRef}
@@ -55,10 +59,19 @@ export function DecisionBox({
         ))}
       </div>
       <ProblemBanner message={error} />
-      {button ? (
-        <Action button={button} busy={busy} buttonRef={buttonRef} onStartRelease={onStartRelease} onReload={onReload} />
-      ) : null}
-      {button?.does === "dialog" ? (
+      {buttons.map((button) => (
+        <Action
+          key={button.does === "deny" ? "deny" : "state"}
+          button={button}
+          busy={busy}
+          buttonRef={buttonRef}
+          denyRef={denyRef}
+          onStartRelease={onStartRelease}
+          onDeny={onDeny}
+          onReload={onReload}
+        />
+      ))}
+      {buttons.some(({ does }) => does === "dialog") ? (
         <p className="hint decision-box-key">You&apos;ll need your release key.</p>
       ) : null}
     </aside>
@@ -69,10 +82,29 @@ function Action({
   button: { label, variant, does },
   busy,
   buttonRef,
+  denyRef,
   onStartRelease,
+  onDeny,
   onReload,
-}: { button: BoxButton } & Pick<DecisionBoxProps, "busy" | "buttonRef" | "onStartRelease" | "onReload">) {
+}: { button: BoxButton } & Pick<
+  DecisionBoxProps,
+  "busy" | "buttonRef" | "denyRef" | "onStartRelease" | "onDeny" | "onReload"
+>) {
   const className = `button button-${variant}`;
+  if (does === "deny") {
+    return (
+      <button
+        ref={denyRef}
+        type="button"
+        className={className}
+        data-testid={TEST_IDS.denyStartButton}
+        onClick={onDeny}
+        disabled={busy}
+      >
+        {label}
+      </button>
+    );
+  }
   return does === "reload" ? (
     <button type="button" className={className} data-testid={TEST_IDS.releaseReloadButton} onClick={onReload}>
       {label}

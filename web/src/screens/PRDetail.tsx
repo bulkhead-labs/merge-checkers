@@ -25,6 +25,7 @@ import type { WebAuthnClient } from "../auth/webauthn";
 import { CheckContext } from "../components/CheckContext";
 import { DecisionBox } from "../components/DecisionBox";
 import { DenyCards } from "../components/DenyCards";
+import { DenyDialog } from "../components/DenyDialog";
 import { Details } from "../components/Details";
 import { DiffView } from "../components/DiffView";
 import { LiveStatus } from "../components/LiveStatus";
@@ -36,10 +37,11 @@ import { StaleNote } from "../components/StaleNote";
 import { StatusBadge } from "../components/StatusBadge";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { TextBlock } from "../components/TextBlock";
-import { decisionBox, stateBanners, type BoxView } from "../lib/decisionbox";
-import { overruledIds } from "../lib/denywords";
+import { decisionBox, stateBanners, type AttemptLine, type BoxView } from "../lib/decisionbox";
+import { denyLineEnds, isDenyLine, overruledIds, type DenyLine } from "../lib/denywords";
 import { textHasHiddenCharacters } from "../lib/text";
 import { LIVE_REQUEST_TIMEOUT_MS, useEvents, type LiveFeedStatus } from "../lib/useEvents";
+import { useDenySigning } from "../lib/useDenySigning";
 import { usePeopleNames } from "../lib/usePeopleNames";
 import { useReleaseSigning, type RequestReadResult } from "../lib/useReleaseSigning";
 import {
@@ -63,6 +65,7 @@ import {
 import {
   checksState,
   decisionDenyState,
+  denyNotRead,
   isBehind,
   isComplete,
   isDenied,
@@ -125,13 +128,14 @@ export interface PRDetailScreenProps {
   view: PRDetailView;
   releaseBusy?: boolean;
   releaseError?: string | null;
-  /** The last thing that is known about an attempt to release it. */
-  releaseLine?: ReleaseLine | null;
+  /** The last thing that is known about an attempt to release or deny it. */
+  releaseLine?: AttemptLine | null;
   /** A read or the live feed says that the event log failed its check. */
   badLog?: boolean;
   titleRef?: Ref<HTMLHeadingElement>;
   releasePanelRef?: Ref<HTMLElement>;
   releaseButtonRef?: Ref<HTMLButtonElement>;
+  denyButtonRef?: Ref<HTMLButtonElement>;
   /** The decision changed while the reader had the page open. */
   changed?: boolean;
   /** The last reread of the pull request failed, so the page shows an older answer. */
@@ -140,6 +144,7 @@ export interface PRDetailScreenProps {
   showAll?: boolean;
   onShowAll?: () => void;
   onStartRelease?: () => void;
+  onDeny?: () => void;
   onRefresh?: () => void;
   /** The button of the decision box that reads the whole page again. */
   onReload?: () => void;
@@ -149,6 +154,7 @@ export interface PRDetailScreenProps {
 const BADGE_LABELS: Record<string, string> = {
   not_checked: "Not checked",
   behind: "Newer result",
+  deny_recorded: "Deny recorded",
   finished: "Checks finished",
 };
 /** In place of every "none" and "not yet", while another answer knows more than getPR. */
@@ -172,7 +178,9 @@ export function PRDetailScreen({
   stale = false,
   showAll: showAllProp,
   onShowAll,
+  denyButtonRef,
   onStartRelease,
+  onDeny,
   onRefresh,
   onReload = onRefresh,
   liveSlot,
@@ -262,7 +270,9 @@ export function PRDetailScreen({
             error={releaseError}
             boxRef={releasePanelRef}
             buttonRef={releaseButtonRef}
+            denyRef={denyButtonRef}
             onStartRelease={onStartRelease}
+            onDeny={onDeny}
             onReload={onReload}
           />
           <div className="pr-detail-main">
@@ -377,7 +387,11 @@ function LoadedPRDetail({
   const denies = pageDenies(known).items.length > 0;
   const notLoaded = missingVerdicts(known);
   const statusOf = (item: Pick<PRDetail["history"][number], "decision_id" | "recorded_seq" | "status">) =>
-    missesResult(known, item) ? "behind" : item.status;
+    denyNotRead(known) && item.decision_id === decision?.decision_id
+      ? "deny_recorded"
+      : missesResult(known, item)
+        ? "behind"
+        : item.status;
   const allHeldIt =
     !behind &&
     (otherVerdicts.length > 0 || denied) &&
@@ -557,11 +571,14 @@ function LoadedPRDetail({
                 <tbody>
                   {detail.history.map((item) => {
                     const latest = decision?.decision_id === item.decision_id;
-                    const status = historyBadgeStatus({
-                      ...item,
-                      status: statusOf(item),
-                      deny_state: latest ? decisionDenyState(known) : item.deny_state,
-                    });
+                    const status =
+                      latest && denyNotRead(known)
+                        ? statusOf(item)
+                        : historyBadgeStatus({
+                            ...item,
+                            status: statusOf(item),
+                            deny_state: latest ? decisionDenyState(known) : item.deny_state,
+                          });
                     return (
                       <tr key={item.decision_id}>
                         <td className="mono">{shortSha(item.head_sha)}</td>
@@ -990,13 +1007,16 @@ export function PRDetailPage({
   /** The last read of the pull request itself failed; what goes with it says so itself. */
   const [stale, setStale] = useState(false);
   const [showAll, setShowAll] = useState(false);
-  const [result, setResultState] = useState<ReleaseLine | null>(null);
+  const [result, setResultState] = useState<AttemptLine | null>(null);
   // Clicks and late answers read these refs, never what was last rendered.
-  const resultRef = useRef<ReleaseLine | null>(null);
+  const resultRef = useRef<AttemptLine | null>(null);
   const startRef = useRef<ReleaseStart | null>(null);
   const runRef = useRef<ReleaseRun | null>(null);
   const panelRef = useRef<HTMLElement>(null);
   const startButtonRef = useRef<HTMLButtonElement>(null);
+  const denyButtonRef = useRef<HTMLButtonElement>(null);
+  /** The title on the page when the reader chose Deny. */
+  const [denyTitle, setDenyTitle] = useState<string | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const viewRef = useRef<PRDetailView>(view);
   const knownRef = useRef<Known>(nothingKnown(personId));
@@ -1018,7 +1038,7 @@ export function PRDetailPage({
     setChangedState(next);
   }, []);
 
-  const setResult = useCallback((next: ReleaseLine | null) => {
+  const setResult = useCallback((next: AttemptLine | null) => {
     resultRef.current = next;
     setResultState(next);
   }, []);
@@ -1041,20 +1061,43 @@ export function PRDetailPage({
   /** Hands the box a line, unless what is known already contradicts it. */
   const carry = useCallback(
     (line: ReleaseLine) => {
+      const last = resultRef.current;
+      if (last && isDenyLine(last) && (last.state === "sent" || last.state === "unconfirmed")) {
+        // That was the later attempt, and nobody knows yet how it ended.
+        return;
+      }
       if (viewRef.current.kind !== "loaded" || !lineEnds(line, knownRef.current, "older")) {
         setResult(line);
-      } else if (resultRef.current?.decision === line.decision) {
+      } else if (last && !isDenyLine(last) && last.decision === line.decision) {
         setResult(null);
       }
     },
     [setResult],
   );
 
-  /** Shows what is known now, and ends the box's line when that contradicts it. */
+  /** The same for a deny; null takes its line away. */
+  const sayDeny = useCallback(
+    (deny: string, line: DenyLine | null) => {
+      const last = resultRef.current;
+      if (line && !denyLineEnds(line, knownRef.current, false)) {
+        setResult(line);
+      } else if (last && isDenyLine(last) && last.deny === deny) {
+        setResult(null);
+      }
+    },
+    [setResult],
+  );
+
+  /**
+   * Shows what is known now, and ends the box's line when that contradicts it. `whole`: every
+   * read of a Refresh worked.
+   */
   const settle = useCallback(
-    (next: Known, read: "older" | "live" | "refresh") => {
+    (next: Known, read: "older" | "live" | "refresh", whole = false) => {
       knownRef.current = next;
-      if (resultRef.current && lineEnds(resultRef.current, next, read)) {
+      const line = resultRef.current;
+      const over = line && (isDenyLine(line) ? denyLineEnds(line, next, read === "refresh" && whole) : lineEnds(line, next, read));
+      if (over) {
         setResult(null);
       }
       const current = viewRef.current;
@@ -1197,6 +1240,26 @@ export function PRDetailPage({
   });
   const { gate, request, reset, latest } = signing;
 
+  const deny = useDenySigning({
+    client,
+    webauthn,
+    pull: { owner, repo, number },
+    personId,
+    gate,
+    known: view.kind === "loaded" ? (view.known ?? null) : null,
+    latest: () => knownRef.current,
+    tell: (answer) => listen()(answer),
+    say: sayDeny,
+    readPage: (isCurrent) =>
+      reread(isCurrent).then((found) => {
+        if (isCurrent()) {
+          noteReread("page", found);
+        }
+      }),
+    onUnauthorized,
+  });
+  const { close: closeDeny } = deny;
+
   /**
    * Closes the confirmation, whatever it was doing. The box then says the last
    * thing it knew, and the page is read again.
@@ -1258,6 +1321,7 @@ export function PRDetailPage({
     // Ends any signing first: a load never runs under a locked gate. The load
     // covers the refetch that unlocking starts.
     closeConfirmation();
+    closeDeny();
     gate.invalidate();
     startRef.current = null;
     setReleaseBusy(false);
@@ -1293,7 +1357,7 @@ export function PRDetailPage({
       const fresh = side === "ok" ? freshRef.current : null;
       freshRef.current = null;
       const known = learn(fresh ?? knownRef.current, { kind: "page", detail, explain }, asked);
-      settle(known, resultRef.current === before ? "refresh" : "older");
+      settle(known, resultRef.current === before ? "refresh" : "older", side === "ok");
       noteReread("page", side);
       if (side === "ok") {
         // Every read of the page checks the event log, and there is no request.
@@ -1326,7 +1390,7 @@ export function PRDetailPage({
       show({ kind: "error", message: gateErrorMessage(error) });
       return false;
     }
-  }, [client, owner, repo, number, onUnauthorized, show, refreshNames, gate, closeConfirmation, settle, noteReread]);
+  }, [client, owner, repo, number, onUnauthorized, show, refreshNames, gate, closeConfirmation, closeDeny, settle, noteReread]);
 
   useEffect(() => {
     void load();
@@ -1345,11 +1409,27 @@ export function PRDetailPage({
       "run.recorded",
       "release.requested",
       "signer.settled",
+      // They decide whether the reader can deny.
+      "credential.enrolled",
+      "credential.revoked",
     ],
     onRefresh: () => gate.refresh(),
     attempt: feedAttempt,
   });
   liveRef.current = liveStatus;
+
+  // A waiting key sends no event when it can be used, so read the page once just after that.
+  const viewerDeny = view.kind === "loaded" ? view.detail.viewer_deny : null;
+  const keyUsableAt = (viewerDeny?.state === "key_waiting" && viewerDeny.key_usable_at) || null;
+  useEffect(() => {
+    const delay = Math.max(0, Date.parse(keyUsableAt ?? "") - Date.now()) + 1000;
+    // A longer one overflows, and would fire at once.
+    if (!keyUsableAt || !(delay < 2 ** 31)) {
+      return;
+    }
+    const timer = setTimeout(() => void gate.refresh(), delay);
+    return () => clearTimeout(timer);
+  }, [keyUsableAt, gate]);
 
   /** What a click finds, which may be newer than what was last drawn. */
   const viewNow = (): BoxView => ({
@@ -1399,8 +1479,8 @@ export function PRDetailPage({
     if (current.kind !== "loaded" || !current.detail.decision || startRef.current) {
       return;
     }
-    const opens = decisionBox(knownRef.current, viewNow()).button?.does;
-    if (!opens || opens === "reload") {
+    const opens = decisionBox(knownRef.current, viewNow()).buttons[0]?.does;
+    if (opens !== "dialog" && opens !== "page") {
       return;
     }
     const { decision_id: decision } = current.detail.decision;
@@ -1444,6 +1524,22 @@ export function PRDetailPage({
         setReleaseBusy(false);
       }
     }
+  };
+
+  const onDeny = () => {
+    const current = viewRef.current;
+    if (
+      current.kind !== "loaded" ||
+      startRef.current ||
+      !decisionBox(knownRef.current, viewNow()).buttons.some(({ does }) => does === "deny")
+    ) {
+      return;
+    }
+    setReleaseError(null);
+    setResult(null);
+    const title = matchContent(current.detail, current.content).text?.title || null;
+    setDenyTitle(title && !textHasHiddenCharacters(title) ? title : null);
+    deny.open();
   };
 
   const onConfirm = async () => {
@@ -1531,11 +1627,13 @@ export function PRDetailPage({
         titleRef={titleRef}
         releasePanelRef={panelRef}
         releaseButtonRef={startButtonRef}
+        denyButtonRef={denyButtonRef}
         changed={changed}
         stale={stale}
         showAll={showAll}
         onShowAll={() => setShowAll(true)}
         onStartRelease={() => void onStartRelease()}
+        onDeny={onDeny}
         onRefresh={() => void load()}
         onReload={() => void loadFromBox()}
         liveSlot={<LiveStatus status={liveStatus} />}
@@ -1565,6 +1663,18 @@ export function PRDetailPage({
           returnFocus={() =>
             startButtonRef.current?.disabled === false ? startButtonRef.current : panelRef.current
           }
+        />
+      ) : null}
+      {deny.dialog && view.kind === "loaded" ? (
+        <DenyDialog
+          deny={deny}
+          dialog={deny.dialog}
+          title={denyTitle}
+          repo={view.detail.repo}
+          number={number}
+          login={session.person.github_login}
+          known={view.known ?? knownRef.current}
+          returnFocus={() => denyButtonRef.current ?? panelRef.current}
         />
       ) : null}
     </>

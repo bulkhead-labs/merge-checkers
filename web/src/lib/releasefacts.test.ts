@@ -577,7 +577,7 @@ describe("facts-pair: getPR and explainHold of one read disagree, each way round
   ])("about a deny that only %s knows", (_, detail, explain) => {
     const known = together(NOTHING, read(detail, explain));
     expect(prBadgeStatus(known)).toBe("denied");
-    expect(decisionBox(known).button?.label).toBe("Overrule and release");
+    expect(decisionBox(known).buttons[0]?.label).toBe("Overrule and release");
     expect(banner(known)).toBe("Denied by bob");
     expect(pageDenies(known).items).toHaveLength(1);
     expect(block(known)?.text).toContain("Someone denied this pull request");
