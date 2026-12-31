@@ -31,8 +31,9 @@ The planning agent posts the plan as a comment on the issue:
 - the design-doc sections that change;
 - the blocking check, answered.
 
-When a plan dictates a sentence or a number for a user or a doc, it names the
-code or data that makes it true, or marks it for the builder to check.
+When a plan dictates a number, or the wording of a doc or of anything a user
+reads outside a screen, it names the code or data that makes it true, or marks
+it for the builder to check.
 
 If a blocking condition applies, label the issue `needs-abdul`, state the
 decision needed with a recommendation, and stop there.
