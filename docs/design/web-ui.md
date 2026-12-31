@@ -66,8 +66,8 @@ licence texts under `/assets/licenses/`, and `internal/webui/handler.go`
 serves `.woff2` as `font/woff2` with the existing immutable `assets/` caching;
 the content policy stays `default-src 'self'; frame-ancestors 'none'`.
 `AppShell` renders a 208 px left rail on wide screens and a top bar on narrow
-ones. The menu has Home (`/`), Pull requests (`/holds`, also current on
-`/prs`, `/prs/*` and `/release-requests/*`), Rules (`/policy`, also current on
+ones. The menu has Home (`/`), Pull requests (`/prs`, also current on
+`/prs/*` and `/release-requests/*`), Rules (`/policy`, also current on
 `/policy/edit` and `/proposals/*`) and People (`/people`), then a group
 labelled "Gate" with Status (`/posture`) and Activity log (`/audit`). It has
 no count badges. Each item has a decorative icon (`NavIcon`, inline SVG,
@@ -124,7 +124,9 @@ two-line `.pr-row-name` clamp, the three-line `.pr-detail-title` clamp and the
 `history.pushState`/`popstate` for `/sign-in`, `/create-organization`, protected
 `/setup`, `/enroll`, `/enroll/github/callback`, protected `/people` and `/keys`, the protected `/prs`
 (PRs list), `/policy` (Rules) and `/policy/edit` (Edit rules),
-`/posture` (Status), `/audit` (Activity log) and `/holds`, PR detail
+`/posture` (Status), `/audit` (Activity log) and `/prs` (the pull request
+list; `/holds` parses to the same screen and the address is replaced with
+`/prs`, so Back doesn't return to `/holds`), PR detail
 (`/prs/{owner}/{repo}/{number}`) and release confirmation
 (`/release-requests/{request_id}`) routes, and proposal approval
 (`/proposals/{proposal_id}`, the `approve_url` the API returns). Signed-out
@@ -189,7 +191,7 @@ redirected GitHub authorize URLs must be http(s), and API `approve_url`s
 resolve only to same-origin known UI paths with the
 `/release-requests/{id}`/`/proposals/{id}` fallback. Stable `data-testid`
 hooks live in `web/src/testids.ts`; `make check`
-stays browser-free. A screen's own test id (`overview`, `holds`, `prs`, `keys`, `people`,
+stays browser-free. A screen's own test id (`overview`, `prs`, `keys`, `people`,
 `policy`, `policy-edit`, `posture`, `audit`, `pr-detail`, `release-request`,
 `proposal`, `setup`, `create-org`) is on the page only once its data is shown
 (loaded or a loaded empty state), set with `screenTestId(TEST_IDS.x, loaded)`;
@@ -253,13 +255,15 @@ claim too.
   least one succeeded; until then `overview-loading` shows and blocks appear
   as their own data arrives. If all six fail, one error banner shows with
   Refresh, no blocks and no `overview` id.
-- Needs you: a count line ("2 pull requests need a release, 1 change needs
-  approval"; `+` past one page of 100), the newest five held PR rows as on
-  `/holds` with a hint from `explainHold` only when its `decision_id` is the
-  row's ("Needs N people to release it." and "You can release it." or
-  `viewerReasonText`; no hint without an answer or `viewer`), with the row
-  button grey when the hint says this person can't sign (and when an AI check
-  objected), and the newest five pending changes with the action sentence
+- Needs you: a count line ("2 pull requests need a decision, 1 change needs
+  approval"; `+` past one page of 100), only the newest five held PR rows
+  that the list's state table puts in Needs a decision, read with
+  `needs_release&limit=100`; a hint from `explainHold` only for the first five
+  of those rows and only when its `decision_id` is the row's ("Needs N
+  people to release it." and "You can release it." or `viewerReasonText`; no
+  hint without an answer or `viewer`), with the row button grey when the hint
+  says this person can't sign (and when an AI check objected), and the newest
+  five pending changes with the action sentence
   (`peopleSentence` for person and key actions, `Rules change:` for policy
   changes) and an effect sentence from `effect` ("May loosen the gate.",
   "Tightens the gate.", "Sends code or keys somewhere new." when egress is
@@ -269,10 +273,14 @@ claim too.
   the reader has already approved it; or, when `isEffectiveAdmin` is false,
   "An admin has to approve this." with a grey View change) to the sanitized
   `approve_url`. Changes with status `approved`
-  are left out. More than five rows adds See all to `/holds` or `/policy`.
-  "Nothing needs you. New holds and changes appear here." shows only when both
-  lists answered, neither failed and both are empty; one failed list shows its
-  error beside the other list's rows.
+  are left out. More than five rows, a cursor, or rows left out because they
+  are not in Needs a decision adds See all to `/prs`; changes link to
+  `/policy`. "Nothing needs you. New holds and changes appear here." shows
+  only when both lists answered, neither failed, the held read is not stale,
+  no held row fell under state table rows 1, 1b or 10, and both lists are empty.
+  Home reads only `needs_release`, so it isn't told about a pull request whose own
+  older decision passed or whose checks were started for another one;
+  one failed list shows its error beside the other list's rows.
 - Setup: the same five step labels as Setup and Create organization, built by
   `setupSteps`: steps 1 to 3 done when signed in, step 4 when
   `gatedRepoList(policy)` is not empty (admin: Finish setup link to `/setup`;
@@ -334,7 +342,7 @@ claim too.
   each with its time, and Open activity log to `/audit`. `decision.recorded`
   takes its words from `deny` first: "was stopped by a deny", or "was released,
   overruling a deny". Without it they come from `outcome` and `passes`: "was released" when
-  `passes` is true on a held or pending decision, "passed its checks" for
+  `passes` is true on a held or pending decision, "passed" for
   `approved`, "is waiting for a release" for `pending`, "was held" for
   `held`, and "had a decision recorded" for an unknown or inconsistent
   outcome. With `decision.opened` in the same page the subject is "storefront
@@ -360,7 +368,7 @@ claim too.
   failed Refresh shows its error instead of the empty claim.
 - Live updates: one feed refetches the six reads and row hints on
   `decision.*`, `release.recorded`, `policy.version`, `pr.input`,
-  `run.recorded`, `deny.recorded`, `proposal.*`, `person.*`,
+  `pr.snapshot`, `run.recorded`, `deny.recorded`, `proposal.*`, `person.*`,
   `credential.enrolled` and `credential.revoked`. Doctor is not live. When a live
   refetch of any of the six fails, the page keeps what it had and shows the
   out-of-date line (Live updates and screen states). A row's hint that doesn't
@@ -369,37 +377,114 @@ claim too.
   `overview-setup`, `overview-health`, `overview-activity`,
   `overview-refresh-button` and `overview-check-button`.
 
-**Pull request lists** (`/holds` and `/prs`)
+**Pull request list** (`/prs`; `/holds` opens it)
 
-- The nav has one Pull requests item, to `/holds`. It is current on `/holds`,
-  `/prs`, `/prs/*` and `/release-requests/*`. It has no counts.
-- Both lists are titled "Pull requests" and share two tabs, `PRTabs`: Needs
-  release (`/holds`) and All (`/prs`).
-- `/holds` reads `GET /v1/prs?status=needs_release`, so a released PR leaves
-  it. The gate does not record when a PR is closed, so a closed one can stay;
-  the page says so.
-- `/prs` reads `GET /v1/prs` with no filter. It has no open or closed state and
-  omits PRs without a decision.
-- Every row shows the title, `repo #n`, a status badge and the reason in words
-  (`pr-row-reason`). A PR without a title shows "Pull request #n". Missing or
-  partial decision fields never break the list.
-- A row looks at the denies (`deny_state`) before `passes` and `status`. A denied
-  PR (`stops`) has the badge Denied and "Denied by a person. Needs a release that
-  overrules it.", also when its checks passed or an earlier release counted; while
-  the checks run or the decision is incomplete it says that instead and has no
-  link. An overruled one has the badge Released and "Released with a key,
-  overruling a deny." Denies that are too few to stop it add "Denied, but not by
-  enough people to stop it."
-- Otherwise the badge says Released when a held or pending PR passes.
-- The reason names the checks that objected, AI checks first, three at most
-  and then "and N more". Grey reads "wasn't sure" and error "couldn't finish".
-  Check names are `<code>`.
-- A check is called an AI check or a rule only when the current policy is the
-  one the row was decided under; otherwise it is just "Check".
-- A row that needs a release has a "Review and release" link. It is orange, or
-  grey when an AI check objected.
-- Load more adds a page and skips PRs already listed. Lists never read PR
-  content per row, and a failed policy read never fails the page.
+- The nav has one Pull requests item, to `/prs`. It is current on `/prs`,
+  `/prs/*` and `/release-requests/*`. It has no counts. `/holds` opens the
+  same screen and its address is replaced with `/prs`, so Back doesn't bounce;
+  it also works as the place to return to after sign-in.
+- The screen has the id `prs` once rows are loaded (`prs-loading` while the
+  first load runs, and no id or loading view when the first load fails). Tests
+  ids: `prs`, `prs-loading`, `prs-refresh-button`, `prs-load-more-button`,
+  `prs-empty`, `pr-row-reason`, `prs-needs`,
+  `prs-needs-empty`, `prs-waiting`, `prs-decided`. Each part is a `section`
+  with a heading and rows are keyed by owner, repo and number, so a live
+  update keeps focus on the same row.
+- One load is two reads, one after the other: `GET /v1/prs` (everything), then
+  `GET /v1/prs?status=needs_release`. A held PR older than the first page is
+  still on top because the second read brings it; the second answer is newer
+  and its row wins when both carry the same PR. Rows are joined by owner, repo
+  and number and sorted by `decision.opened_seq`, newest first. The two reads
+  are one answer: if either fails the whole load fails and nothing on screen
+  changes. The hook keeps one sequence number, `busyRef`, `missedRef`, the
+  60 s live-read limit and `LIVE_PAGES_MAX` (4 pages of each read). Live
+  refreshes reread up to that many pages of both reads. A live event on
+  `pr.snapshot` also refetches the list.
+- One Load more button shows while either read has a cursor. It fetches the
+  next page of each read that has one, in that order; if either fails both
+  pages are dropped, the error shows and the cursors stay so pressing again
+  works. A row in a newly arrived page replaces the one on screen.
+- People's names (`usePeopleNames`) and the policy's check kinds do not block
+  or fail the page: rows show first, names and kinds appear when they arrive
+  and the known ones stay on a failed refresh. Kinds are used only when the
+  policy hash equals the row's (`rowPolicyKinds`); otherwise a check is
+  "Check `x`". A failed policy read never fails the page. The role wording is
+  in `lib/prlist.ts` and `lib/prwords.ts`.
+- The parts, first match wins, are decided by `classifyRow` in
+  `lib/prlist.ts`:
+
+  | # | When | Part | Badge |
+  | --- | --- | --- | --- |
+  | 1 | A field the row needs is missing or has an unknown value | Not decided yet | Unknown |
+  | 1b | `decided_in_pr` is set, whatever the row's own older decision says | Not decided yet | Unknown |
+  | 2 | `outdated_by` is `pull_request` | Not decided yet | Checking |
+  | 3 | `deny_state` is `stops` | Decided | Denied |
+  | 4 | `deny_state` is `overruled` | Decided | Released |
+  | 5 | status `deciding`, or `recorded_seq` null | Not decided yet | Checking |
+  | 6 | `held` or `pending`, `passes` true | Decided | Released |
+  | 7 | `approved`, `passes` true | Decided | Passed |
+  | 8 | `held` or `pending`, `outdated_by` is `rules` | Not decided yet | Held |
+  | 9 | `held` or `pending`, `passes` false (also `complete: false`) | Needs a decision | Held |
+  | 10 | Anything else | Not decided yet | Unknown |
+
+  "Denied" and "deny" appear only when `denied_by` or `deny_state` says so. A
+  check never "denied". Parts are Needs a decision, then Not decided yet and
+  Decided, each only when it has rows. Not decided yet is headed "Not decided yet, or
+  unknown" while it has a row under 1, 1b or 10, which may be decided. No rows at all
+  after a good answer shows only "No pull requests with a decision yet.".
+- Row words (`rowReason` returns a `Sentence`, drawn through `Words.tsx` with
+  names and reasons as untrusted `<bdi>` text):
+  - Checks that didn't pass: "AI check `x` found a problem.", "Rule `x` found
+    a problem." or "Check `x` found a problem."; "wasn't sure" and "couldn't
+    finish"; AI checks first, three at most, then "and N more.".
+  - Needs a decision: those phrases, or "The checks can't pass this on their
+    own."; when `valid` is false, "The gate can't accept a release for this
+    decision. Open it to see why.".
+  - Row 2: "It changed after the last decision. Wait for the new checks.",
+    adding "The version before was denied by alice." when a deny stops it.
+    The API sends `pull_request` only when the PR has no decision of its own for
+    its current commit and base, so a PR that went back to an earlier commit shows
+    that commit's decision (held, released or denied) and isn't told to wait.
+  - Row 1b: "The checks that count for this version were started for pull request #4,
+    which had the same commit then. This row can't show their result." #4 can move on,
+    be released or still be checking, and this row isn't told, so it says only what
+    stays true. A deny is told as what happened, because a release on #4 may have
+    overruled it: "This commit was denied by alice: “reason”" after a rules change,
+    "The version before was denied by alice." after a push. Too few denies add
+    "1 of 2 denies, by bob." or "The version before had 1 of 2 denies, by bob.".
+  - Row 5: "Checks are still running." plus any check phrases.
+  - Row 8: the check phrases, then "The rules have changed since. It has to be
+    checked again first.".
+  - Rows 1 and 10: "The gate's answer for this one is incomplete. Open it to
+    see more.".
+  - Released: "Released by alice." (names joined with "and", no Oxford comma),
+    "Released by 1 person." until names load, or "Released with a key." when
+    `released_by` is null or empty; overruling adds ", overruling a deny".
+  - Passed: "Every check passed." when every verdict is pass and there is at
+    least one, "Passed." with no verdicts, else "Passed, but not every check
+    did." then the check phrases.
+  - Denied: one deny with a reason shows "Denied by alice: “reason.”"; two or
+    more show "Denied by alice and bob."; a reason with hidden characters
+    shows "Denied by alice. Open it to read the reason.".
+  - Any row with `deny_state` `below` adds "1 of 2 denies, by bob.".
+  - Review is a link button on Needs a decision rows, named "Review app #1",
+    grey when an AI check found a problem or Home's hint says the reader can't
+    sign. No other row has a button; a denied one can still be overruled on
+    its page.
+- Needs a decision shows "Nothing needs a decision." only when the newest load
+  succeeded, there is no error, the rows are not stale, the needs read has no
+  cursor left and no row is under rows 1, 1b or 10. With a cursor left it says
+  "None in the part loaded so far. Use Load more to see the rest."; with an
+  error or stale rows it shows no empty line. Once rows are loaded the
+  footnote says "The gate can't tell yet when a pull request was closed on
+  GitHub, so a closed one may still be listed. A pull request isn't listed until
+  checks were started for it.". The second sentence matters when a pull request's only
+  version was checked for another one: it has no row at all.
+- First load failure shows only the error banner and never "Nothing needs a
+  decision."; a failed Refresh keeps the rows with the banner and stale note;
+  a failed live refetch keeps the rows with the stale note only, and an older
+  answer that arrives late changes nothing. A 401 on either read signs in and
+  returns to `/prs`.
 
 **Pull request page** (`/prs/{owner}/{repo}/{number}`)
 
@@ -1304,7 +1389,7 @@ returns)
   per-active-key "Revoke key" action that starts a `key.revoke` proposal via
   `revokeKey` and navigates only to the sanitized same-origin `approve_url`
   or `/proposals/{id}` fallback, with busy/disabled and 401/403/404/409/500
-  handling and no direct revocation path), the pull request lists and PR detail (release start only for releasable
+  handling and no direct revocation path), the pull request list and PR detail (release start only for releasable
   current decisions)
   render all untrusted strings as text only; release confirmation shows the
   exact signed action fields, digest, display text, quorum and approvals (on the
@@ -1339,14 +1424,15 @@ returns)
 
 ### Live updates and screen states
 
-Both lists, the PR page, People and both signing pages update themselves through one
+The pull request list, the PR page, People and both signing pages update themselves through one
 hook, `lib/useEvents.ts`, over the existing event stream.
 
 - **Stream:** the page reads the head with `GET /v1/events?after=0&limit=1`,
   opens a same-origin `EventSource` from there, and refetches once on every
   open to cover the gap. It reads only an event's `type` and `seq`.
 - **Events that refetch:** lists use `decision.*`, `verdict.recorded`,
-  `release.recorded`, `deny.recorded`, `policy.version` and `pr.input`. The PR page adds
+  `release.recorded`, `deny.recorded`, `policy.version`, `pr.input` and
+  `pr.snapshot`. The PR page adds
   `pr.snapshot`, `run.recorded`, `release.requested` and `signer.settled`. The
   release page uses `release.recorded`, `deny.recorded`, `decision.*`, `pr.snapshot` and
   `policy.version`; the proposal page `proposal.*` and `policy.version`. People
@@ -1392,7 +1478,7 @@ hook, `lib/useEvents.ts`, over the existing event stream.
 - **Overlaps:** only the newest request may change a page. An event that
   arrives during a load, or during Load more, causes a refetch after it.
 - **Lists** reload the pages already shown, up to 4; Load more brings back the
-  rest.
+  rest. A list load is two reads (all, then needs_release), together one answer.
 - **PR page:** the content (up to 1 MiB of diff) is reread only when the input,
   the decision, its verdicts or whether it is current changed since it was last
   read. After a failed read, or
@@ -1473,7 +1559,11 @@ When a page can't load:
 - A Deny button on the pull request page, and the time when a waiting key can be used
   (#436). Until then nothing on the page says that the reader can deny.
 - An AI summary at the top of the pull request page (#371).
-- The state words of the decision box in the lists and on Home (#366).
+- Noticing closed pull requests on GitHub (#343); the list says a closed one
+  may still be listed.
+- After a push back to an earlier commit, the pull request page showing that commit's
+  own decision; and Home and the list knowing of every pull request whose version was
+  checked for another one that has moved on (#460).
 - The random-step test for the rest of the pull request page (the badge and the deny
   cards) and for the proposal page (#367).
 - Requesting direct attestation in the browser. `web/src/auth/webauthn.ts` always asks for `none`, so a key model on the allowlist that FIDO metadata knows is refused (#281).

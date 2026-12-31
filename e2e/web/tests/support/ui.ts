@@ -428,8 +428,8 @@ export async function openHeldPR(
   const org = options.org ?? "local";
   const repo = options.repo ?? "app";
   const page = human.page;
-  await page.goto(appOrigin() + "/holds", { waitUntil: "domcontentloaded" });
-  const table = page.getByTestId("holds-table");
+  await page.goto(appOrigin() + "/prs", { waitUntil: "domcontentloaded" });
+  const table = page.getByTestId("prs-needs");
   await expect(table).toBeVisible({ timeout: 15_000 });
   const link = table
     .locator("a")

@@ -272,14 +272,14 @@ What it seeds through the real product paths:
 The 12-step walkthrough, with what to do, what you should see and what to say
 at each step, is in [`docs/demo.md`](docs/demo.md). In short: open the setup
 link and enroll a real passkey; on Setup connect `storefront` and sign the
-starter rules; watch Pull requests and Needs release fill in live with PR #1
-(held) and PR #2 (approved) without a reload; open Needs release and the PR detail for
+starter rules; watch Pull requests fill in live with PR #1 (held) and PR #2
+(approved) without a reload; open Needs a decision and the PR detail for
 PR #1, start the release and sign it; review the AI review check change under
 Home -> Needs you; see PR #3 held by the AI check with its finding on the
 line that skips the password check, and leave it unreleased; in People add
 carol, sign, invite her and enroll her in a second browser profile with a
-key, then Allow to release; PR #4 is held, Carol releases it from Needs
-release, and `mc play` merges it; open My keys, Activity log for the whole
+key, then Allow to release; PR #4 is held, Carol releases it from Needs a
+decision, and `mc play` merges it; open My keys, Activity log for the whole
 log in words and Status for no problem.
 
 Progress lines appear in the terminal as events are recorded, and `mc play`

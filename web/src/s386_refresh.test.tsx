@@ -17,6 +17,7 @@ import {
   RELEASE_REQUEST,
   ROWS_NOW,
 } from "./testing/readFactRows";
+import { prSummary } from "./testing/prSummary";
 
 const PR = "/prs/acme/app/7";
 const NOTE = "Couldn't refresh. This may be out of date. Use Refresh.";
@@ -29,12 +30,16 @@ const FAILURES: Array<[string, (request: PendingRequest) => Promise<void>]> = [
 ];
 
 const list = (...items: unknown[]) => ({ items, next_cursor: null });
-const PASSED_PR = {
+const PASSED_PR = prSummary({
   ...HELD_PR,
   passes: true,
-  decision: { ...HELD_PR.decision, status: "approved" as const },
-};
-const DENIED_PR = { ...PASSED_PR, decision: { ...PASSED_PR.decision, deny_state: "stops" as const } };
+  decision: { ...HELD_PR.decision, status: "approved", verdicts: [{ check: "ci-workflow-edits", kind: "pass" }] },
+});
+const DENIED_PR = prSummary({
+  ...PASSED_PR,
+  decision: { ...PASSED_PR.decision, deny_state: "stops" },
+  denied_by: { people: ["per_" + "b".repeat(32)], needed: 1, reason: "It logs the token." },
+});
 const PASSED = { ...DETAIL, decision: { ...DETAIL.decision!, status: "approved" as const, passes: true } };
 const DENIED_PAGE = { ...PASSED, denies: DENIED, decision: { ...PASSED.decision, denies: DENIED } };
 
@@ -59,19 +64,24 @@ interface Screen {
 }
 
 const SCREENS: Screen[] = [
-  ...[
-    ["All PRs", "/prs"],
-    ["Needs release", "/holds"],
-    ["Home", "/"],
-  ].map(([name, path]) => ({
-    name: name!,
-    path: path!,
+  {
+    name: "Pull requests",
+    path: "/prs",
     read: "/prs",
     before: list(PASSED_PR),
     after: list(DENIED_PR),
-    old: "Passed its checks.",
-    fresh: "Denied by a person. Needs a release that overrules it.",
-  })),
+    old: "Every check passed.",
+    fresh: "Denied by Unknown person (per_bbbb…): “It logs the token.”",
+  },
+  {
+    name: "Home",
+    path: "/",
+    read: "/prs",
+    before: list(HELD_PR),
+    after: list(DENIED_PR),
+    old: "Check ci-workflow-edits found a problem.",
+    fresh: "Nothing needs you.",
+  },
   {
     name: "the PR page",
     path: PR,
@@ -200,10 +210,13 @@ describe("S-386-10 a failed Refresh over old rows", () => {
     await gate.open("/prs");
     await settle(screen, good({ items: [PASSED_PR], next_cursor: "more" }));
     await event();
-    const reread = gate.pending.find(carries(screen))!;
+    const reread = gate.pending.find(
+      (request) => request.path === "/prs" && !request.path.includes("cursor"),
+    )!;
     await gate.act(() => click(byTestId(gate.page, TEST_IDS.prsLoadMoreButton)));
     await reread.problem(500, "internal");
-    await gate.pending.find((request) => request.path.includes("cursor=more"))!.json(list());
+    await gate.request("/prs?cursor=more").json(list());
+    await gate.request("/prs?status=needs_release&cursor=more").json(list());
     // Load more read other rows, so the rows from before the deny are read once more.
     await settle(screen, good(list(DENIED_PR)));
     expect(text()).toContain(screen.fresh);

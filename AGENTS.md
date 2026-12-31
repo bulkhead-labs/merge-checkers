@@ -260,7 +260,7 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   policy-change waits poll verified applied policy and `policy.version` SSE
   state with a bounded timeout instead of sleeping. The M2 specs (S-60) drive the real
   browser UI and virtual authenticator for enrollment,
-  sign-in, Needs release/PR detail, release confirmation and proposal approval. It
+  sign-in, pull request list and PR detail, release confirmation and proposal approval. It
   needs Node and the cached Chromium revision 1260 locally. `MC_E2E_BROWSER`
   (default `chromium`) selects `chromium`, `firefox`, `webkit` or `brave`;
   `make e2e-browser` runs only the browser tests listed for the selected

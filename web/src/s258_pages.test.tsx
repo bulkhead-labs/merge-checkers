@@ -10,6 +10,7 @@ import type { CredentialSummary, PRContent, PRDetail, PRSummary, Proposal, Relea
 import { LIVE_REQUEST_TIMEOUT_MS } from "./lib/useEvents";
 import { TEST_IDS } from "./testids";
 import { EXPLAIN } from "./testing/readFactRows";
+import { prSummary } from "./testing/prSummary";
 
 let gate: FakeGate;
 
@@ -981,70 +982,86 @@ describe("S-258-3 evidence is only shown for the decision it belongs to", () => 
   });
 });
 
-describe.each([
-  ["/holds", "status=needs_release", TEST_IDS.holdsTable],
-  ["/prs", "", TEST_IDS.prsTable],
-])("S-258-2 %s keeps its rows when requests overlap", (path, query, table) => {
-  const url = (cursor = "") => {
-    const parts = [query, cursor ? `cursor=${cursor}` : ""].filter(Boolean).join("&");
-    return parts ? `/prs?${parts}` : "/prs";
-  };
-  const row = (number: number) =>
-    ({ ...prDetail(number), title: `Title ${number}`, passes: false }) as unknown as PRSummary;
-  const page = (numbers: number[], next: string | null) => ({
-    items: numbers.map(row),
+describe("S-258-2 the pull request list keeps its rows when requests overlap", () => {
+  const allUrl = (cursor = "") => (cursor ? `/prs?cursor=${cursor}` : "/prs");
+  const needsUrl = (cursor = "") =>
+    cursor ? `/prs?status=needs_release&cursor=${cursor}` : "/prs?status=needs_release";
+  const row = (number: number, title = `Title ${number}`): PRSummary =>
+    prSummary({
+      number,
+      title,
+      passes: false,
+      decision: { opened_seq: number },
+    });
+  const page = (items: PRSummary[], next: string | null) => ({
+    items,
     next_cursor: next,
   });
   const shown = () =>
-    findAll(byTestId(gate.page, table)!, (el) => el.tagName === "BDI").map((el) => el.textContent);
+    findAll(byTestId(gate.page, TEST_IDS.prs)!, (el) => el.tagName === "BDI").map(
+      (el) => el.textContent,
+    );
   const policy = async () => {
     for (const request of gate.waiting("/policy")) {
       await request.problem(404, "not_found");
     }
   };
+  const answerInitial = async (items: PRSummary[], cursor: string | null = null) => {
+    await gate.request(allUrl()).json(page(items, cursor));
+    await gate.request(needsUrl()).json(page([], null));
+    await policy();
+  };
 
   it("lets a live refetch neither drop nor repeat rows that Load more adds", async () => {
-    await gate.open(path);
-    await gate.request(url()).json(page([3, 2], "c1"));
-    await policy();
+    await gate.open("/prs");
+    await answerInitial([row(3), row(2)], "c1");
     expect(shown()).toEqual(["Title 3", "Title 2"]);
 
     await event("decision.recorded");
-    const live = gate.request(url());
+    const live = gate.request(allUrl());
     await clickNamed("Load more");
     // #2 moved since the first page was read, so the next page repeats it.
-    await gate.request(url("c1")).json(page([2, 1], null));
-    await live.json(page([4, 3], "c1"));
+    await gate.request(allUrl("c1")).json(page([row(2, "Title 2 new"), row(1)], null));
+    expect(shown()).toEqual(["Title 3", "Title 2 new", "Title 1"]);
+    await live.json(page([row(4), row(3)], "c1"));
+    await policy();
+    // The dropped refetch runs again and covers both pages.
+    await gate.request(allUrl()).json(page([row(4), row(3)], "c2"));
+    await gate.request(allUrl("c2")).json(page([row(2, "Title 2 new"), row(1)], null));
+    await gate.request(needsUrl()).json(page([], null));
+    await policy();
+    expect(shown()).toEqual(["Title 4", "Title 3", "Title 2 new", "Title 1"]);
+  });
+
+  it("keeps a held pull request older than the first page on top", async () => {
+    await gate.open("/prs");
+    await gate.request(allUrl()).json(page([row(3), row(2)], "c1"));
+    await gate.request(needsUrl()).json(page([row(1)], null));
     await policy();
     expect(shown()).toEqual(["Title 3", "Title 2", "Title 1"]);
-
-    // The dropped refetch runs again and covers both pages.
-    await gate.request(url()).json(page([4, 3], "c2"));
-    await gate.request(url("c2")).json(page([2, 1], null));
-    await policy();
-    expect(shown()).toEqual(["Title 4", "Title 3", "Title 2", "Title 1"]);
   });
 
   it("keeps updating after a refetch that never answers", async () => {
-    await gate.open(path);
-    await gate.request(url()).json(page([1], null));
-    await policy();
+    await gate.open("/prs");
+    await answerInitial([row(1)]);
     await event("decision.recorded");
     await gate.act(() => void vi.advanceTimersByTime(LIVE_REQUEST_TIMEOUT_MS));
     expect(gate.pending).toHaveLength(0);
     await event("decision.recorded");
-    await gate.request(url()).json(page([2], null));
+    await gate.request(allUrl()).json(page([row(2)], null));
+    await gate.request(needsUrl()).json(page([], null));
     await policy();
     expect(shown()).toEqual(["Title 2"]);
   });
 
   it("clears a load error once a live refetch works", async () => {
-    await gate.open(path);
-    await gate.request(url()).drop();
+    await gate.open("/prs");
+    await gate.request(allUrl()).drop();
     await policy();
     expect(gate.text).toContain("Can't reach the gate.");
     await event("decision.recorded");
-    await gate.request(url()).json(page([1], null));
+    await gate.request(allUrl()).json(page([row(1)], null));
+    await gate.request(needsUrl()).json(page([], null));
     await policy();
     expect(shown()).toEqual(["Title 1"]);
     expect(gate.text).not.toContain("Can't reach the gate.");

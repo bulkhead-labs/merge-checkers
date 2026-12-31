@@ -16,7 +16,7 @@ import type {
 } from "./api/client";
 import { isDenied, knownFrom, pageDenies } from "./lib/releasefacts";
 import { activityRows } from "./lib/activity";
-import { rowIsReleased } from "./lib/prwords";
+import { classifyRow } from "./lib/prlist";
 import { TEST_IDS } from "./testids";
 import {
   BOB,
@@ -33,6 +33,7 @@ import {
   RELEASE_REQUEST,
   ROWS_NOW,
 } from "./testing/readFactRows";
+import { prSummary } from "./testing/prSummary";
 
 const PR = "/prs/acme/app/7";
 const REQUEST = `/release-requests/${RELEASE}`;
@@ -85,8 +86,24 @@ const statusOf = (status: Status): DecisionChange =>
 /** Released: the record passes too, unless it hasn't caught up yet. */
 const RELEASED: DecisionChange = { status: "held", passes: true };
 
+function deniedBy(state: State): PRSummary["denied_by"] {
+  if (state === "none") {
+    return null;
+  }
+  return {
+    people: [BOB],
+    needed: state === "below" ? 2 : 1,
+    reason: DENY.reason,
+  };
+}
+
 function rowOf(state: State, change: Partial<PRSummary["decision"]> = {}, passes: boolean | null = false): PRSummary {
-  return { ...HELD_PR, passes, decision: { ...HELD_PR.decision, deny_state: state, ...change } };
+  return prSummary({
+    ...HELD_PR,
+    passes,
+    decision: { ...HELD_PR.decision, deny_state: state, ...change },
+    denied_by: deniedBy(state),
+  });
 }
 
 const hint = (denies: DenyView, change: Partial<ExplainHold> = {}): ExplainHold => ({
@@ -142,12 +159,24 @@ async function openDialog(detail: PRDetail, request: ReleaseRequest): Promise<vo
   await gate.request("/release-requests", "POST").json(request, 201);
   expect(dialog()?.open).toBe(true);
 }
-async function openList(path: "/prs" | "/holds", items: PRSummary[]): Promise<void> {
+async function openList(items: PRSummary[]): Promise<void> {
   await gate.close();
   gate = new FakeGate();
-  await gate.open(path);
-  for (const read of gate.pending) {
-    await (read.path.startsWith("/prs") ? read.json({ items, next_cursor: null }) : read.problem(404, "not_found"));
+  gate.holdPeople = true;
+  await gate.open("/prs");
+  for (let round = 0; round < 6; round++) {
+    if (gate.pending.length === 0) {
+      break;
+    }
+    for (const read of [...gate.pending]) {
+      if (read.path.startsWith("/prs")) {
+        await read.json({ items, next_cursor: null });
+      } else if (read.path === "/people") {
+        await read.json(PEOPLE);
+      } else {
+        await read.problem(404, "not_found");
+      }
+    }
   }
 }
 async function openRequest(request: ReleaseRequest): Promise<void> {
@@ -159,30 +188,27 @@ async function openRequest(request: ReleaseRequest): Promise<void> {
   await gate.request("/people").json(PEOPLE);
 }
 
-const BELOW = " Denied, but not by enough people to stop it.";
-
 describe("S-386-9 the lists look at the deny first", () => {
+  const DENIED_TEXT = `Denied by ben: “${DENY.reason}”`;
   const LISTED: Array<[string, PRSummary, { badge: string; reason: string; button: boolean }]> = [
-    ["held, none", rowOf("none"), { badge: "held", reason: "Check ci-workflow-edits objected.", button: true }],
-    ["held, below", rowOf("below"), { badge: "held", reason: `Check ci-workflow-edits objected.${BELOW}`, button: true }],
-    ["held, stops", rowOf("stops"), { badge: "denied", reason: "Denied by a person. Needs a release that overrules it.", button: true }],
-    ["released, then stops", rowOf("stops", {}, true), { badge: "denied", reason: "Denied by a person. Needs a release that overrules it.", button: true }],
-    ["overruled", rowOf("overruled", {}, true), { badge: "released", reason: "Released with a key, overruling a deny.", button: false }],
-    ["overruled, not recorded yet", rowOf("overruled", {}, false), { badge: "released", reason: "Released with a key, overruling a deny.", button: false }],
-    ["passed, none", rowOf("none", { status: "approved" }, true), { badge: "approved", reason: "Passed its checks.", button: false }],
-    ["passed, below", rowOf("below", { status: "approved" }, true), { badge: "approved", reason: `Passed its checks.${BELOW}`, button: false }],
-    ["passed, stops", rowOf("stops", { status: "approved" }, true), { badge: "denied", reason: "Denied by a person. Needs a release that overrules it.", button: true }],
-    ["checking, stops", rowOf("stops", { status: "deciding", recorded_seq: null, complete: false }, null), { badge: "denied", reason: "Denied by a person. Checks are still running.", button: false }],
-    ["incomplete, stops", rowOf("stops", { complete: false }), { badge: "denied", reason: "Denied by a person. This decision is incomplete.", button: false }],
+    ["held, none", rowOf("none"), { badge: "Held", reason: "Check ci-workflow-edits found a problem.", button: true }],
+    ["held, below", rowOf("below"), { badge: "Held", reason: "Check ci-workflow-edits found a problem. 1 of 2 denies, by ben.", button: true }],
+    ["held, stops", rowOf("stops"), { badge: "Denied", reason: DENIED_TEXT, button: false }],
+    ["released, then stops", rowOf("stops", {}, true), { badge: "Denied", reason: DENIED_TEXT, button: false }],
+    ["overruled", rowOf("overruled", {}, true), { badge: "Released", reason: "Released with a key, overruling a deny.", button: false }],
+    ["overruled, not recorded yet", rowOf("overruled", {}, false), { badge: "Released", reason: "Released with a key, overruling a deny.", button: false }],
+    ["passed, none", rowOf("none", { status: "approved" }, true), { badge: "Passed", reason: "Passed, but not every check did. Check ci-workflow-edits found a problem.", button: false }],
+    ["passed, below", rowOf("below", { status: "approved" }, true), { badge: "Passed", reason: "Passed, but not every check did. Check ci-workflow-edits found a problem. 1 of 2 denies, by ben.", button: false }],
+    ["passed, stops", rowOf("stops", { status: "approved" }, true), { badge: "Denied", reason: DENIED_TEXT, button: false }],
+    ["checking, stops", rowOf("stops", { status: "deciding", recorded_seq: null, complete: false }, null), { badge: "Denied", reason: DENIED_TEXT, button: false }],
+    ["incomplete, stops", rowOf("stops", { complete: false }), { badge: "Denied", reason: DENIED_TEXT, button: false }],
   ];
 
   it.each(LISTED)("S-386-9 rows 1, 2 and 3: %s", async (_name, item, wanted) => {
-    for (const path of ["/prs", "/holds"] as const) {
-      await openList(path, [item]);
-      expect(badge(), path).toBe(wanted.badge);
-      expect(textOf(TEST_IDS.prRowReason), path).toBe(wanted.reason);
-      expect(gate.text.includes("Review and release"), path).toBe(wanted.button);
-    }
+    await openList([item]);
+    expect(badge()).toBe(wanted.badge);
+    expect(textOf(TEST_IDS.prRowReason)).toBe(wanted.reason);
+    expect(gate.text.includes("Review")).toBe(wanted.button);
   });
 
   it.each([
@@ -191,33 +217,53 @@ describe("S-386-9 the lists look at the deny first", () => {
     ["stops", false],
     ["overruled", true],
   ] as const)("S-386-9 a held row that passes, %s, is released: %s", (state, released) => {
-    expect(rowIsReleased(rowOf(state, {}, true))).toBe(released);
+    expect(classifyRow(rowOf(state, {}, true)).badge === "released").toBe(released);
   });
 
-  it("S-386-9 rows 1 to 4 on Home, with a hint only when it knows the deny", async () => {
-    const answers: Record<string, unknown> = {
-      "/prs": { items: [rowOf("stops", { status: "approved" }, true)], next_cursor: null },
-      "/proposals": { items: [], next_cursor: null },
-      "/keys": { items: [], next_cursor: null },
-    };
-    for (const [denies, hinted] of [[DENIED, true], [NONE, false]] as const) {
+  it("S-386-9 a denied row leaves Home, and a held row under a deny shows its hint", async () => {
+    for (const item of [rowOf("stops"), rowOf("stops", { status: "approved" }, true)]) {
       await gate.close();
       gate = new FakeGate();
       await gate.open("/");
       for (const read of [...gate.pending]) {
-        const answer = answers[read.path.split("?")[0]!];
+        const answer =
+          read.path.startsWith("/prs")
+            ? { items: [item], next_cursor: null }
+            : read.path.split("?")[0] === "/proposals"
+              ? { items: [], next_cursor: null }
+              : read.path.split("?")[0] === "/keys"
+                ? { items: [], next_cursor: null }
+                : null;
         await (answer ? read.json(answer) : read.problem(404, "not_found"));
       }
-      await gate.request(`${PR}/explain`).json(hint(denies, { viewer: "already_signed" }));
       const needs = textOf(TEST_IDS.overviewNeeds)!;
-      expect(needs).toContain("1 pull request needs a release");
-      expect(needs).toContain("denied");
-      expect(needs).toContain("Denied by a person. Needs a release that overrules it.");
-      expect(needs).not.toContain("Nothing needs you");
-      expect(needs).not.toContain("Passed its checks");
-      // An answer from before the deny is about a request that it replaced.
-      expect(needs.includes("You've signed.")).toBe(hinted);
+      expect(needs).toContain("Nothing needs you.");
+      expect(needs).not.toContain("Denied");
+      expect(gate.waiting(`${PR}/explain`)).toHaveLength(0);
     }
+
+    await gate.close();
+    gate = new FakeGate();
+    gate.holdPeople = true;
+    await gate.open("/");
+    for (const read of [...gate.pending]) {
+      const answer =
+        read.path.startsWith("/prs")
+          ? { items: [rowOf("below")], next_cursor: null }
+          : read.path.split("?")[0] === "/proposals"
+            ? { items: [], next_cursor: null }
+            : read.path.split("?")[0] === "/keys"
+              ? { items: [], next_cursor: null }
+              : read.path === "/people"
+                ? PEOPLE
+                : null;
+      await (answer ? read.json(answer) : read.problem(404, "not_found"));
+    }
+    await gate.request(`${PR}/explain`).json(hint({ ...DENIED, state: "below", needed: 2 }, { viewer: "already_signed" }));
+    const needs = textOf(TEST_IDS.overviewNeeds)!;
+    expect(needs).toContain("1 pull request needs a decision");
+    expect(needs).toContain("1 of 2 denies, by ben.");
+    expect(needs).toContain("You've signed.");
   });
 });
 
@@ -725,12 +771,12 @@ describe("S-386-9 the rules and the activity", () => {
   it.each([
     ["held", undefined, false, "app #7 was held"],
     ["held", undefined, true, "app #7 was released"],
-    ["approved", undefined, true, "app #7 passed its checks"],
+    ["approved", undefined, true, "app #7 passed"],
     ["approved", "stops", false, "app #7 was stopped by a deny"],
     ["held", "stops", false, "app #7 was stopped by a deny"],
     ["approved", "overruled", true, "app #7 was released, overruling a deny"],
     ["held", "overruled", true, "app #7 was released, overruling a deny"],
-    ["approved", "<b>", true, "app #7 passed its checks"],
+    ["approved", "<b>", true, "app #7 passed"],
   ])("S-386-9 row 18: %s, deny %s, passes %s", (outcome, deny, passes, text) => {
     expect(activity({ outcome, passes, ...(deny ? { deny } : {}) })).toBe(text);
   });

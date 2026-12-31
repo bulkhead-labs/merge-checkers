@@ -90,40 +90,51 @@ describe("the read-facts check fails when it should", () => {
     expect(await without("people", "only you", "/people", people.filter((line) => line !== "Active"))).toEqual([
       'People (/people), case "only you", GET /people, 500 on Refresh after a good load: says "Active", which this read has in neither needs nor stands',
     ]);
-    // It waits for the rules, so it may need them.
-    expect(await without("holds", "empty", "/policy")).toEqual([
-      'Needs release (/holds), case "empty", GET /policy, 500 on first load: says "Nothing needs a release.", which this read has in neither needs nor stands',
-    ]);
+    // Sentences that may stand while the rules are unknown need the rules' row to say so.
+    expect(await without("home", "empty", "/policy")).toContain(
+      'Home (/), case "empty", GET /policy, no answer yet: says "Nothing needs you.", which this read has in neither needs nor stands',
+    );
     // It never waits for the rules: listing it under the keys alone isn't enough.
     expect(await without("keys", "empty", "/policy")).toEqual([
       'My keys (/keys), case "empty", GET /policy, no answer yet: says "No keys are enrolled for your account yet.", which this read has in neither needs nor stands',
       'My keys (/keys), case "empty", GET /policy, no answer yet: says "Keep at least two keys, so losing one doesn\'t lock you out.", which this read has in neither needs nor stands',
     ]);
     // No row lists an old pull request's title anywhere else.
-    expect((await without("holds", "loaded", "/prs")).join("\n")).toContain(
+    expect((await without("prs", "loaded", "/prs")).join("\n")).toContain(
       '500 on Refresh after a good load: says "Edit CI", which this read has in neither needs nor stands',
     );
   });
 
   it("reports a row that would make it pass for nothing", async () => {
-    const { row, facts } = rowCase("holds", "empty");
+    const { row, facts } = rowCase("prs", "empty");
     const check = async (reads: Record<string, ReadFacts>): Promise<string> => {
       const broken = { ...facts, reads };
       const only: ReadFactsRow = { ...row, cases: [broken] };
       return (await readFactProblems(only, broken)).join("\n");
     };
-    const { "/policy": policy, "/prs": prs, ...rest } = facts.reads;
-    const reads = { ...rest, "/policy": policy!, "/prs": prs! };
+    const {
+      "/policy": policy,
+      "/prs": prs,
+      "/prs?status=needs_release": needs,
+      ...rest
+    } = facts.reads;
+    const reads = { ...rest, "/policy": policy!, "/prs": prs!, "/prs?status=needs_release": needs! };
     expect(await check(reads)).toBe("");
-    expect(await check({ ...rest, "/prs": prs! })).toContain("asks for GET /policy, which the case doesn't list");
+    expect(await check({ ...rest, "/prs": prs!, "/prs?status=needs_release": needs! })).toContain(
+      "asks for GET /policy, which the case doesn't list",
+    );
     expect(await check({ ...reads, "/keys": { answer: {}, needs: ["Usable now"] } })).toContain(
       "GET /keys, is never asked",
     );
     expect(await check({ ...reads, "/prs": { ...prs!, needs: [...prs!.needs, "Nobody is waiting."] } })).toContain(
       `good load: doesn't say "Nobody is waiting."`,
     );
-    const unlisted = await check({ ...reads, "/prs": { ...prs!, needs: [] } });
-    expect(unlisted).toContain('says "Nothing needs a release. New holds appear here.", which no read\'s needs lists');
+    const unlisted = await check({
+      ...reads,
+      "/prs": { ...prs!, needs: [] },
+      "/prs?status=needs_release": { ...needs!, needs: [] },
+    });
+    expect(unlisted).toContain('says "No pull requests with a decision yet.", which no read\'s needs lists');
     expect(unlisted).toContain("GET /prs lists no sentence that needs it");
     expect(await check({ ...reads, "/policy": { answer: policy!.answer, needs: [], noNeeds: "none" } })).toContain(
       "GET /policy, 500 on first load: shows no error",

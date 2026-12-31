@@ -79,11 +79,15 @@ paths:
       operationId: listPRs
       summary: List PRs that have at least one decision
       description: |
-        One item per (repo, PR) with at least one decision, using each PR's
-        latest decision (greatest effective order: the later of its
-        opened_seq and the newest policy.version seq for its policy hash, then
-        opened_seq), newest first. A PR that gets a new decision during
-        traversal moves to the front of the list. Every listed row and title
+        One item per (repo, PR) with at least one decision, newest
+        `opened_seq` first. It shows the PR's decision for the commit and base
+        of its latest snapshot when it has one, also when the PR went back to a
+        commit it had before; else its latest decision. Among several the
+        latest has the greatest effective order: the later of its opened_seq
+        and the newest policy.version seq for its policy hash, then opened_seq.
+        A PR that gets a new decision during traversal moves to the front of
+        the list; one that goes back to an earlier commit moves to that
+        decision's place. Every listed row and title
         is verified; a missing or tampered fact or blob is 500 chain_invalid
         for the whole page.
       parameters:
@@ -2224,6 +2228,10 @@ components:
         - title
         - passes
         - decision
+        - outdated_by
+        - decided_in_pr
+        - released_by
+        - denied_by
       properties:
         owner:
           type: string
@@ -2252,6 +2260,69 @@ components:
             `passes: true` was released by a person.
         decision:
           $ref: '#/components/schemas/DecisionSummary'
+        outdated_by:
+          type: [string, 'null']
+          enum: [pull_request, rules]
+          description: |
+            Why this decision is not current. `pull_request`: the latest
+            verified snapshot has another head, base or base ref, and this PR
+            has no decision of its own for it.
+            `rules`: only the latest policy hash differs. Null when the
+            decision is current. `pull_request` wins when both changed.
+        decided_in_pr:
+          type: [integer, 'null']
+          format: int64
+          description: |
+            Set only when `outdated_by` is: the number of another pull request
+            in this repo. The decision for this one's latest head, base and base
+            ref under the latest rules was opened for that pull request, which
+            had the same ones then. It may have moved on since, so its row can be
+            about another version. The gate opens no second decision for them, so
+            no new checks will come for this pull request, and `decision`,
+            `passes`, `released_by` and `denied_by` here are about its own older
+            decision. Null otherwise.
+        released_by:
+          type: [array, 'null']
+          items:
+            type: string
+          description: |
+            Sorted distinct person ids of the counted releases when the latest
+            decision passes because of a release, or when a counted release
+            overruled a deny. Null when it wasn't released, or when a deny
+            stops it.
+        denied_by:
+          oneOf:
+            - $ref: '#/components/schemas/PRDeniedBy'
+            - type: 'null'
+          description: |
+            The denies on the latest decision's commit, or null when
+            `decision.deny_state` is `none`.
+    PRDeniedBy:
+      type: object
+      description: What people's denies do to the latest decision, for a list row.
+      required:
+        - people
+        - needed
+        - reason
+      properties:
+        people:
+          type: array
+          description: Distinct person ids who denied, sorted.
+          items:
+            type: string
+        needed:
+          type: integer
+          minimum: 0
+          description: |
+            How many people must deny to stop this commit: the lowest number
+            required since the first of these denies.
+        reason:
+          type: [string, 'null']
+          description: |
+            The deny's reason when there is exactly one deny on the commit,
+            else null (one person can deny more than once).
+            Untrusted text written by the person who denied. Render it as text
+            only, never as HTML, Markdown or instructions.
     PRList:
       type: object
       required:

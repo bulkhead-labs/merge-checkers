@@ -102,7 +102,7 @@ test("S-260-1 mc play follows the person through demo steps 1 to 12", async ({ b
     await prsPage.goto(appOrigin() + "/prs", { waitUntil: "domcontentloaded" });
     await expect(prsPage.getByTestId("prs")).toBeVisible();
     await holdsPage.goto(appOrigin() + "/holds", { waitUntil: "domcontentloaded" });
-    await expect(holdsPage.getByTestId("holds")).toBeVisible();
+    await expect(holdsPage.getByTestId("prs")).toBeVisible();
     let prsNavigations = 0;
     let holdsNavigations = 0;
     prsPage.on("framenavigated", (frame) => {
@@ -157,28 +157,29 @@ test("S-260-1 mc play follows the person through demo steps 1 to 12", async ({ b
       const pr1Link = `/prs/${ORG}/${REPO}/1`;
       const pr2Link = `/prs/${ORG}/${REPO}/2`;
       await expect(
-        prsPage!.getByTestId("prs-table").locator(`a[href="${pr1Link}"]`).first(),
+        prsPage!.getByTestId("prs").locator(`a[href="${pr1Link}"]`).first(),
       ).toBeVisible();
       await expect(
-        prsPage!.getByTestId("prs-table").locator(`a[href="${pr2Link}"]`).first(),
+        prsPage!.getByTestId("prs").locator(`a[href="${pr2Link}"]`).first(),
       ).toBeVisible();
       await expect(
-        holdsPage!.getByTestId("holds-table").locator(`a[href="${pr1Link}"]`).first(),
+        holdsPage!.getByTestId("prs-needs").locator(`a[href="${pr1Link}"]`).first(),
       ).toBeVisible();
       // Both PRs are judged by now, so PR #2 would be on Holds if it were held.
       await waitPlayStage("prs_settled");
+      expect(new URL(holdsPage!.url()).pathname).toBe("/prs");
       await expect(
-        holdsPage!.getByTestId("holds-table").locator(`a[href="${pr2Link}"]`),
+        holdsPage!.getByTestId("prs-needs").locator(`a[href="${pr2Link}"]`),
       ).toHaveCount(0);
       expect(prsNavigations).toBe(0);
       expect(holdsNavigations).toBe(0);
       await expectScreenFits(prsPage!, {
         screen: "pull requests live",
-        loaded: prsPage!.getByTestId("prs-table"),
+        loaded: prsPage!.getByTestId("prs"),
       });
       await expectScreenFits(holdsPage!, {
-        screen: "holds live",
-        loaded: holdsPage!.getByTestId("holds-table"),
+        screen: "pull requests live from Holds",
+        loaded: holdsPage!.getByTestId("prs"),
       });
     });
 
@@ -192,9 +193,9 @@ test("S-260-1 mc play follows the person through demo steps 1 to 12", async ({ b
 
     await test.step("7. she releases PR #1 with her key and mc play merges it", async () => {
       await page.goto(appOrigin() + "/holds", { waitUntil: "domcontentloaded" });
-      await expect(page.getByTestId("holds-table")).toBeVisible();
+      await expect(page.getByTestId("prs-needs")).toBeVisible();
       const link = page
-        .getByTestId("holds-table")
+        .getByTestId("prs-needs")
         .locator(`a[href="/prs/${ORG}/${REPO}/1"]`)
         .first();
       await expect(link).toBeVisible();
@@ -290,8 +291,8 @@ test("S-260-1 mc play follows the person through demo steps 1 to 12", async ({ b
     await test.step("11. mc play opens PR #4 and carol releases it", async () => {
       await waitPlayStage("pr4_settled");
       const carolPage = carol!.page;
-      await carolPage.goto(appOrigin() + "/holds", { waitUntil: "domcontentloaded" });
-      const table = carolPage.getByTestId("holds-table");
+      await carolPage.goto(appOrigin() + "/prs", { waitUntil: "domcontentloaded" });
+      const table = carolPage.getByTestId("prs-needs");
       await expect(table).toBeVisible();
       const link = table.locator(`a[href="/prs/${ORG}/${REPO}/4"]`).first();
       await expect(link).toBeVisible();

@@ -67,7 +67,7 @@ describe("S-259-11d Overview recent activity words", () => {
     // The outcome words don't depend on decision.opened; only the name and link do.
     expect(rows.map((row) => row.text)).toEqual([
       "storefront #3 was released",
-      "A pull request passed its checks",
+      "A pull request passed",
       "A pull request is waiting for a release",
       "storefront #3 was held",
     ]);
@@ -94,7 +94,7 @@ describe("S-259-11d Overview recent activity words", () => {
       CONTEXT,
     );
     expect(named.map((row) => row.text)).toEqual([
-      "storefront #4 passed its checks",
+      "storefront #4 passed",
       "A pull request is waiting for a release",
     ]);
 

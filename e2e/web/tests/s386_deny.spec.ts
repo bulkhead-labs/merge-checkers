@@ -76,6 +76,13 @@ test("S-386-11 a denied pull request stays blocked until a release overrules it"
         conclusion: "failure",
       });
       assertMergeRefused(await mergePR({ pr: first.pr, author: "alice" }), first.pr);
+      await page.goto(appOrigin() + "/prs", { waitUntil: "domcontentloaded" });
+      const decided = page.getByTestId("prs-decided");
+      await expect(decided).toContainText(`#${first.pr}`, { timeout: 15_000 });
+      await expect(decided).toContainText("Denied");
+      await expect(decided).toContainText(`Denied by alice: “${REASON}”`);
+      await page.goto(appOrigin() + path, { waitUntil: "domcontentloaded" });
+      await expect(page.getByTestId("pr-detail")).toContainText(first.decision_id);
     });
 
     const second = await pushPR({

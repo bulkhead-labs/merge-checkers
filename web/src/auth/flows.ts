@@ -697,7 +697,7 @@ export interface HoldsPageResult {
   nextCursor: string | null;
 }
 
-/** Loads one page of pull requests that need a release, newest first. */
+/** Loads one page of pull requests that need a decision, newest first. */
 export async function loadHoldsPage(
   client: ApiClient,
   cursor?: string,
@@ -716,7 +716,7 @@ export async function loadHoldsPage(
     const page = await client.get("/prs", { query });
     return { items: page.items, nextCursor: page.next_cursor ?? null };
   } catch (error) {
-    throw toFlowError(error, "Could not load pull requests that need a release.");
+    throw toFlowError(error, "Could not load pull requests that need a decision.");
   }
 }
 

@@ -431,13 +431,11 @@ func (s *Service) loadReleaseRequestViewTx(ctx context.Context, tx pgx.Tx, org, 
 	if err != nil {
 		return apigen.ReleaseRequest{}, err
 	}
-	var passSeq int64
-	if len(denies) > 0 {
-		// A release that a recorded pass counted keeps counting, as it does for
-		// decision.combine, also after its key is revoked.
-		if passSeq, err = facts.RecordedPassSeq(ctx, tx, org, action.Decision); err != nil {
-			return apigen.ReleaseRequest{}, fmt.Errorf("api: load recorded pass: %w", err)
-		}
+	// A release that a recorded pass counted keeps counting, also after its key is
+	// revoked. A key revoked before the pass, or without one, still fails.
+	passSeq, err := facts.RecordedPassSeq(ctx, tx, org, action.Decision)
+	if err != nil {
+		return apigen.ReleaseRequest{}, fmt.Errorf("api: load recorded pass: %w", err)
 	}
 
 	if superseded {

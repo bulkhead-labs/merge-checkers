@@ -22,6 +22,7 @@ import {
   loadProposal,
   runDoctorFlow,
 } from "../auth/flows";
+import { classifyRow } from "./prlist";
 import { initialPageQuery, normalizeHead } from "../screens/Audit";
 import { firstGatedRepo } from "../setup/steps";
 import {
@@ -116,6 +117,7 @@ const LIVE_EVENT_TYPES = [
   "deny.recorded",
   "policy.version",
   "pr.input",
+  "pr.snapshot",
   "run.recorded",
   "proposal.*",
   "person.*",
@@ -422,7 +424,9 @@ export function useOverview({
       changes: ProposalPage | undefined,
     ): Promise<void> => {
       const seq = ++seqRef.current.hints;
-      const heldRows = (held?.items ?? []).slice(0, 5);
+      const heldRows = (held?.items ?? [])
+        .filter((item) => classifyRow(item).part === "needs")
+        .slice(0, 5);
       const wantExplains = heldRows
         .map((item) => ({
           item,

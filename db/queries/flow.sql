@@ -57,6 +57,15 @@ SELECT DISTINCT org_id FROM public.policy_versions ORDER BY org_id;
 -- A decision's effective order is the later of its opened_seq and the newest
 -- policy.version seq for its policy hash, so reinstalling a historical policy
 -- hash (A -> B -> A) makes the existing decision under A the latest one again.
+-- A PR can also go back to a commit it had before: decision.open starts nothing
+-- then, so that commit's own decision is the current one although another was
+-- opened later. moved holds the few PRs with a snapshot newer than the one their
+-- latest decision was opened from, and returned picks their decision for that
+-- snapshot's commit and base, if there is one. It only searches the
+-- snapshot's bytes (a string inside canonical JSON can't hold an unescaped quote), so
+-- a damaged body can't make the query fail; the caller compares the row with the
+-- verified snapshot.
+-- Cursors stay correct because every PR still has one row, keyed by its opened_seq.
 -- needs_release keeps recorded decisions whose passes is not true: held, pending
 -- and denied ones, whose outcome may be approved. A missing event counts as not
 -- passing, so the caller still sees the row and rejects it.
@@ -75,10 +84,47 @@ WITH latest AS (
         ), d.opened_seq)) DESC,
         d.opened_seq DESC,
         d.decision_id DESC
+), moved AS (
+    SELECT l.repo, l.pr, s.body
+    FROM latest l
+    CROSS JOIN LATERAL (
+        SELECT e.seq, e.body FROM public.events e
+        WHERE e.org_id = l.org_id AND e.type = 'pr.snapshot'
+          AND e.subject = l.repo || '#' || l.pr::text
+        ORDER BY e.seq DESC
+        LIMIT 1
+    ) s
+    WHERE s.seq > l.snapshot_seq
+), returned AS (
+    SELECT DISTINCT ON (d.repo, d.pr)
+        d.org_id, d.decision_id, d.repo, d.pr, d.head_sha, d.base_sha, d.policy_hash,
+        d.class, d.snapshot_seq, d.input_hash, d.opened_seq, d.outcome, d.complete,
+        d.valid, d.recorded_seq, d.base_ref
+    FROM moved m
+    JOIN public.decisions d ON d.org_id = $1 AND d.repo = m.repo AND d.pr = m.pr
+    WHERE position(convert_to('"head":"' || d.head_sha || '"', 'UTF8') IN m.body) > 0
+      AND position(convert_to('"base":"' || d.base_sha || '"', 'UTF8') IN m.body) > 0
+      AND CASE d.base_ref
+            WHEN '' THEN position('"base_ref":'::bytea IN m.body) = 0
+            ELSE position(convert_to('"base_ref":' || to_json(d.base_ref)::text, 'UTF8') IN m.body) > 0
+          END
+    ORDER BY d.repo, d.pr,
+        GREATEST(d.opened_seq, COALESCE((
+            SELECT max(pe.seq) FROM public.events pe
+            WHERE pe.org_id = d.org_id AND pe.type = 'policy.version'
+              AND pe.subject = d.policy_hash
+        ), d.opened_seq)) DESC,
+        d.opened_seq DESC,
+        d.decision_id DESC
+), shown AS (
+    SELECT * FROM returned
+    UNION ALL
+    SELECT * FROM latest l
+    WHERE NOT EXISTS (SELECT 1 FROM returned r WHERE r.repo = l.repo AND r.pr = l.pr)
 )
 SELECT org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
        class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq, base_ref
-FROM latest
+FROM shown
 WHERE ($2::bigint = 0 OR opened_seq < $2::bigint)
   AND ($3::text = '' OR lower(repo) = lower($3::text))
   AND CASE $4::text
@@ -86,7 +132,7 @@ WHERE ($2::bigint = 0 OR opened_seq < $2::bigint)
         WHEN 'needs_release' THEN outcome IS NOT NULL AND NOT COALESCE((
             SELECT convert_from(e.body, 'UTF8')::jsonb -> 'payload' ->> 'passes' = 'true'
             FROM public.events e
-            WHERE e.org_id = latest.org_id AND e.seq = latest.recorded_seq
+            WHERE e.org_id = shown.org_id AND e.seq = shown.recorded_seq
         ), false)
         ELSE COALESCE(outcome, 'deciding') = $4::text
       END

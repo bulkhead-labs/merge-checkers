@@ -229,7 +229,11 @@ func TestS_256_1_ListTitleAndPasses(t *testing.T) {
 	e := newS256Env(t, s256Opts{})
 	e.seed(1, decisionSeed{Title: "Old title", Head: strings.Repeat("1", 40)})
 	e.seed(1, decisionSeed{Title: "New title", Head: strings.Repeat("2", 40)})
-	e.seed(2, decisionSeed{Title: "Released one", Released: true})
+	releasedID := e.seed(2, decisionSeed{Title: "Released one", InitiatorsComplete: true})
+	if _, err := e.approve(e.aliceP, e.alice, e.request(releasedID)); err != nil {
+		t.Fatal(err)
+	}
+	e.combine(releasedID)
 	e.seed(3, decisionSeed{Title: "Approved one", Outcome: engine.OutcomeApproved, VerdictKind: engine.VerdictPass})
 	e.seed(4, decisionSeed{Title: "Deciding one", SkipVerdict: true, SkipRecorded: true})
 	e.seed(5, decisionSeed{Title: "Has no input"})

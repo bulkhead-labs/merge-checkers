@@ -263,6 +263,16 @@ export class FakeGate {
     return this.pending.filter((request) => request.path === path && request.method === method);
   }
 
+  /** Tells the page's open feed that it connected, as a fresh stream does. */
+  async feedOpen(): Promise<void> {
+    await act(async () => {
+      for (const source of PageEventSource.open) {
+        source.emit("open", {});
+      }
+      await flush();
+    });
+  }
+
   /** Ends the page's feed with a server error code, as an unhealthy chain does. */
   async feedError(code: string): Promise<void> {
     await act(async () => {

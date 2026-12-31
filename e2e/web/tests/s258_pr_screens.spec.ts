@@ -140,17 +140,15 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
     });
 
     await test.step("S-258-2 a new PR appears live and the page is not reloaded", async () => {
-      await page.goto(appOrigin() + "/holds", { waitUntil: "domcontentloaded" });
-      const holds = page.getByTestId("holds-table");
+      await page.goto(appOrigin() + "/prs", { waitUntil: "domcontentloaded" });
+      const holds = page.getByTestId("prs-needs");
       await expect(holds).toContainText("#1", { timeout: 15_000 });
       await expect(holds).toContainText("Workflow edit one");
-      await expect(holds).toContainText("held");
-      await expect(holds).toContainText("Rule ci-workflow-edits objected.");
+      await expect(holds).toContainText("Held");
+      await expect(holds).toContainText("Rule ci-workflow-edits found a problem.");
       await expect(
-        page.locator('[data-testid="holds-table"] a[aria-label="Review and release app #1"]'),
+        page.locator('[data-testid="prs-needs"] a[aria-label="Review app #1"]'),
       ).toBeVisible();
-      await expect(page.getByTestId("pr-tabs")).toContainText("Needs release");
-      await expect(page.getByTestId("pr-tabs")).toContainText("All");
 
       // A new PR appears without a reload: set a window marker first.
       await page.evaluate(() => {
@@ -277,18 +275,18 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
         conclusion: "success",
       });
 
-      // Released PR left Needs release and shows Released in All.
+      // Released PR left Needs a decision and shows Released by alice under Decided.
       await page.goto(appOrigin() + "/holds", { waitUntil: "domcontentloaded" });
-      await expect(page.getByTestId("holds")).toBeVisible({ timeout: 15_000 });
-      await expect(page.getByTestId("holds-table")).toContainText("#2", { timeout: 15_000 });
-      await expect(page.getByTestId("holds-table")).not.toContainText("#1");
-      await page.goto(appOrigin() + "/prs", { waitUntil: "domcontentloaded" });
-      const prs = page.getByTestId("prs-table");
-      await expect(prs).toContainText("#1", { timeout: 15_000 });
-      await expect(prs).toContainText("released");
-      await expect(prs).toContainText("Released with a key.");
+      await expect(page.getByTestId("prs")).toBeVisible({ timeout: 15_000 });
+      expect(new URL(page.url()).pathname).toBe("/prs");
+      await expect(page.getByTestId("prs-needs")).toContainText("#2", { timeout: 15_000 });
+      await expect(page.getByTestId("prs-needs")).not.toContainText("#1");
+      const decided = page.getByTestId("prs-decided");
+      await expect(decided).toContainText("#1", { timeout: 15_000 });
+      await expect(decided).toContainText("Released");
+      await expect(decided).toContainText("Released by alice.");
       await expect(
-        page.locator('[data-testid="prs-table"] a[aria-label="Review and release app #1"]'),
+        page.locator('[data-testid="prs-decided"] a[aria-label="Review app #1"]'),
       ).toHaveCount(0);
       expect(releasePath).toMatch(/^\/release-requests\/rrq_[0-9a-f]{32}$/);
     });
@@ -470,11 +468,11 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
 
     await test.step("S-258-8 narrow layout releases a held PR", async () => {
       await page.setViewportSize({ width: 390, height: 844 });
-      await page.goto(appOrigin() + "/holds", { waitUntil: "domcontentloaded" });
-      await expect(page.getByTestId("holds")).toBeVisible({ timeout: 15_000 });
+      await page.goto(appOrigin() + "/prs", { waitUntil: "domcontentloaded" });
+      await expect(page.getByTestId("prs")).toBeVisible({ timeout: 15_000 });
       await expectScreenFits(page, {
-        screen: "holds",
-        loaded: page.getByTestId("holds-table"),
+        screen: "pull requests",
+        loaded: page.getByTestId("prs"),
       });
       await expectNavInView(page);
 
@@ -513,7 +511,7 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
     await test.step("S-258-8 no sideways overflow on lists, proposal, Rules, Edit rules and Status", async () => {
       await page.setViewportSize({ width: 390, height: 844 });
       for (const [path, ready] of [
-        ["/prs", '[data-testid="prs-table"]'],
+        ["/prs", '[data-testid="prs"]'],
         ["/prs/local/app/2", '[data-testid="pr-summary"]'],
         ["/policy", '[data-testid="policy-release"]'],
         ["/policy", '[data-testid="policy-proposals-table"]'],

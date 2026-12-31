@@ -328,8 +328,8 @@ test("S-52-1 Playwright harness loads the real stack UI with security headers", 
     expect(headingFaces.sectionFamily).toContain("Atkinson Hyperlegible");
 
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto(new URL("/holds", parsed).toString(), { waitUntil: "domcontentloaded" });
-    await expect(page.getByTestId("holds-table")).toBeVisible({ timeout: 15_000 });
+    await page.goto(new URL("/prs", parsed).toString(), { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("prs-needs")).toBeVisible({ timeout: 15_000 });
     expect(
       await page.locator(".app-rail").evaluate((el) => Math.round(el.getBoundingClientRect().width)),
     ).toBe(208);
@@ -339,8 +339,8 @@ test("S-52-1 Playwright harness loads the real stack UI with security headers", 
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await page.evaluate(() => window.innerWidth)).toBe(390);
     await expectScreenFits(page, {
-      screen: "holds",
-      loaded: page.getByTestId("holds-table"),
+      screen: "pull requests",
+      loaded: page.getByTestId("prs"),
     });
 
     // S-363-1: the menu's names, and My keys in plain view at 390 px.

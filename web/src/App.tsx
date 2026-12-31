@@ -17,13 +17,15 @@ import {
   isProtectedRoute,
   parseRoute,
   replacePath,
+  replaceUrlSilently,
   safeInternalPath,
   type AppRoute,
 } from "./routes";
 import { AuditPage } from "./screens/Audit";
 import { CreateOrganizationPage } from "./screens/CreateOrganization";
 import { EnrollPage } from "./screens/Enroll";
-import { HoldsPage, prDetailPath } from "./screens/Holds";
+import { PullRequestsPage } from "./screens/PullRequests";
+import { prDetailPath } from "./lib/prpaths";
 import { KeysPage } from "./screens/Keys";
 import { PeoplePage } from "./screens/People";
 import { PolicyPage } from "./screens/Policy";
@@ -31,7 +33,6 @@ import { PolicyEditPage } from "./screens/PolicyEdit";
 import { OverviewPage } from "./screens/Overview";
 import { PosturePage } from "./screens/Posture";
 import { PRDetailPage } from "./screens/PRDetail";
-import { PRsPage } from "./screens/PRs";
 import { ProposalPage } from "./screens/Proposal";
 import { ReleaseRequestPage } from "./screens/ReleaseRequest";
 import { SetupPage } from "./screens/Setup";
@@ -349,10 +350,7 @@ function routeContent(ctx: RouteContext) {
       );
     }
     if (route.kind === "prs") {
-      return <PRsPage client={client} onUnauthorized={onUnauthorized} />;
-    }
-    if (route.kind === "holds") {
-      return <HoldsPage client={client} onUnauthorized={onUnauthorized} />;
+      return <PullRequestsPage client={client} onUnauthorized={onUnauthorized} />;
     }
     if (route.kind === "policy") {
       return <PolicyPage client={client} onUnauthorized={onUnauthorized} />;
@@ -467,10 +465,19 @@ export default function App(props: AppProps) {
     storage: props.storage,
     initialSession: props.initialSession,
   });
-  const route = parseRoute(pathname);
+  // /holds is the old list address; it opens /prs and its URL is replaced.
+  const canonicalPath = pathname === "/holds" ? "/prs" : pathname;
+  const route = parseRoute(canonicalPath);
   const routeKind = route.kind;
   const protectedRoute = isProtectedRoute(route);
   const storage = props.storage === undefined ? defaultStorage() : props.storage;
+
+  useEffect(() => {
+    if (pathname === "/holds") {
+      replaceUrlSilently("/prs");
+      setPathname("/prs");
+    }
+  }, [pathname]);
 
   // Finishing a setup code clears it from storage, so remember that this
   // callback started with one; otherwise the next render would swap in Enroll.
@@ -490,10 +497,11 @@ export default function App(props: AppProps) {
       if (shellLocked(inviteBusyRef.current)) {
         return;
       }
-      const target = safeInternalPath(to);
-      if (!target) {
+      const raw = safeInternalPath(to);
+      if (!raw) {
         return;
       }
+      const target = raw === "/holds" ? "/prs" : raw;
       if (props.initialPath === undefined && typeof window !== "undefined") {
         // history push + popstate so the app stays in sync with back/forward.
         window.history.pushState({}, "", target);
@@ -709,7 +717,7 @@ export default function App(props: AppProps) {
       onSignOut={session ? () => void onSignOut() : undefined}
       signOutBusy={signOutBusy}
       navigationLocked={inviteBusy}
-      currentPath={pathname}
+      currentPath={canonicalPath}
       variant={plainShell ? "plain" : "full"}
     >
       <ProblemBanner message={signOutError} />
