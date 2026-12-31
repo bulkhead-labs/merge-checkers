@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { TEST_IDS } from "./testids";
 import { byTestId, miniDocument, type MiniElement } from "./testing/miniDom";
 import { SENTENCES, type Context } from "./testing/releaseLines";
-import { runWalk, SEEDS, type Coverage, type ReleaseWalk, type WalkOptions } from "./testing/releaseWalk";
+import { extraSeeds, runWalk, SEEDS, type Coverage, type ReleaseWalk, type WalkOptions } from "./testing/releaseWalk";
 
 const coverage: Coverage = { sentences: new Set(), steps: new Set() };
 const nowhere = (): Coverage => ({ sentences: new Set(), steps: new Set() });
@@ -54,7 +54,7 @@ const SIGNED_THEN_UNKNOWN = [
 ];
 
 describe("random steps on the pull request page and the key confirmation", () => {
-  it.each(SEEDS)("S-419-5 says nothing that its row calls false: seed %i", async (seed) => {
+  it.each([...SEEDS, ...extraSeeds()])("S-419-5 says nothing that its row calls false: seed %i", async (seed) => {
     const { problem } = await runWalk(seed, coverage);
     if (problem) {
       throw new Error(problem);
@@ -671,6 +671,92 @@ describe("random steps on the pull request page and the key confirmation", () =>
     const inspect = (walk: ReleaseWalk) => void (screen = JSON.parse(walk.screens.at(-1)!));
     expect((await runWalk(1, coverage, { signersNeeded: 2, deniesNeeded: 1, ...options, inspect })).problem).toBeNull();
     expect(screen[place] ?? "").not.toContain(said);
+  });
+
+  /** The gate goes back to an old state, or an old answer comes in late (the review of #442). */
+  const REPLACED = [...DIALOG, "push", "getPR 2: now", "explainHold 2: now", "getPRContent 2: now", "getReleaseRequest 1: now"];
+  const BACK = ["the change is taken back", "getPR 3: now", "explainHold 3: now", "getPRContent 3: now", "getReleaseRequest 2: now"];
+  const LATE_START = [...LOADED, "start", "start: handled, answer late"];
+  const DENIED_MEANWHILE = [
+    ...LATE_START,
+    "someone denies it",
+    "getPR 2: now",
+    "explainHold 2: now",
+    "the reader signs in another tab",
+    "getPR 3: now",
+    "explainHold 3: now",
+    "start: the late answer",
+  ];
+  const EXPIRED_MEANWHILE = [
+    ...LATE_START,
+    "the request expires",
+    "the reader signs in another tab",
+    "getPR 2: now",
+    "explainHold 2: now",
+    "start: the late answer",
+  ];
+  const OVERRULED = [
+    ...DIALOG,
+    "someone else signs, no event",
+    "someone denies it, no event",
+    "someone else signs",
+    "getPR 2: now",
+    "explainHold 2: now",
+    "getReleaseRequest 1: now",
+    "an event",
+    "getReleaseRequest 2: now",
+  ];
+  const REFUSED_MEANWHILE = [
+    ...DIALOG,
+    "sign",
+    "touch the key",
+    "push, no event",
+    "signature: answered",
+    "the change is taken back, no event",
+    "getReleaseRequest 1: now",
+  ];
+  it.each<[string, Context["place"], string, WalkOptions & { script: string[] }]>([
+    ["a request is open again", "dialog", "Release with your key", { script: [...REPLACED, ...BACK] }],
+    [
+      "a request is open again, after a new start",
+      "dialog",
+      "Release with your key",
+      { script: [...REPLACED, "close", "the change is taken back", "getPR 4: now", "explainHold 4: now", "getPRContent 4: now", "start", "start: answered"] },
+    ],
+    [
+      "a request is open again, after a Refresh",
+      "dialog",
+      "Release with your key",
+      { script: [...REPLACED, ...BACK.slice(0, 1), "close", "Refresh", "getPR 5: now", "explainHold 5: now", "getPRContent 5: now", "start", "start: answered"] },
+    ],
+    [
+      "only explainHold says that the request is open again",
+      "dialog",
+      "We can't tell whether this request can still be signed. Close this and start again.",
+      { script: [...REPLACED, ...BACK.slice(0, -1), "getReleaseRequest 2: 500"] },
+    ],
+    ["the gate refused a signature only while it was superseded", "dialog", "Release with your key", { script: REFUSED_MEANWHILE }],
+    ["a late start answer misses a deny", "panel", "You've signed. Waiting for someone else.", { script: DENIED_MEANWHILE }],
+    [
+      "a late start answer is about a request that ran out",
+      "dialog",
+      "We can't tell whether this request can still be signed. Close this and start again.",
+      { script: EXPIRED_MEANWHILE },
+    ],
+    ["the same, on the panel", "panel", "Couldn't check who can release it. Use Refresh.", { script: EXPIRED_MEANWHILE }],
+    ["the page is read again after that", "panel", "You've signed. Waiting for someone else.", { script: [...EXPIRED_MEANWHILE, "getPR 3: now", "explainHold 3: now"] }],
+    [
+      "only the request shows the release that overruled the deny",
+      "panel",
+      "Released for this commit, overruling a deny.",
+      { signersNeeded: 1, script: ["someone denies it, no event", ...DIALOG, "someone else signs", "getReleaseRequest 1: now"] },
+    ],
+    ["an old request is read after the release that overruled the deny", "panel", "Released for this commit, overruling a deny.", { signersNeeded: 1, script: OVERRULED }],
+  ])("when %s, the %s says %s", async (_, place, said, options) => {
+    let screen: Record<string, string | null> = {};
+    const inspect = (walk: ReleaseWalk) => void (screen = JSON.parse(walk.screens.at(-1)!));
+    expect((await runWalk(1, coverage, { signersNeeded: 2, deniesNeeded: 1, ...options, inspect })).problem).toBeNull();
+    expect(screen[place]).toContain(said);
   });
 
   /** What the page says instead. Few random walks get to these. */

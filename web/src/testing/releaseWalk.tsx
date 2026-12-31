@@ -44,6 +44,13 @@ export const STEPS = 40;
  */
 export const SEEDS = [...Array.from({ length: 250 }, (_, index) => index + 1), 355, 556, 568];
 
+/** More seeds to walk by hand, never fewer: `MC_WALK_SEEDS=1000-3999 npx vitest run src/s419_random_steps.test.tsx`. */
+export function extraSeeds(): number[] {
+  const { process } = globalThis as { process?: { env: Record<string, string | undefined> } };
+  const [from = 1, to = 0] = (process?.env.MC_WALK_SEEDS ?? "").split("-").filter(Boolean).map(Number);
+  return Array.from({ length: Math.max(0, to - from + 1) }, (_, index) => from + index).filter((seed) => !SEEDS.includes(seed));
+}
+
 /** mulberry32: the same seed gives the same numbers on every machine. */
 export function randomNumbers(seed: number): () => number {
   let state = seed >>> 0;
@@ -138,6 +145,8 @@ export class ReleaseWalk {
   private starting: PendingRequest | null = null;
   /** What the gate did with a request whose answer is still on its way. */
   private readonly done = new Map<PendingRequest, (() => Promise<void>) & { fact?: ReleaseRequest }>();
+  /** When the page sent each POST. */
+  private readonly sent = new Map<PendingRequest, number>();
   /** Signatures whose answer was lost before the gate got them. */
   private readonly underway: string[] = [];
 
@@ -386,13 +395,14 @@ export class ReleaseWalk {
   private handleStart(request: PendingRequest): () => Promise<void> {
     const made = this.truth.create((request.body as { decision_id: string }).decision_id);
     const asOf = this.truth.time;
+    const asked = this.sent.get(request)!;
     const value = made ? structuredClone(this.truth.view(made)) : null;
     return async () => {
       if (!value) {
         this.refused = true;
         // A Refresh since the start makes the page drop the answer.
         if (request === this.starting) {
-          this.refusals.push({ kind: "refusal", n: this.started!, request: null, code: "invalid_state", ...this.when(asOf, asOf) });
+          this.refusals.push({ kind: "refusal", n: this.started!, request: null, code: "invalid_state", ...this.when(asOf, asked) });
         }
         return request.problem(409, "invalid_state");
       }
@@ -403,7 +413,7 @@ export class ReleaseWalk {
         this.dialog = { serial: this.dialogs, id: value.release_request_id, openedOn: this.page! };
         this.attempt = null;
         this.started = null;
-        this.facts.push(requestFact(value, this.when(asOf, asOf)));
+        this.facts.push(requestFact(value, this.when(asOf, asked)));
         this.note("request", this.last.request === "chain_invalid" ? "partial" : "ok");
       }
     };
@@ -413,14 +423,15 @@ export class ReleaseWalk {
     const wanted = this.truth.request(request.path.split("/")[2]!);
     const refused = this.truth.sign(wanted, PERSON_ID);
     const asOf = this.truth.time;
+    const asked = this.sent.get(request)!;
     const value = refused ? null : structuredClone(this.truth.view(wanted));
     return async () => {
       if (value) {
-        this.facts.push(requestFact(value, this.when(asOf, asOf), true));
+        this.facts.push(requestFact(value, this.when(asOf, asked), true));
         await request.json(value);
       } else {
         this.fail(false);
-        this.refusals.push({ kind: "refusal", n: wanted.n, request: wanted.id, code: refused!, ...this.when(asOf, asOf) });
+        this.refusals.push({ kind: "refusal", n: wanted.n, request: wanted.id, code: refused!, ...this.when(asOf, asked) });
         await request.problem(409, refused!);
       }
     };
@@ -571,6 +582,9 @@ export class ReleaseWalk {
     if (!truth.moved) {
       add("push", 0.5, () => void (truth.moved = true), "pr.snapshot");
     }
+    if (truth.moved) {
+      add("the change is taken back", 0.7, () => void (truth.moved = false), "policy.version");
+    }
     if (truth.moved || !truth.decided) {
       add("checks held it", 2, () => truth.decide("held"), "decision.recorded");
       add("checks passed it", 0.3, () => truth.decide("passed"), "decision.recorded");
@@ -640,6 +654,11 @@ export class ReleaseWalk {
     this.truth.time += 1;
     this.refused = false;
     await run();
+    for (const request of this.gate.pending) {
+      if (request.method === "POST" && !this.sent.has(request)) {
+        this.sent.set(request, this.truth.time);
+      }
+    }
     await this.notice();
   }
 
@@ -709,9 +728,20 @@ export class ReleaseWalk {
     }
     const panel = this.panel ? visibleText(this.panel) : "";
     const truth = this.truth.panelAfterRefresh();
-    return panel === truth
-      ? null
-      : this.failure(`after a Refresh in which every read worked, the release panel says:\n${panel}\nbut the truth is:\n${truth}`);
+    if (panel !== truth) {
+      return this.failure(`after a Refresh in which every read worked, the release panel says:\n${panel}\nbut the truth is:\n${truth}`);
+    }
+    return this.truth.viewer() === "can_sign" ? this.offered() : null;
+  }
+
+  /** The gate would take the reader's signature now, so the page has to offer the key. */
+  private async offered(): Promise<string | null> {
+    const problem = (await this.step("start")) ?? (await this.step("start: answered"));
+    return problem || this.keyButton() === "Release with your key"
+      ? problem
+      : this.failure(
+          `the gate would take the reader's signature, but the key confirmation says:\n${visibleText(this.confirmation!)}`,
+        );
   }
 
   private failure(what: string): string {

@@ -123,14 +123,40 @@ function releasedFact(c: Context): Fact | null {
   return undone ? null : released;
 }
 
-/** The answers that say there is something newer than this decision. */
-const movedFacts = (c: Context): Fact[] =>
-  c.facts.filter(
+const saysMoved = (c: Context, fact: Fact): boolean =>
+  fact.kind !== "request" &&
+  (fact.n > about(c) || (fact.n === about(c) && (fact.kind === "pr" ? !fact.current : fact.stale)));
+/** An answer that says that this decision is the current one. */
+const saysCurrent = (c: Context, fact: Fact): boolean =>
+  fact.n === about(c) &&
+  (fact.kind === "pr" ? fact.current : fact.kind === "hint" ? fact.allowed : fact.status === "open" || fact.status === "released");
+/**
+ * An answer that says there is something newer than this decision, unless a newer answer says
+ * that the change was taken back. A newer decision stays newer here.
+ */
+const movedFact = (c: Context): Fact | null =>
+  c.facts.find(
     (fact) =>
-      fact.kind !== "request" &&
-      (fact.n > about(c) || (fact.n === about(c) && (fact.kind === "pr" ? !fact.current : fact.stale))),
-  );
-const movedFact = (c: Context): Fact | null => movedFacts(c)[0] ?? null;
+      saysMoved(c, fact) &&
+      (fact.n > about(c) || !c.facts.some((one) => saysCurrent(c, one) && one.asOf > fact.asOf)),
+  ) ?? null;
+/** An explainHold that says so, unless one that was asked for since says that a release can start. */
+const maybeStale = (c: Context): Fact | null =>
+  c.facts.find(
+    (fact) =>
+      fact.kind === "hint" &&
+      (fact.n > about(c) ||
+        (fact.n === about(c) &&
+          fact.stale &&
+          !c.facts.some((one) => one.kind === "hint" && one.n === fact.n && one.allowed && one.asked >= fact.read))),
+  ) ?? null;
+/**
+ * The same as movedFact, for a line that says that it changed. The page can't always tell
+ * which of two answers is newer, and then says that it changed. A getPR that says so counts
+ * until the next one: the rest of the page is from that read too.
+ */
+const maybeMoved = (c: Context): Fact | null =>
+  c.page.pr.n > about(c) || (c.page.pr.n === about(c) && !c.page.pr.current) ? c.page.pr : maybeStale(c);
 
 const signs = (fact: Fact): boolean =>
   fact.kind === "hint" ? fact.viewer === "already_signed" : fact.kind === "request" && fact.signers.includes(PERSON_ID);
@@ -143,8 +169,9 @@ const newDeny = (fact: Fact, than: Fact): boolean =>
   fact.kind !== "request" && knowsMore(fact, than);
 
 /**
- * True when getPR or explainHold, knowing this deny, says that the decision passes: a release
- * overrules it, or had counted before and this deny is too few to undo that.
+ * True when an answer that knows this deny says that a release counts: it overrules the deny,
+ * or had counted before and this deny is too few to undo that. A complete request knows the
+ * denies that it lists, and overrules them all.
  */
 const outlived = (c: Context, deny: Fact): boolean =>
   deny.kind !== "request" &&
@@ -152,7 +179,7 @@ const outlived = (c: Context, deny: Fact): boolean =>
   deny.n === about(c) &&
   known(c).some(
     (fact) =>
-      (fact.kind === "hint" ? fact.passes : fact.kind === "pr" && fact.released) &&
+      (fact.kind === "hint" ? fact.passes : fact.kind === "pr" ? fact.released : fact.complete) &&
       deny.denies.every((id) => fact.denies.includes(id)),
   );
 
@@ -259,8 +286,14 @@ function waitsForRelease(c: Context): Reason {
 }
 
 /** The gate's 409 to a signature on the request of the open confirmation. */
-const refusal = (c: Context): Refusal | undefined =>
-  c.refusals.find((one) => one.request === c.dialog!.request.id);
+const refusal = (c: Context): Refusal | undefined => c.refusals.find((one) => one.request === c.dialog!.request.id);
+/** The same, unless the request can be signed again by an answer from after it. */
+const standingRefusal = (c: Context): Refusal | undefined =>
+  c.refusals.find(
+    (one) =>
+      one.request === c.dialog!.request.id &&
+      !known(c).some((fact) => fact.asOf > one.asOf && requestOf(fact) === one.request && canSign(fact)),
+  );
 
 /** The key button of the confirmation. */
 function offersKey(c: Context): Reason {
@@ -269,7 +302,7 @@ function offersKey(c: Context): Reason {
   const waits = waitsForRelease(c);
   const signed = signedFact(c);
   const deny = known(c).find((fact) => newDeny(fact, request));
-  const refused = refusal(c);
+  const refused = standingRefusal(c);
   return (
     waits ??
     (pr.n !== request.n
@@ -354,9 +387,33 @@ function denied(c: Context): Reason {
   return deny ? told(deny, DENIED) : null;
 }
 
-/** What only an explainHold can say, and what the page has words for that come first. */
+/**
+ * Whether a request answer names another open request than this hint, and the two overlap: each
+ * was asked for before the other arrived. Then nothing tells the page which request is over.
+ */
+const unordered = (c: Context, hint: HintFact): boolean =>
+  known(c).some(
+    (fact) =>
+      fact.kind === "request" &&
+      fact.status === "open" &&
+      fact.id !== hint.request &&
+      fact.asked < hint.read &&
+      hint.asked < fact.read &&
+      fact.denies.length === hint.denies.length,
+  );
+
+/**
+ * What only an explainHold can say, and what the page has words for that come first. A later
+ * answer that a release counts takes back that this decision can't have one.
+ */
 function movedAway(c: Context): Reason {
-  const over = c.facts.find((fact) => fact.kind === "hint" && (fact.n > about(c) || (fact.n === about(c) && fact.stale)));
+  const over = c.facts.find(
+    (fact) =>
+      fact.kind === "hint" &&
+      (fact.n > about(c) ||
+        (fact.n === about(c) && fact.stale &&
+          !known(c).some((one) => one.asOf > fact.asOf && (saysCurrent(c, one) || (one.kind !== "request" && one.released))))),
+  );
   return over ? told(over, MOVED) : null;
 }
 
@@ -396,6 +453,10 @@ const lists = (c: Context) => c.dialog!.request.denies.length;
 function signedHere(c: Context): Fact | null {
   const { request } = c.dialog!;
   const signed = signs(request) ? request : signedFact(c);
+  // The signature on another request isn't on this one.
+  if (signed && requestOf(signed) !== request.id) {
+    return null;
+  }
   return signed && !(signed !== request && (ended(request) || newDeny(signed, request))) ? signed : null;
 }
 /** Whether more people must sign after the reader; null when they signed another request instead. */
@@ -458,7 +519,7 @@ export const SENTENCES: Sentence[] = [
       const hint = hintNow(c);
       // Nothing says who can sign now after a failed attempt, or once the request that the
       // reader had signed is over.
-      const old = hint && (signs(hint) ? !signedFact(c) : hint.viewer === "can_sign" && hint.read <= c.doubt);
+      const old = hint && (signs(hint) ? !signedFact(c) || unordered(c, hint) : hint.viewer === "can_sign" && hint.read <= c.doubt);
       return waitsForRelease(c) ?? (hint && !old ? told(hint, "explainHold answered") : null);
     },
   },
@@ -481,7 +542,7 @@ export const SENTENCES: Sentence[] = [
     text: "There's a newer commit, base or policy, or the gate is checking this one again. Wait for the new result.",
     in: "panel",
     // Once it needs a release and can't have one, only a new decision changes that.
-    falseWhen: (c) => checksFinished(c, c.page.pr.n + 1) ?? unless(movedAway(c), NEVER),
+    falseWhen: (c) => checksFinished(c, c.page.pr.n + 1) ?? unless(maybeStale(c), NEVER),
   },
   {
     text: "The checks have finished. Use Refresh to see the result.",
@@ -598,7 +659,7 @@ export const SENTENCES: Sentence[] = [
   {
     text: "This decision is no longer releasable; the state was refreshed.",
     in: "panel",
-    falseWhen: (c) => refusedStart(c) ?? unless(waitsForRelease(c), RELEASABLE),
+    falseWhen: (c) => refusedStart(c) ?? unless(waitsForRelease(c) ?? maybeMoved(c), RELEASABLE),
   },
   {
     text: "The release couldn't start. Read what changed, then try again.",
@@ -708,7 +769,7 @@ export const SENTENCES: Sentence[] = [
     in: "both",
     falseWhen: (c) =>
       unless(
-        movedFact(c) ||
+        maybeMoved(c) ||
           known(c).some((fact) => fact.kind === "request" && fact.status === "superseded") ||
           (c.dialog && c.page.pr.n !== blocked(c).n),
         NEVER,
@@ -731,7 +792,12 @@ export const SENTENCES: Sentence[] = [
   {
     text: "The gate refused your signature, so this can't be signed any more.",
     in: "dialog",
-    falseWhen: (c) => unless(refusal(c), NEVER),
+    falseWhen: (c) => {
+      const refused = refusal(c);
+      const again =
+        refused && known(c).find((fact) => fact.asked >= refused.read && requestOf(fact) === refused.request && canSign(fact));
+      return again ? told(again, AGAIN) : unless(refused, NEVER);
+    },
   },
   {
     text: "Someone denied this pull request, so this can't be signed any more.",
@@ -741,7 +807,7 @@ export const SENTENCES: Sentence[] = [
   {
     text: "This pull request changed, so this can't be signed any more.",
     in: "dialog",
-    falseWhen: (c) => unless(c.page.pr.n !== blocked(c).n || movedFact(c), NEVER),
+    falseWhen: (c) => unless(c.page.pr.n !== blocked(c).n || maybeMoved(c), NEVER),
   },
   {
     text: "This pull request changed or was denied, so this can't be signed any more.",
@@ -750,7 +816,27 @@ export const SENTENCES: Sentence[] = [
       const replaced = newest(known(c).filter((fact) => fact.kind === "request" && fact.status === "superseded"));
       const hint = hintNow(c);
       const over = replaced && c.place === "panel" && hint && (hint.asked >= replaced.read || newDeny(hint, replaced)) ? hint : null;
-      return over?.viewer ? told(over, "the reader can sign or has signed") : unless(replaced, NEVER);
+      // The gate can take that back, and then says that the same request is open.
+      const back =
+        replaced && known(c).find((fact) => fact.kind === "request" && fact.id === requestOf(replaced) && fact.status === "open" && fact.asked >= replaced.read);
+      return over?.viewer
+        ? told(over, "the reader can sign or has signed")
+        : back
+          ? told(back, "that request is open again")
+          : unless(replaced, NEVER);
+    },
+  },
+  {
+    text: "We can't tell whether this request can still be signed.",
+    in: "dialog",
+    // Another request may be newer, or a newer answer than the request's own says that it is open again.
+    falseWhen: (c) => {
+      const mine = blocked(c);
+      const others = known(c).filter((fact) => fact !== mine && requestOf(fact) !== null && (requestOf(fact) !== mine.id || mine.status === "superseded"));
+      return (
+        waitsForRelease(c) ??
+        (others.length === 0 ? NEVER : others.every((fact) => mine.status === "open" && mine.asked >= fact.read) ? told(mine, "it is open") : null)
+      );
     },
   },
   { text: "Use Refresh to see what changed.", in: "panel", stands: ADVICE },

@@ -4,9 +4,12 @@ import { overruledIds, type DenyState } from "./denywords";
 /**
  * Everything the pull request page has been told about the release, from any answer.
  * Two answers can disagree, and the page can't always tell which one is newer. So they
- * are ordered by what only ever grows: denies, signatures, ended requests, finished
- * checks. Otherwise an answer is newer only when it was asked for after the other one
- * had arrived. Where neither helps, the answer that offers less wins.
+ * are ordered by what only ever grows: denies, signatures, requests that ran out or were
+ * replaced by another one, finished checks. Everything else can be taken back: a policy,
+ * a base or a commit can change and change back, and a request that was "superseded" is
+ * then open again. There an answer is newer only when it was asked for after the other
+ * one had arrived. Where neither helps, the answer that offers less wins, until a later
+ * answer settles it.
  *
  * `learn` is the only way in. The release panel, the key confirmation, the sentence at
  * the top, the badge and the deny cards all read what it keeps, so they can't disagree.
@@ -19,12 +22,14 @@ export interface Known {
   readonly time: number;
   /** The pull request on screen. */
   readonly detail: PRDetail | null;
+  readonly detailAt: number;
   /** The latest explainHold of the page; null when that failed. */
   readonly hint: { readonly explain: ExplainHold; readonly at: number } | null;
   /** When an attempt last failed: an older hint no longer says that the reader can sign. */
   readonly doubt: number;
-  /** A decision that explainHold named and getPR doesn't have yet. */
+  /** The decision that explainHold named and that is newer than getPR's. */
   readonly newer: string | null;
+  readonly newerAt: number;
   readonly decisions: Readonly<Record<string, DecisionFacts>>;
   readonly requests: Readonly<Record<string, RequestFacts>>;
 }
@@ -43,13 +48,20 @@ interface DecisionFacts {
     /** A read of the page says so too, not only a request. */
     page: boolean;
     at: number;
+    /** When the newest answer that said that it counts was asked for. */
+    asked: number;
   } | null;
+  /** The newest answer that says that no release counts, and the denies it knew. `stops`: a deny stops it. */
+  readonly unreleased: { ids: readonly string[]; stops: boolean; at: number } | null;
   /**
-   * The newest answer that says that no release counts, and the denies it knew.
-   * `unnamed`: a deny that isn't among them undid the release. `stops`: a deny stops it.
+   * The denies that a request lists which enough people signed and which doesn't count: a
+   * deny that isn't among them undid it. That is final, for every release that overrules
+   * no more than these. It says nothing about one that overrules more.
    */
-  readonly unreleased: { ids: readonly string[]; unnamed: boolean; stops: boolean; at: number } | null;
+  readonly spent: { ids: readonly string[]; at: number } | null;
   readonly finished: boolean;
+  /** When the newest answer that shows that this is the current decision was asked for. */
+  readonly current: number | null;
   /** When explainHold said that it needs a release and can't have one now. */
   readonly noRelease: number | null;
   /** When the gate refused to start a release. */
@@ -60,14 +72,25 @@ interface RequestFacts {
   readonly decision: string;
   /** The denies that it names. */
   readonly lists: readonly string[];
+  /** When the gate made it; null while only explainHold has named it. */
+  readonly created: string | null;
   /** When the page first knew of it, and of the reader's signature on it. */
   readonly first: number;
   readonly signed: number | null;
   readonly complete: boolean;
-  /** It never comes back. "gone": only explainHold shows it, so the reason isn't known. */
-  readonly ended: "expired" | "superseded" | "gone" | null;
-  /** The gate refused the reader's signature with a 409. */
-  readonly refused: boolean;
+  /** Enough people signed it and it doesn't count, because of a deny. That is final. */
+  readonly spent: boolean;
+  /** It never comes back. "gone": another one replaced it, or the reason isn't known. */
+  readonly ended: "expired" | "gone" | null;
+  /**
+   * When an answer said "superseded". The gate works that out at each read, from the policy
+   * and the commit of that moment, so a later answer can say that it is open again.
+   */
+  readonly superseded: number | null;
+  /** When the gate refused the reader's signature with a 409, until it is open again. */
+  readonly refused: number | null;
+  /** When another request turned up and nothing told which is the newer one. A later answer does. */
+  readonly unsure: number | null;
 }
 
 export type Answer =
@@ -87,13 +110,26 @@ const NO_FACTS: DecisionFacts = {
   view: null,
   released: null,
   unreleased: null,
+  spent: null,
   finished: false,
+  current: null,
   noRelease: null,
   startRefused: null,
 };
 
 export function nothingKnown(personId: string): Known {
-  return { personId, time: 0, detail: null, hint: null, doubt: 0, newer: null, decisions: {}, requests: {} };
+  return {
+    personId,
+    time: 0,
+    detail: null,
+    detailAt: 0,
+    hint: null,
+    doubt: 0,
+    newer: null,
+    newerAt: 0,
+    decisions: {},
+    requests: {},
+  };
 }
 
 /** What a good Refresh starts from: only what belongs to a request stays. */
@@ -109,6 +145,8 @@ export function knownFrom(detail: PRDetail, explain: ExplainHold | null, personI
 const has = (ids: readonly string[], wanted: readonly string[]): boolean =>
   wanted.every((id) => ids.includes(id));
 const both = (a: readonly string[], b: readonly string[]): string[] => [...new Set([...a, ...b])];
+/** Whether an answer asked for then is newer than what was learned at `at`, if anything was. */
+const since = (asked: number, at: number | null | undefined): boolean => asked >= (at ?? 0);
 const idsOf = (items: readonly { deny_id: string }[]): string[] => items.map((item) => item.deny_id);
 
 // ---- Learning ----
@@ -132,7 +170,7 @@ export function learn(known: Known, answer: Answer, asked: number): Known {
     case "request":
       return learnRequest(next, answer.request, asked);
     case "signature refused":
-      return changeRequest(next, answer.request, { refused: true });
+      return changeRequest(next, answer.request, { refused: at });
     case "start refused":
       return changeDecision(next, answer.decision, (facts) => ({ ...facts, startRefused: at }));
     case "doubt":
@@ -144,18 +182,50 @@ function changeDecision(known: Known, id: string, change: (facts: DecisionFacts)
   return { ...known, decisions: { ...known.decisions, [id]: change(factsOf(known, id)) } };
 }
 
+const newRequest = (decision: string, lists: readonly string[], first: number): RequestFacts => ({
+  decision,
+  lists,
+  created: null,
+  first,
+  signed: null,
+  complete: false,
+  spent: false,
+  ended: null,
+  superseded: null,
+  refused: null,
+  unsure: null,
+});
+
 function changeRequest(known: Known, request: ReleaseRequest, change: Partial<RequestFacts>): Known {
-  const { release_request_id: id, action } = request;
-  const before: RequestFacts = known.requests[id] ?? {
-    decision: action.decision,
-    lists: overruledIds(action),
-    first: known.time,
-    signed: null,
-    complete: false,
-    ended: null,
-    refused: false,
+  const { release_request_id: id, action, created_at: created } = request;
+  const before = known.requests[id] ?? newRequest(action.decision, overruledIds(action), known.time);
+  return { ...known, requests: { ...known.requests, [id]: { ...before, created, ...change } } };
+}
+
+/** What an answer that says that a request is open takes back, when it was asked for since. */
+function openAgain(request: RequestFacts, asked: number, canSign: boolean): RequestFacts {
+  return {
+    ...request,
+    superseded: since(asked, request.superseded) ? null : request.superseded,
+    unsure: since(asked, request.unsure) ? null : request.unsure,
+    // It refused while the request was superseded, and takes the signature now.
+    refused: canSign && since(asked, request.refused) ? null : request.refused,
   };
-  return { ...known, requests: { ...known.requests, [id]: { ...before, ...change } } };
+}
+
+/**
+ * Orders two requests for one decision. The gate makes a new one only when the last one ran
+ * out or misses a deny, so the older one is over for good. True: `a` is the older one; null:
+ * nothing tells.
+ */
+function isOlder(a: RequestFacts, b: RequestFacts): boolean | null {
+  // Each lists every deny that there was when it was made.
+  const [more, less] = [has(b.lists, a.lists), has(a.lists, b.lists)];
+  if (more !== less) {
+    return more;
+  }
+  const [one, other] = [Date.parse(a.created ?? ""), Date.parse(b.created ?? "")];
+  return one < other ? true : one > other ? false : null;
 }
 
 function withDenies(facts: DecisionFacts, items: readonly DenyItem[]): DecisionFacts {
@@ -182,7 +252,7 @@ function learnDenies(facts: DecisionFacts, view: DenyView, asked: number, at: nu
     ...withDenies(facts, view.items),
     view: newer ? { state: view.state, needed: view.needed, ids, at } : old,
   };
-  return view.state === "stops" ? notReleased(next, { ids, unnamed: false, stops: true }, asked, at) : next;
+  return view.state === "stops" ? notReleased(next, { ids, stops: true }, asked, at) : next;
 }
 
 /** An answer says that a release counted. It is an older one when it lacks a deny that undid that. */
@@ -192,11 +262,10 @@ function released(
   asked: number,
   at: number,
 ): DecisionFacts {
-  const { released: before, unreleased } = facts;
+  const { released: before, unreleased, spent } = facts;
   const newer =
-    !unreleased ||
-    asked >= unreleased.at ||
-    (unreleased.unnamed ? !has(unreleased.ids, claim.overruled) : has(claim.knew, unreleased.ids));
+    (!unreleased || since(asked, unreleased.at) || has(claim.knew, unreleased.ids)) &&
+    (!spent || since(asked, spent.at) || !has(spent.ids, claim.overruled));
   return newer
     ? {
         ...facts,
@@ -206,6 +275,7 @@ function released(
           overruled: both(before?.overruled ?? [], claim.overruled),
           page: claim.page || (before?.page ?? false),
           at,
+          asked: Math.max(before?.asked ?? 0, asked),
         },
       }
     : facts;
@@ -214,25 +284,35 @@ function released(
 /** An answer says that no release counts. Only a deny undoes one, or an answer asked for later. */
 function notReleased(
   facts: DecisionFacts,
-  claim: { ids: readonly string[]; unnamed: boolean; stops: boolean },
+  claim: { ids: readonly string[]; stops: boolean },
   asked: number,
   at: number,
 ): DecisionFacts {
   const { released: before, unreleased } = facts;
   const newer = before
-    ? asked >= before.at ||
-      // Another release that overrules more than this request may have counted since.
-      (claim.unnamed ? has(claim.ids, before.overruled) : !has(before.knew, claim.ids))
-    : !unreleased ||
-      asked >= unreleased.at ||
-      (claim.unnamed ? has(claim.ids, unreleased.ids) : !has(unreleased.ids, claim.ids));
+    ? since(asked, before.at) || !has(before.knew, claim.ids)
+    : !unreleased || since(asked, unreleased.at) || !has(unreleased.ids, claim.ids);
   return newer ? { ...facts, released: null, unreleased: { ...claim, at } } : facts;
+}
+
+/**
+ * Enough people signed a request with this list and it doesn't count: only a deny does that.
+ * However late that was read, it says nothing about a release that overrules more.
+ */
+function releaseUndone(facts: DecisionFacts, ids: readonly string[], at: number): DecisionFacts {
+  const { released: before, spent } = facts;
+  return {
+    ...facts,
+    released: before && has(ids, before.overruled) ? null : before,
+    spent: spent && has(spent.ids, ids) ? spent : { ids, at },
+  };
 }
 
 function learnDetail(known: Known, detail: PRDetail, asked: number): Known {
   const { decision, history: decisions, current } = detail;
   const seen = [decision?.decision_id, ...decisions.map((item) => item.decision_id)];
-  const next = { ...known, detail, newer: seen.includes(known.newer ?? undefined) ? null : known.newer };
+  const caughtUp = seen.includes(known.newer ?? undefined) || since(asked, known.newerAt);
+  const next = { ...known, detail, detailAt: known.time, newer: caughtUp ? null : known.newer };
   if (!decision) {
     return next;
   }
@@ -277,51 +357,68 @@ function openRequest({ release }: ExplainHold): string | null {
 
 function learnExplain(known: Known, explain: ExplainHold, asked: number): Known {
   const { decision_id: id, denies, outcome, passes, viewer } = explain;
+  // The gate allows a release only while the decision is the current one and none counts.
+  const { allowed } = explain.release;
   const at = known.time;
   const ids = idsOf(denies.items);
-  let next = changeDecision(known, id, (before) => {
+  const next = changeDecision(known, id, (before) => {
     let facts = learnDenies(before, denies, asked, at);
     if (denies.state === "overruled" || (passes && (outcome === "held" || outcome === "pending"))) {
       facts = released(facts, releaseIn(denies), asked, at);
-    } else if (viewer) {
-      // The gate names who can sign only while no release counts.
-      facts = notReleased(facts, { ids, unnamed: false, stops: denies.state === "stops" }, asked, at);
+    } else if (allowed) {
+      facts = notReleased(facts, { ids, stops: denies.state === "stops" }, asked, at);
     }
-    const waits = explain.requires_person && !explain.release.allowed;
+    const waits = explain.requires_person && !allowed;
     return {
       ...facts,
       finished: facts.finished || outcome !== "deciding",
-      noRelease: waits ? at : asked >= (facts.noRelease ?? 0) ? null : facts.noRelease,
-      startRefused: viewer && asked >= (facts.startRefused ?? 0) ? null : facts.startRefused,
+      current: allowed ? Math.max(facts.current ?? 0, asked) : facts.current,
+      noRelease: waits ? at : since(asked, facts.noRelease) ? null : facts.noRelease,
+      startRefused: allowed && since(asked, facts.startRefused) ? null : facts.startRefused,
     };
   });
-  const { detail } = known;
-  if (detail) {
-    const { decision, history: decisions } = detail;
-    if (id !== decision?.decision_id && !decisions.some((item) => item.decision_id === id)) {
-      next = { ...next, newer: id };
-    }
-  }
-  if (!viewer) {
-    return next;
+  const named = learnNewer(next, id, asked);
+  if (!allowed) {
+    return named;
   }
   const open = openRequest(explain);
-  const requests = { ...next.requests };
+  const requests = { ...named.requests };
+  if (open) {
+    const request = openAgain(requests[open] ?? newRequest(id, ids, at), asked, viewer === "can_sign");
+    const signed = viewer === "can_sign" && since(asked, request.signed) ? null : request.signed;
+    requests[open] = { ...request, signed: signed ?? (viewer === "already_signed" ? at : null) };
+  }
   for (const [other, request] of Object.entries(requests)) {
-    // A decision has one open request at most, so any other one that was known by then is over.
-    const replaced = other !== open && asked >= request.first;
-    const signable = viewer === "can_sign" && request.signed !== null && asked >= request.signed;
-    if (request.decision === id && !request.ended && (replaced || signable)) {
+    if (request.decision !== id || request.ended || other === open) {
+      continue;
+    }
+    // The decision is current, so one that isn't open now ran out or was replaced.
+    const older = since(asked, request.first) || (open ? isOlder(request, requests[open]!) : false);
+    if (older) {
       requests[other] = { ...request, ended: "gone" };
+    } else if (older === null && !requests[open!]!.ended) {
+      requests[other] = { ...request, unsure: at };
+      requests[open!] = { ...requests[open!]!, unsure: at };
     }
   }
-  if (open && viewer === "already_signed") {
-    const request = requests[open];
-    requests[open] = request
-      ? { ...request, signed: request.signed ?? at }
-      : { decision: id, lists: ids, first: at, signed: at, complete: false, ended: null, refused: false };
+  return { ...named, requests };
+}
+
+/**
+ * explainHold is about the pull request's latest decision. One that isn't in getPR's history
+ * is a newer one. One that is in it is older, unless this was asked for since: the gate goes
+ * back to an old decision when its policy is installed again.
+ */
+function learnNewer(known: Known, id: string, asked: number): Known {
+  const { detail, detailAt, newer, newerAt, time: at } = known;
+  if (!detail) {
+    return known;
   }
-  return { ...next, requests };
+  if (id === detail.decision?.decision_id) {
+    return newer && since(asked, newerAt) ? { ...known, newer: null } : known;
+  }
+  const listed = detail.history.some((item) => item.decision_id === id);
+  return !listed || since(asked, detailAt) ? { ...known, newer: id, newerAt: at } : known;
 }
 
 function learnRequest(known: Known, request: ReleaseRequest, asked: number): Known {
@@ -329,43 +426,83 @@ function learnRequest(known: Known, request: ReleaseRequest, asked: number): Kno
   const at = known.time;
   const before = known.requests[id];
   const complete = isComplete(request);
+  const enough = quorum.approved_people >= quorum.required_people;
+  const spent = (before?.spent ?? false) || (enough && !complete);
   const lists = overruledIds(action);
   const signed = approvals.some((approval) => approval.person_id === known.personId);
-  let next = changeRequest(known, request, {
+  const learned = changeRequest(known, request, {
     lists,
-    complete,
+    // It only grows until a deny undoes it, so fewer signatures are an older answer.
+    complete: !spent && (complete || (before?.complete ?? false)),
+    spent,
     signed: before?.signed ?? (signed ? at : null),
-    ended: before?.ended ?? (status === "expired" || status === "superseded" ? status : null),
+    ended: before?.ended ?? (status === "expired" ? status : null),
+    superseded: status === "superseded" ? at : (before?.superseded ?? null),
   });
-  if (status === "open" && !next.requests[id]!.ended) {
-    // Of two open requests one is over. A new one is taken for the newer.
-    const requests = { ...next.requests };
-    for (const [other, one] of Object.entries(requests)) {
-      if (other !== id && one.decision === action.decision && !one.ended && (!before || asked >= one.first)) {
-        requests[other] = { ...one, ended: "gone" };
-      }
-    }
-    next = { ...next, requests };
-  }
+  const next = orderRequests(learned, id, status, asked, !signed);
   return changeDecision(next, action.decision, (old) => {
     const facts = {
       ...withDenies(old, request.overrules.map((deny) => ({ ...deny, overruled: complete }))),
       finished: true,
+      // The gate says so only about the current decision.
+      current: status === "open" || status === "released" ? Math.max(old.current ?? 0, asked) : old.current,
     };
     if (complete) {
       return released(facts, { knew: lists, overruled: lists, page: false }, asked, at);
     }
-    if (quorum.approved_people >= quorum.required_people) {
-      // Enough people signed it and it doesn't count: only a deny does that.
-      return notReleased(facts, { ids: lists, unnamed: true, stops: true }, asked, at);
+    if (enough) {
+      return releaseUndone(facts, lists, at);
     }
     if (status !== "open") {
       return facts;
     }
     // It doesn't say whether its denies stop the decision, except when one undid a release.
     const stopped = facts.released ? !has(facts.released.knew, lists) : (facts.unreleased?.stops ?? false);
-    return notReleased(facts, { ids: lists, unnamed: false, stops: stopped }, asked, at);
+    // The gate has an open request only while a release can start.
+    const allowed = {
+      ...facts,
+      noRelease: since(asked, facts.noRelease) ? null : facts.noRelease,
+      startRefused: since(asked, facts.startRefused) ? null : facts.startRefused,
+    };
+    return notReleased(allowed, { ids: lists, stops: stopped }, asked, at);
   });
+}
+
+/** Works out which requests for one decision are over, now that the page has read this one. */
+function orderRequests(
+  known: Known,
+  id: string,
+  status: ReleaseRequest["status"],
+  asked: number,
+  canSign: boolean,
+): Known {
+  const open = status === "open";
+  const requests = { ...known.requests };
+  let mine = requests[id]!;
+  if (status !== "superseded") {
+    mine = { ...mine, superseded: since(asked, mine.superseded) ? null : mine.superseded };
+  }
+  if (open) {
+    mine = openAgain(mine, asked, canSign);
+  }
+  for (const [other, one] of Object.entries(requests)) {
+    if (other === id || one.decision !== mine.decision) {
+      continue;
+    }
+    // Only the newest is ever open, so this one is the newer of two that were known by then.
+    const older = (open && since(asked, one.first)) || isOlder(one, mine);
+    if (older) {
+      requests[other] = { ...one, ended: one.ended ?? "gone" };
+    } else if (older === false) {
+      mine = { ...mine, ended: mine.ended ?? "gone" };
+    } else if (!one.ended && !mine.ended) {
+      // The answer may be from before the other one was made, or that one ran out since.
+      mine = { ...mine, unsure: known.time };
+      requests[other] = { ...one, unsure: known.time };
+    }
+  }
+  requests[id] = mine;
+  return { ...known, requests };
 }
 
 // ---- What is known ----
@@ -379,8 +516,8 @@ function shown(known: Known): DecisionFacts {
   return factsOf(known, known.detail?.decision?.decision_id);
 }
 
-function stops({ released, unreleased, view }: DecisionFacts): boolean {
-  return !released && (unreleased?.stops || view?.state === "stops");
+function stops({ released, unreleased, spent, view }: DecisionFacts): boolean {
+  return !released && (Boolean(unreleased?.stops) || spent !== null || view?.state === "stops");
 }
 
 function overrules({ released, view }: DecisionFacts): boolean {
@@ -417,8 +554,14 @@ export function isDenied(known: Known): boolean {
   if (newer) {
     return stops(factsOf(known, newer));
   }
-  const latest = detail && !(detail.current && detail.decision) ? detail.denies.state : "none";
+  const latest = detail && !(isCurrent(known) && detail.decision) ? detail.denies.state : "none";
   return stops(shown(known)) || latest === "stops";
+}
+
+/** Whether the decision on screen is the pull request's current one: a change can be taken back since getPR. */
+function isCurrent(known: Known): boolean {
+  const { current } = shown(known);
+  return known.detail?.current === true || (current !== null && current >= known.detailAt);
 }
 
 /** The denies to show on the pull request page, and how many people made them. */
@@ -437,8 +580,8 @@ export function pageDenies(known: Known): DenyView {
 
 /** True when a deny undid the release and no answer has named that deny yet. */
 export function isUndone(known: Known): boolean {
-  const { unreleased } = shown(known);
-  return Boolean(unreleased?.unnamed) && !missesDeny(known, unreleased!.ids);
+  const { released, spent } = shown(known);
+  return !released && spent !== null && !missesDeny(known, spent.ids);
 }
 
 /** True when a release of this decision counts, whoever said so first. */
@@ -448,16 +591,19 @@ export function isReleased(known: Known, decision: string): boolean {
 
 /**
  * Whether the page can say "Released" about the decision on screen. A release that isn't
- * on the record yet never will be once there is a newer commit, base or policy.
+ * on the record yet never will be once there is a newer commit, base or policy, unless
+ * an answer from after that says that it counts.
  */
 export function showsReleased(known: Known): boolean {
   const { detail } = known;
   const { decision } = detail ?? {};
+  const { released } = shown(known);
   return (
     Boolean(detail && decision) &&
-    shown(known).released !== null &&
+    released !== null &&
     !isDenied(known) &&
     (recordSaysReleased(detail!) ||
+      released.asked >= known.detailAt ||
       (detail!.current && (!recordFinished(detail!) || (decision!.complete && decision!.valid))))
   );
 }
@@ -515,12 +661,14 @@ export function readerHint(known: Known): ExplainHold | null {
   return outdated ? null : explain;
 }
 
-/** True when a request can't be signed any more. Nothing brings it back. */
+/** True when a request can't be signed as far as is known. A later answer can say that it is open after all. */
 export function isOver(known: Known, id: string): boolean {
   const request = known.requests[id];
   return (
     request !== undefined &&
     (request.ended !== null ||
+      request.superseded !== null ||
+      request.unsure !== null ||
       (missesDeny(known, request.lists) && (!request.complete || stops(factsOf(known, request.decision)))))
   );
 }

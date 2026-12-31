@@ -443,25 +443,42 @@ claim too.
   (also when the `getPR` beside it failed, or when it was read for the reason of a
   refusal), a release request, the answer to a signature or a start, and their 409s.
 - Two answers can disagree, and either can be the newer one. They are ordered by what
-  only grows: denies, signatures, ended requests, finished checks. Otherwise an answer
-  is newer only when it was asked for after the other one had arrived. Where neither
-  helps, the answer that offers less wins.
+  only grows: denies, signatures, requests that ran out or were replaced by another
+  one, finished checks. Everything else can be taken back, because the policy, the base
+  or the commit can change back. There an answer is newer only when it was asked for
+  after the other one had arrived. Where neither helps, the answer that offers less
+  wins, until a later answer settles it.
 - Facts are kept per decision. A decision that `explainHold` names and that is neither
-  `getPR`'s nor in its `history` is a newer one. It hides everything that the page
-  could say about the decision it shows.
+  `getPR`'s nor in its `history` is a newer one. So is one from the `history` when
+  `explainHold` was asked after that `getPR` arrived: installing an old policy again
+  makes its decision the latest one. A newer decision hides everything that the page
+  could say about the decision it shows, until a later answer names that one again.
 - Denies are joined by id from every answer. The number of people is counted from that
   list, and the cards show it.
 - A release is known from `getPR`, from `explainHold` or from a complete request. Only
   a deny that this answer didn't know undoes it, or a later answer that names who can
   sign. A `getPR` that still says `passes: false` doesn't, because the record follows
-  a moment later.
-- A request is over once it expired or was replaced, once it misses a known deny and
-  isn't complete, or once `explainHold` shows that another one is open or that the
-  reader who signed it can sign again. A 409 to a signature ends the reader's part in
-  it. Nothing brings either back.
+  a moment later. A request that enough people signed and that doesn't count was undone
+  by a deny. That undoes only a release that overrules no more than this request lists,
+  however late it is read.
+- A release that isn't on `getPR`'s record shows while that decision is current, or once
+  an answer asked for after that `getPR` says that it counts. After a change was taken
+  back the panel offers a release again only when `getPR` says that the decision is
+  current, because the rest of the page is from that read too.
+- A request is over for good once it expired, once it misses a known deny and isn't
+  complete, once another one was made after it, or once `explainHold` allows a release
+  and doesn't name it. Of two requests the newer one is the one that the gate made
+  later, that lists more denies, or that is open in an answer asked for after the other
+  one was known. When none of these tells, neither ends: the page offers no key for the
+  one that arrived last until a later answer settles it.
+- `superseded` isn't final. The gate works it out at each read from the current policy
+  and commit, and the same request is `open` again when a change is taken back. An
+  answer asked for since that shows it open ends it. The same goes for a 409 to a
+  signature: until then the key isn't offered again for that request.
 - A signature belongs to a request. No missing or failed `explainHold` takes it away.
 - A Refresh in which every read worked starts again, except for signatures and ended
-  requests. This only decides what the page offers. The gate decides what counts.
+  requests. `superseded` and a 409 stay too, until an answer as above ends them. This
+  only decides what the page offers. The gate decides what counts.
 
 **Denied pull requests** (`lib/denywords.ts`)
 
@@ -541,7 +558,7 @@ claim too.
   decision is no longer releasable; the state was refreshed." only when it was released,
   has a newer decision or can't be released now, and otherwise "The release couldn't
   start. Read what changed, then try again." Until an answer says that a release can
-  start, "Couldn't check who can release it" and "A person with a key can release it."
+  start (`release.allowed`, or a deny that stops it), "Couldn't check who can release it" and "A person with a key can release it."
   have no button.
 - After a failed signature, or when the page's last reread failed as the
   confirmation closed, the panel doesn't repeat an older "You can release it.". It
@@ -559,7 +576,10 @@ claim too.
 - `web/src/s419_random_steps.test.tsx` takes this panel and the key confirmation through
   random steps. It fails when a sentence contradicts what its row in
   `web/src/testing/releaseLines.ts` says makes it false. The rows are written by hand, so
-  it finds only what they look for. It doesn't notice a sentence that is missing, and its reader can always sign, so the other hints about who can sign don't
+  it finds only what they look for. At the end it refreshes the page, and fails when the
+  gate would take the reader's signature and the key isn't offered. It doesn't notice a
+  sentence that is missing, its gate never goes back to a decision once it has made a
+  newer one, and its reader can always sign, so the other hints about who can sign don't
   come up.
 
 **Diff** (`DiffView`, `pr-diff`)
@@ -629,9 +649,12 @@ claim too.
   request says that it was replaced the reason isn't known, so the dialog says the
   pull request "changed or was denied". When only `explainHold` shows that the
   request is over it says "This request ran out or was replaced, so it can't be signed
-  any more. Close this and start again."
+  any more. Close this and start again." When the page can't tell whether another
+  request is newer, or `explainHold` says that the request is open again and its own last
+  read doesn't, it says "We can't tell whether this request can still be signed. Close
+  this and start again."
 - After a 409 to the signature the key isn't offered again for that request, also when
-  the read that follows fails: "The gate refused your signature, so this can't be signed
+  the read that follows fails, until a later answer says that it is open for the reader: "The gate refused your signature, so this can't be signed
   any more. Close this and read what changed."
 - It also goes away while the result of a signature isn't known: after a lost
   answer, until a read of the request succeeds.

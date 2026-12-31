@@ -125,8 +125,8 @@ export interface ReleaseBlock {
   /**
    * What the release panel makes of it once the confirmation is closed. "recorded"
    * and "stale" leave nothing to sign; after a "notice" the reader can start again.
-   * "failure": it says why the attempt failed. Null when the page already says it: a
-   * new deny is on it, and can be overruled.
+   * "failure": it says why the attempt failed. Null when the page says it itself: a new
+   * deny is on it, and can be overruled, or the page is read again to tell.
    */
   panel: "recorded" | "stale" | "notice" | "failure" | null;
 }
@@ -157,7 +157,8 @@ export function releaseBlock(
   }
   const pageMoved = hasMovedOn(request, known);
   const facts = requestFacts(known, id);
-  const movedOn = pageMoved || status === "superseded" || facts?.ended === "superseded";
+  const superseded = facts ? facts.superseded !== null : status === "superseded";
+  const movedOn = pageMoved || superseded;
   // Whichever answer named it first, a deny that the request doesn't list ends it.
   const newDeny = missesDeny(known, overruledIds(action));
   if (isComplete(request)) {
@@ -212,12 +213,22 @@ export function releaseBlock(
       panel: "notice",
     };
   }
-  if (isOver(known, id)) {
+  // Another request may be newer, or it is open again and this answer is from before.
+  const unsure = facts !== null && facts.ended === null && (facts.unsure !== null || status === "superseded");
+  if (isOver(known, id) && !unsure) {
     return {
       tone: "warning",
       text: "This request ran out or was replaced, so it can't be signed any more.",
       advice: "Close this and start again.",
       panel: "notice",
+    };
+  }
+  if (unsure) {
+    return {
+      tone: "warning",
+      text: "We can't tell whether this request can still be signed.",
+      advice: "Close this and start again.",
+      panel: null,
     };
   }
   if (isSigned(request, known)) {

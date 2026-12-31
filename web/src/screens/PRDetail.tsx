@@ -69,6 +69,7 @@ import {
   learn,
   missesDeny,
   nothingKnown,
+  requestFacts,
   startOver,
   type Answer,
   type Known,
@@ -1271,7 +1272,9 @@ export function PRDetailPage({
     // Not a reread: this answer ends a failed one, but never an event-log warning.
     noteReread("request", logWarning ? "chain_invalid" : "shown");
     signing.show(next);
-    if (missed || logWarning) {
+    // Another request may be the newer one: the next read tells.
+    const unsure = Boolean(requestFacts(knownRef.current, next.release_request_id)?.unsure);
+    if (missed || logWarning || unsure) {
       void gate.refresh();
     }
   };

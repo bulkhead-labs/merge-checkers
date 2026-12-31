@@ -43,7 +43,10 @@ export class GateModel {
   time = 0;
   /** The latest decision. */
   n = 0;
-  /** The pull request or the rules changed, and there is no decision for that yet. */
+  /**
+   * The pull request or the rules changed, and there is no decision for that yet. It can be
+   * changed back: the old decision and its open request then count again.
+   */
   moved = false;
   decided = true;
   /** The checks passed, so only a deny makes it need a release. */
@@ -381,6 +384,8 @@ export interface HintFact extends Read {
   decided: boolean;
   /** It needs a release and can't have one: there is a newer commit, base or policy. */
   stale: boolean;
+  /** A release can start, so the decision is the current one. */
+  allowed: boolean;
   /** The open request that the hint is about. */
   request: string | null;
   /** Only looked up for the reason of a refusal. */
@@ -405,7 +410,7 @@ export type Fact = PRFact | HintFact | RequestFact;
 
 /**
  * A 409 to a start or a signature: at that moment this decision had no release to start,
- * or this request took no signature from the reader. For a request that is final.
+ * or this request took no signature from the reader. A change that is taken back can end either.
  */
 export interface Refusal extends Read {
   kind: "refusal";
@@ -455,6 +460,7 @@ export function hintFact(explain: ExplainHold, when: When, reason = false): Hint
     released: overruled || (explain.passes && explain.summary.startsWith("Released")),
     decided,
     stale: decided && !explain.passes && !explain.release.allowed,
+    allowed: explain.release.allowed,
     request: explain.release.approve_url?.split("/").pop() ?? null,
     reason,
   };
