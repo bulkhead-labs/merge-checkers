@@ -814,6 +814,39 @@ describe("random steps on the pull request page and the key confirmation", () =>
     expect(row.falseWhen!({ ...context, facts: told }, {})).toContain("newer commit, base or policy");
   });
 
+  /** Seed 53723567: the reader's request runs out, and they sign the one that replaced it. */
+  const SIGNED_THE_NEXT = [
+    ...DIALOG,
+    "sign",
+    "touch the key",
+    "the request expires",
+    "signature: answered",
+    "getReleaseRequest 1: 500",
+    "getPR 2: now",
+    "explainHold 2: now",
+    "getReleaseRequest 2: 500",
+    "the reader signs in another tab, no event",
+    "an event",
+    "explainHold 3: now",
+    "getPR 3: now",
+  ];
+  it("a signature on another request doesn't say what became of this one, but one on this request does", async () => {
+    const text = "We couldn't load the latest state. Close this and use Refresh before you try again.";
+    const row = SENTENCES.find((sentence) => sentence.text === text)!;
+    const read = vi.spyOn(row, "falseWhen");
+    const { problem, walk } = await runWalk(1, coverage, { signersNeeded: 2, deniesNeeded: 1, script: SIGNED_THE_NEXT });
+    const context = read.mock.calls.at(-1)![0];
+    read.mockRestore();
+    expect(problem).toBeNull();
+    expect(JSON.parse(walk.screens.at(-1)!).dialog).toContain(text);
+    // The same steps, with that signature on the request of the confirmation.
+    const { facts, dialog } = context;
+    const signed = facts.find((fact) => fact.kind === "hint" && fact.viewer === "already_signed")!;
+    const here = facts.map((fact) => (fact === signed ? { ...signed, request: dialog!.request.id } : fact));
+    expect(here).not.toEqual(facts);
+    expect(row.falseWhen!({ ...context, facts: here as typeof facts }, {})).toContain("the reader has signed");
+  });
+
   /** What the page says instead. Few random walks get to these. */
   it.each<[Context["place"], string, WalkOptions & { script: string[] }]>([
     ["panel", "We can't tell if that went through. Your key signed, but we lost the answer.", { script: [...DIALOG, ...LOST, "close", "getPR 3: chain_invalid"] }],

@@ -201,10 +201,15 @@ const requestOf = (fact: Fact): string | null =>
 /** The end of a request undoes the signature on it, not one on the request that replaced it. */
 const ends = (request: Fact, signed: Fact): boolean => ended(request) && requestOf(request) === requestOf(signed);
 
-/** The newest answer that says the reader has signed, when nothing read since undoes it. */
-function signedFact(c: Context): Fact | null {
+/**
+ * The newest answer that says the reader has signed, when nothing read since undoes it.
+ * `request`: only a signature on that request.
+ */
+function signedFact(c: Context, request?: string): Fact | null {
   const facts = known(c);
-  const signed = newest(facts.filter((fact) => signs(fact) && !ended(fact)));
+  const signed = newest(
+    facts.filter((fact) => signs(fact) && !ended(fact) && (request === undefined || requestOf(fact) === request)),
+  );
   const undone = facts.some(
     (fact) => signed && (newDeny(fact, signed) || (fact.asOf > signed.asOf && (ends(fact, signed) || canSign(fact)))),
   );
@@ -764,14 +769,15 @@ export const SENTENCES: Sentence[] = [
   {
     text: "We couldn't load the latest state. Close this and use Refresh before you try again.",
     in: "dialog",
-    // It is about the read of the request. The release and the signature answer what that
-    // read was for; a newer commit or a deny doesn't, and the advice still holds.
+    // It is about the read of the request. The release and the signature on this request
+    // answer what that read was for. A newer commit, a deny or a signature on another
+    // request doesn't, and the advice still holds.
     falseWhen: (c) => {
       const since = c.facts.find(
         (fact) => fact.kind === "request" && fact.id === c.dialog!.request.id && fact.read > (c.attempt?.failed ?? 0),
       );
       const released = releasedFact(c);
-      const signed = signedFact(c);
+      const signed = signedFact(c, c.dialog!.request.id);
       return since
         ? told(since, "what the request is now")
         : released
