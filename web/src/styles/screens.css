@@ -806,8 +806,19 @@ fieldset.check-card.nested {
   white-space: normal;
 }
 
-.decision-box-key {
+.decision-box-key,
+.decision-box > :where(.hint, .warning-banner, .problem-banner) {
   margin: 0;
+}
+
+.decision-box-actions {
+  display: grid;
+  gap: 8px;
+}
+
+.proposal-title,
+.proposal-sentence {
+  overflow-wrap: anywhere;
 }
 
 .check-kind-tag {
@@ -1000,6 +1011,16 @@ fieldset.check-card.nested {
     position: sticky;
     bottom: 0;
     flex: none;
+  }
+
+  .decision-box-actions {
+    position: sticky;
+    bottom: 0;
+    background: var(--color-surface);
+  }
+
+  .decision-box-actions .button {
+    position: static;
   }
 
   .decision-box-key {

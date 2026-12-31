@@ -1,16 +1,10 @@
-import type {
-  CredentialSummary,
-  Proposal,
-  ProposalPolicy,
-  Session,
-} from "../api/client";
-import { formatWhen, lastKeyWarning } from "../lib/keystate";
+import type { CredentialSummary, Proposal, ProposalPolicy, Session } from "../api/client";
+import { revokedKey } from "../lib/changewords";
+import { formatWhen } from "../lib/keystate";
 import { personName } from "../lib/prwords";
 import type { KeyContext } from "../lib/useRevokeFacts";
 import { TEST_IDS } from "../testids";
-import { Callout } from "./Callout";
 import { backupKind } from "./KeyType";
-import { keyRecoveryText, lastKeyText } from "./RevokeKeyDialog";
 
 type Names = Record<string, string> | null;
 
@@ -64,7 +58,7 @@ export function changedPeople(proposal: Proposal, policy: ProposalPolicy | null)
   return [...people].map(([id, marks]) => ({ id, marks }));
 }
 
-/** One plain sentence for a change to a person or a key; null for a policy change. */
+/** One line about a change to a person or a key, for a list; null for a policy change. */
 export function peopleSentence(
   proposal: Pick<Proposal, "action">,
   names: Names,
@@ -89,56 +83,6 @@ export function peopleSentence(
   }
 }
 
-function LastKeyCallout({
-  context,
-  credentialId,
-  names,
-  session,
-  now,
-}: {
-  context: KeyContext;
-  credentialId: string;
-  names: Names;
-  session: Session;
-  now: number;
-}) {
-  if (context.kind === "idle" || context.kind === "loading") {
-    return (
-      <p className="hint" role="status">
-        Checking whether this is somebody&apos;s last usable key…
-      </p>
-    );
-  }
-  const target =
-    context.kind === "loaded"
-      ? context.facts.keys.find((key) => key.credential_id === credentialId)
-      : undefined;
-  if (context.kind === "error" || !target) {
-    return (
-      <Callout tone="warning" role="status" testId={TEST_IDS.proposalLastKeyWarning}>
-        The keys didn&apos;t load, so this page can&apos;t tell whether this is somebody&apos;s last
-        usable key. Use Refresh to check again.
-      </Callout>
-    );
-  }
-  const warning = lastKeyWarning(credentialId, context.facts, now);
-  if (!warning) {
-    return null;
-  }
-  const ownerId = target.person.person_id;
-  const owner =
-    ownerId === session.person.person_id
-      ? null
-      : personName(ownerId, { [ownerId]: target.person.github_login, ...names });
-  const recovery = keyRecoveryText(warning, owner);
-  return (
-    <Callout tone="warning" role="status" testId={TEST_IDS.proposalLastKeyWarning}>
-      {lastKeyText(warning, owner)}
-      {recovery ? ` ${recovery}` : ""}
-    </Callout>
-  );
-}
-
 export interface ChangePeopleProps {
   proposal: Proposal;
   /** Set only when the full policies match this change. */
@@ -146,35 +90,18 @@ export interface ChangePeopleProps {
   names: Names;
   keyContext: KeyContext;
   session: Session;
-  now: number;
 }
 
-/**
- * Says who a change is about, beside the signed ids. Logins found by id come
- * from the People list, which is not signed, so the page says so.
- */
-export function ChangePeople({
-  proposal,
-  policy,
-  names,
-  keyContext,
-  session,
-  now,
-}: ChangePeopleProps) {
-  const action = proposal.action;
-  const key =
-    action.action === "key.revoke" && keyContext.kind === "loaded"
-      ? (keyContext.facts.keys.find((item) => item.credential_id === action.credential_id) ?? null)
-      : null;
-  const sentence = peopleSentence(proposal, names, session, key);
+/** The people a rule change lists by id, and which names on the page aren't signed. */
+export function ChangePeople({ proposal, policy, names, keyContext, session }: ChangePeopleProps) {
+  const { action } = proposal;
   const changed = changedPeople(proposal, policy);
-  if (!sentence && changed.length === 0) {
-    return null;
-  }
-  const unsigned = action.action !== "person.add" && (action.action !== "key.revoke" || key !== null);
+  const unsigned =
+    action.action === "policy.change"
+      ? changed.length > 0
+      : action.action === "key.enroll" || revokedKey(action, keyContext) !== null;
   return (
     <>
-      {sentence ? <p data-testid={TEST_IDS.proposalPeopleSentence}>{sentence}</p> : null}
       {changed.length > 0 ? (
         <>
           <h4>People in this change</h4>
@@ -191,17 +118,9 @@ export function ChangePeople({
       ) : null}
       {unsigned ? (
         <p className="hint">
-          Names come from the People list and are not part of what you sign. The ids are.
+          Names come from the People list and are not part of what you sign. The ids are. You&apos;ll
+          find the ids under Technical details.
         </p>
-      ) : null}
-      {action.action === "key.revoke" && proposal.status === "pending" ? (
-        <LastKeyCallout
-          context={keyContext}
-          credentialId={action.credential_id}
-          names={names}
-          session={session}
-          now={now}
-        />
       ) : null}
     </>
   );

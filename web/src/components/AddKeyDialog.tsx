@@ -1,7 +1,7 @@
 import type { PolicyDocument } from "../api/client";
 import { newKeyWaitText, openUntil } from "../lib/addkey";
 import type { AddKey } from "../lib/useAddKey";
-import { proposalActionRows } from "../screens/Proposal";
+import { proposalActionRows } from "../lib/changewords";
 import { TEST_IDS } from "../testids";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";

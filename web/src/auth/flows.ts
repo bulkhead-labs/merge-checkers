@@ -1204,11 +1204,13 @@ export async function loadProposalPolicy(
  */
 export async function approveProposalFlow(
   proposal: Proposal,
-  deps: FlowDeps,
+  deps: ReleaseApprovalDeps,
   rpId?: string,
 ): Promise<Proposal> {
   try {
     const assertion = await freshAssertionForDigest(proposal.digest, deps, rpId);
+    stopIfAborted(deps.signal);
+    deps.onSending?.();
     return await deps.client.post("/proposals/{proposal_id}/approve", {
       params: { proposal_id: proposal.proposal_id },
       body: { assertion },

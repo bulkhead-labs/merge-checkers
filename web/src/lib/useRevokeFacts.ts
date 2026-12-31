@@ -30,11 +30,11 @@ async function readFacts(client: ApiClient): Promise<KeyContext> {
 }
 
 /**
- * The facts behind the last-key warning while a key.revoke waits for approval.
- * Another change can make this the last key while the page is open, so every
- * live refresh rereads them. The last answer stays until the next one; a read
- * that fails replaces it, because old facts could hide the warning. Nothing on
- * the page waits for this.
+ * Whose key a key.revoke removes, and the facts behind the last-key warning, which
+ * is said only while the change waits for approval. Another change can make this the
+ * last key while the page is open, so every live refresh rereads them. The last answer
+ * stays until the next one; a read that fails replaces it, because old facts could hide
+ * the warning. Nothing on the page waits for this.
  */
 export function useRevokeFacts(
   client: ApiClient,

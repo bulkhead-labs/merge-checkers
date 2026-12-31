@@ -230,32 +230,39 @@ describe("S-363-2 hashes, ids and raw fields are under a closed Technical detail
 });
 
 describe("S-363-2 what a person signs stays in view", () => {
-  it("Approve a change: digest, display text, exact fields, JSON and full values", async () => {
+  it("Approve a change: every signed field and value in the confirmation, and on the page", async () => {
     await openLoaded("proposal");
-    const shown = visibleText(gate.page);
     const proposal = READ_FACT_ROWS.proposal!.cases[0]!.reads[READ_FACT_ROWS.proposal!.path]!.answer as {
       proposal_id: string;
       digest: string;
       display: string;
       action: Record<string, unknown>;
     };
-    expect(shown).toContain("Approve a change");
-    for (const value of [proposal.digest, proposal.display, "checks.ci-workflow-edits.rule", "Old value (full)"]) {
-      expect(shown, value).toContain(value);
+    const page = visibleText(gate.page);
+    for (const value of ["Change the rules", "checks.ci-workflow-edits.rule", "Old value (full)"]) {
+      expect(page, value).toContain(value);
     }
-    for (const [field, value] of Object.entries(proposal.action)) {
-      expect(shown, field).toContain(field);
-      expect(shown, field).toContain(String(value));
+    const technical = sections()[0]!.textContent;
+    await gate.act(() => click(byTestId(gate.page, TEST_IDS.proposalApproveButton)));
+    const signs = byTestId(gate.page, TEST_IDS.keyConfirmationSigns)!;
+    expect(visibleText(gate.page)).toContain("Exactly what your key signs");
+    for (const [where, text] of [["page", technical], ["confirmation", signs.textContent]] as const) {
+      expect(text, where).toContain(proposal.digest);
+      expect(text, where).toContain(proposal.display);
+      for (const [field, value] of Object.entries(proposal.action)) {
+        expect(text, `${where} ${field}`).toContain(field);
+        expect(text, `${where} ${field}`).toContain(String(value));
+      }
     }
-    expect(shown).toContain(`"base_policy_hash": "${HASH}"`);
-    expect(sections()[0]!.textContent).toContain(proposal.proposal_id);
+    expect(technical).toContain(`"base_policy_hash": "${HASH}"`);
+    expect(technical).toContain(proposal.proposal_id);
   });
 
   it("Approve a change: the warning about a last key", async () => {
     await openLoaded("proposal", {}, "revoke a key");
     const shown = visibleText(gate.page);
     expect(shown).toContain("This is your last usable key.");
-    expect(shown).toContain("KeyOne");
+    expect(sections()[0]!.textContent).toContain("KeyOne");
   });
 
   it("Release: digest, display text and exact fields", async () => {

@@ -428,10 +428,25 @@ const NO_APPROVALS = "No approvals recorded yet.";
 const NOBODY_YET = "0 / 1 people approved";
 const NO_EFFECT = "No proven gate effect: 1 change in all.";
 const LAST_KEY = "This is your last usable key.";
+/** How a pending change stands: only the change's own answer says so. */
+const CHANGE_STATE = [
+  "0 of 1 approval so far.",
+  "1 more admin needs to approve this.",
+  "It starts once enough admins approve.",
+  "It runs out 2027-01-16 08:00 UTC.",
+];
+const NEW_ADMIN = [
+  "Add dana as an admin",
+  "An invite link needs its own approval.",
+  "This makes the gate easier to change.",
+];
+const NEW_KEY = [`Let ${UNNAMED_BOB} add a key`, "This gives one new key"];
+const UNSIGNED_NAMES =
+  "Names come from the People list and are not part of what you sign. The ids are. You'll find the ids under Technical details.";
 /** Which key it is comes from the key list; the names come from it too. */
 const WHOSE_KEY = [
-  "Revokes a key of alice (You): Hardware or device key, added 2026-12-20 12:00 UTC.",
-  "Names come from the People list and are not part of what you sign. The ids are.",
+  "Hardware or device key, added 2026-12-20 12:00 UTC. It stops working for good.",
+  UNSIGNED_NAMES,
 ];
 
 const ONLY_YOU = "It's only you so far";
@@ -893,10 +908,7 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
       {
         name: "policy change",
         reads: {
-          [`/proposals/${PROPOSAL}`]: {
-            answer: RULE_CHANGE,
-            needs: [NO_APPROVALS, NOBODY_YET, NO_EFFECT],
-          },
+          [`/proposals/${PROPOSAL}`]: { answer: RULE_CHANGE, needs: [...CHANGE_STATE, "Change the rules", NO_EFFECT] },
           [`/proposals/${PROPOSAL}/policy`]: {
             answer: {
               base_policy_hash: BASE_POLICY,
@@ -905,9 +917,34 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
               proposed: NEW_RULE.policy,
             },
             needs: ["Old value (full)"],
-            stands: [NO_APPROVALS, NOBODY_YET, NO_EFFECT],
+            stands: [...CHANGE_STATE, "Change the rules", NO_EFFECT],
           },
-          "/people": { ...names, stands: [NO_APPROVALS, NOBODY_YET, NO_EFFECT, "Old value (full)"] },
+          "/people": { ...names, stands: [...CHANGE_STATE, "Change the rules", NO_EFFECT, "Old value (full)"] },
+          "/events": feed,
+        },
+      },
+      {
+        name: "add a person",
+        reads: {
+          [`/proposals/${PROPOSAL}`]: {
+            answer: {
+              ...proposal({ action: "person.add", github_login: "dana", roles: ["admin"] }),
+              effect: { kind: "loosening", egress: false, waits: false, delay_seconds: 0 },
+            },
+            needs: [...CHANGE_STATE, ...NEW_ADMIN],
+          },
+          "/people": { ...names, stands: [...CHANGE_STATE, ...NEW_ADMIN] },
+          "/events": feed,
+        },
+      },
+      {
+        name: "a new key",
+        reads: {
+          [`/proposals/${PROPOSAL}`]: {
+            answer: proposal({ action: "key.enroll", person_id: BOB }),
+            needs: [...CHANGE_STATE, ...NEW_KEY],
+          },
+          "/people": { ...names, stands: [...CHANGE_STATE, ...NEW_KEY, UNSIGNED_NAMES] },
           "/events": feed,
         },
       },
@@ -916,22 +953,23 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
         reads: {
           [`/proposals/${PROPOSAL}`]: {
             answer: proposal({ action: "key.revoke", credential_id: "KeyOne" }),
-            needs: [NO_APPROVALS, NOBODY_YET],
+            needs: CHANGE_STATE,
           },
           "/keys": {
             answer: list(key("KeyOne", ALICE)),
-            needs: [LAST_KEY],
-            stands: [NO_APPROVALS, NOBODY_YET],
+            needs: [LAST_KEY, "Remove your last key", ...WHOSE_KEY],
+            stands: CHANGE_STATE,
           },
           "/policy": {
             answer: policyView(),
             needs: [LAST_KEY],
-            stands: [NO_APPROVALS, NOBODY_YET, ...WHOSE_KEY],
+            // It is their only key whatever the rules are; what that means needs them.
+            stands: [...CHANGE_STATE, "Remove your last key", ...WHOSE_KEY],
           },
           "/people": {
             answer: list(ALICE),
             needs: ["Not enough other admins have a usable key"],
-            stands: [NO_APPROVALS, NOBODY_YET, LAST_KEY, ...WHOSE_KEY],
+            stands: [...CHANGE_STATE, LAST_KEY, "Remove your last key", ...WHOSE_KEY],
           },
           "/events": feed,
         },
