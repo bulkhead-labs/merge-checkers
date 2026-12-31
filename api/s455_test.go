@@ -16,11 +16,12 @@ var s455StatusSchemas = []string{
 	"DecisionSummary", "Decision", "ReleaseRequest", "Proposal", "ProposalSummary", "CredentialSummary",
 }
 
-// s455AllowedStatusFilters are the only status query-parameter enums in the
-// document. They filter lists and are not one of the six status fields.
-var s455AllowedStatusFilters = []string{
-	"paths./prs.get.parameters[",
-	"paths./proposals.get.parameters[",
+// s455AllowedStatusFilters are the only operations that may carry a status
+// query-parameter enum, one each: the two existing list filters. They filter
+// lists and are not one of the six status fields.
+var s455AllowedStatusFilters = map[string]bool{
+	"paths./prs.get":       true,
+	"paths./proposals.get": true,
 }
 
 // s455Bullet matches one description item: a list line that starts with a
@@ -209,6 +210,7 @@ func s455FieldName(path string) string {
 func s455CollectStatusFields(doc map[string]any) (map[string]s455StatusField, []string) {
 	fields := map[string]s455StatusField{}
 	var errs []string
+	seenStatusFilter := map[string]bool{}
 	var walk func(path string, node any)
 	walk = func(path string, node any) {
 		switch n := node.(type) {
@@ -227,11 +229,13 @@ func s455CollectStatusFields(doc map[string]any) (map[string]s455StatusField, []
 				}
 			}
 			if name, _ := n["name"].(string); name == "status" {
-				allowed := false
-				for _, prefix := range s455AllowedStatusFilters {
-					if strings.HasPrefix(path, prefix) {
-						allowed = true
-					}
+				op := path
+				if i := strings.LastIndex(path, ".parameters["); i >= 0 {
+					op = path[:i]
+				}
+				allowed := s455AllowedStatusFilters[op] && !seenStatusFilter[op]
+				if s455AllowedStatusFilters[op] {
+					seenStatusFilter[op] = true
 				}
 				checkParamSchema := func(where string, raw any) {
 					schema, ok := raw.(map[string]any)
@@ -556,6 +560,25 @@ func TestS_455_1_StatusDescriptionCheckFailsOnUnnamedValue(t *testing.T) {
 		}
 	})
 
+	t.Run("second status parameter on an allowed list filter", func(t *testing.T) {
+		doc := s455Clone(t, base)
+		paths := doc["paths"].(map[string]any)
+		get := paths["/prs"].(map[string]any)["get"].(map[string]any)
+		params := get["parameters"].([]any)
+		get["parameters"] = append(params, map[string]any{
+			"name": "status",
+			"in":   "query",
+			"schema": map[string]any{
+				"type": "string",
+				"enum": []any{"extra"},
+			},
+		})
+		errs := s455CheckStatusDescriptions(doc)
+		if !s455HasError(errs, "unlisted status query parameter enum", fmt.Sprintf("paths./prs.get.parameters[%d]", len(params)), "extra") {
+			t.Errorf("errors = %v, want the second status parameter on /prs.get rejected", errs)
+		}
+	})
+
 	t.Run("missing known schema", func(t *testing.T) {
 		doc := s455Clone(t, base)
 		delete(doc["components"].(map[string]any)["schemas"].(map[string]any), "CredentialSummary")
@@ -758,10 +781,11 @@ func TestS_455_4_AllSixStatusFieldsDescribed(t *testing.T) {
 		}
 	}
 
-	// Scenario 3 wording: a superseded request can read open again.
+	// Scenario 3 wording: a superseded request can read open again, and a
+	// counted release wins over expiry.
 	bullets, _ := s455ParseBullets(fields["ReleaseRequest.status"].description)
 	sup := bullets["superseded"]
-	if !strings.Contains(sup, "`open` again") || !strings.Contains(sup, "`expired`") {
-		t.Errorf("ReleaseRequest.status superseded description = %q, want it to say when the request reads open again", sup)
+	if !strings.Contains(sup, "`open` again") || !strings.Contains(sup, "`expired`") || !strings.Contains(sup, "if a release for it still counts") {
+		t.Errorf("ReleaseRequest.status superseded description = %q, want it to say when the request reads open, expired or released again", sup)
 	}
 }

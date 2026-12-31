@@ -230,6 +230,35 @@ func TestS_455_3_SupersededRequestCanBeOpenAgain(t *testing.T) {
 			t.Fatalf("expired request after the base commit rolled back = %+v err=%v, want expired", got, err)
 		}
 	})
+
+	t.Run("released again after a rollback past expiry", func(t *testing.T) {
+		env, svc := s455PolicyEnv(t)
+		policyA, hashA := env.policy, env.baseHash
+		head := strings.Repeat("a", 40)
+		decisionA := s455SeedDecision(t, env, policyA, hashA, head)
+		req, created, err := svc.CreateReleaseRequest(env.ctx, env.proposeP, decisionA, "")
+		if err != nil || !created {
+			t.Fatalf("CreateReleaseRequest A = %+v created=%v err=%v", req, created, err)
+		}
+		released, err := svc.ApproveReleaseRequest(env.ctx, env.sessionP, req.ReleaseRequestId, s58SignWire(t, env.admin, req.Digest, webauthntest.Mutate{}), "")
+		if err != nil || released.Status != apigen.ReleaseRequestStatusReleased || len(released.Approvals) != 1 {
+			t.Fatalf("ApproveReleaseRequest A = %+v err=%v", released, err)
+		}
+		policyB := policyA
+		policyB.Release.RequestTTLSeconds = 120
+		hashB := engine.HashPolicy(policyB)
+		s455ApplyPolicy(t, env, svc, policyB)
+		s455SeedDecision(t, env, policyB, hashB, head)
+		if got, err := svc.GetReleaseRequest(env.ctx, env.readP, req.ReleaseRequestId); err != nil || got.Status != apigen.ReleaseRequestStatusSuperseded {
+			t.Fatalf("released request under B = %+v err=%v, want superseded", got, err)
+		}
+		env.clock.Advance(2 * time.Minute) // past the 60s request lifetime
+		s455ApplyPolicy(t, env, svc, policyA)
+		again, err := svc.GetReleaseRequest(env.ctx, env.readP, req.ReleaseRequestId)
+		if err != nil || again.Status != apigen.ReleaseRequestStatusReleased || len(again.Approvals) != 1 {
+			t.Fatalf("released request after rollback and expiry = %+v err=%v, want released", again, err)
+		}
+	})
 }
 
 // TestS455_DecisionStatusKeptAfterRelease proves that a recorded decision
@@ -297,40 +326,121 @@ func TestS455_DecisionStatusKeptAfterRelease(t *testing.T) {
 	}
 }
 
+// TestS455_PendingOnStoppedCommitCanBecomeHeld proves the other half of the
+// pending wording: on a commit a person's deny has stopped, an incomplete
+// pending record is recorded again as held when the remaining check reports an
+// error. TestS356_1_DenyIsRecordedBeforeTheChecksFinish proves the approved
+// half.
+func TestS455_PendingOnStoppedCommitCanBecomeHeld(t *testing.T) {
+	e := newS256Env(t, s256Opts{policy: s256TwoChecks})
+	id := e.seed(1, decisionSeed{InitiatorsComplete: true, SkipRecorded: true, VerdictKind: engine.VerdictPass})
+	e.deny(e.alice, id, s386Deny{})
+	e.combine(id)
+	if d := e.decision(id); d.Status != apigen.DecisionStatusPending {
+		t.Fatalf("incomplete record on a stopped commit = %s, want pending", d.Status)
+	}
+	e.verdict(id, "second", engine.VerdictError)
+	e.combine(id)
+	if d := e.decision(id); d.Status != apigen.DecisionStatusHeld {
+		t.Fatalf("re-recorded after the remaining check errored = %s, want held", d.Status)
+	}
+}
+
 // TestS455_ProposalStaleBaseFollowsLatestPolicy proves the read-time stale-base
 // branch of Proposal.status without a recorded supersede event: the status is
-// superseded while another policy is latest and reads pending again when the
-// proposal's base policy hash is latest again.
+// superseded while another policy is latest and reads pending, approved or
+// expired again when the proposal's base policy hash is latest again.
 func TestS455_ProposalStaleBaseFollowsLatestPolicy(t *testing.T) {
-	env := newS58Env(t, s58Options{})
-	prop, created, err := env.svc.CreateProposal(env.ctx, env.proposeP, proposals.ActionRequest{Type: "key.enroll", PersonID: env.admin.personID}, "")
-	if err != nil || !created || prop.Status != apigen.ProposalStatusPending {
-		t.Fatalf("CreateProposal = %+v created=%v err=%v", prop, created, err)
-	}
-	policyB := env.policy
-	policyB.Release.RequestTTLSeconds = 1800
-	hashB := s58SeedPolicy(t, env.ctx, env.appPool, "acme", policyB)
-	if hashB == env.baseHash {
-		t.Fatal("seeded policy hash equals the base policy")
-	}
-	stale, err := env.svc.GetProposal(env.ctx, env.readP, prop.ProposalId)
-	if err != nil || stale.Status != apigen.ProposalStatusSuperseded {
-		t.Fatalf("proposal under a different latest policy = %+v err=%v, want superseded", stale, err)
-	}
-	if sum := s455ProposalSummary(t, env.ctx, env.svc, env.readP, prop.ProposalId); sum.Status != apigen.ProposalSummaryStatusSuperseded {
-		t.Errorf("summary under a different latest policy = %s, want superseded", sum.Status)
-	}
-	if n := env.countEventsType(facts.TypeProposalSuperseded); n != 0 {
-		t.Fatalf("proposal.superseded events = %d, want 0 (this is the read-time branch)", n)
-	}
-	s58SeedPolicy(t, env.ctx, env.appPool, "acme", env.policy)
-	back, err := env.svc.GetProposal(env.ctx, env.readP, prop.ProposalId)
-	if err != nil || back.Status != apigen.ProposalStatusPending {
-		t.Fatalf("proposal after its base policy is latest again = %+v err=%v, want pending", back, err)
-	}
-	if sum := s455ProposalSummary(t, env.ctx, env.svc, env.readP, prop.ProposalId); sum.Status != apigen.ProposalSummaryStatusPending {
-		t.Errorf("summary after its base policy is latest again = %s, want pending", sum.Status)
-	}
+	t.Run("pending", func(t *testing.T) {
+		env := newS58Env(t, s58Options{})
+		prop, created, err := env.svc.CreateProposal(env.ctx, env.proposeP, proposals.ActionRequest{Type: "key.enroll", PersonID: env.admin.personID}, "")
+		if err != nil || !created || prop.Status != apigen.ProposalStatusPending {
+			t.Fatalf("CreateProposal = %+v created=%v err=%v", prop, created, err)
+		}
+		policyB := env.policy
+		policyB.Release.RequestTTLSeconds = 1800
+		hashB := s58SeedPolicy(t, env.ctx, env.appPool, "acme", policyB)
+		if hashB == env.baseHash {
+			t.Fatal("seeded policy hash equals the base policy")
+		}
+		stale, err := env.svc.GetProposal(env.ctx, env.readP, prop.ProposalId)
+		if err != nil || stale.Status != apigen.ProposalStatusSuperseded {
+			t.Fatalf("proposal under a different latest policy = %+v err=%v, want superseded", stale, err)
+		}
+		if sum := s455ProposalSummary(t, env.ctx, env.svc, env.readP, prop.ProposalId); sum.Status != apigen.ProposalSummaryStatusSuperseded {
+			t.Errorf("summary under a different latest policy = %s, want superseded", sum.Status)
+		}
+		if n := env.countEventsType(facts.TypeProposalSuperseded); n != 0 {
+			t.Fatalf("proposal.superseded events = %d, want 0 (this is the read-time branch)", n)
+		}
+		s58SeedPolicy(t, env.ctx, env.appPool, "acme", env.policy)
+		back, err := env.svc.GetProposal(env.ctx, env.readP, prop.ProposalId)
+		if err != nil || back.Status != apigen.ProposalStatusPending {
+			t.Fatalf("proposal after its base policy is latest again = %+v err=%v, want pending", back, err)
+		}
+		if sum := s455ProposalSummary(t, env.ctx, env.svc, env.readP, prop.ProposalId); sum.Status != apigen.ProposalSummaryStatusPending {
+			t.Errorf("summary after its base policy is latest again = %s, want pending", sum.Status)
+		}
+	})
+
+	t.Run("expired", func(t *testing.T) {
+		env := newS58Env(t, s58Options{})
+		prop, created, err := env.svc.CreateProposal(env.ctx, env.proposeP, proposals.ActionRequest{Type: "key.enroll", PersonID: env.admin.personID}, "")
+		if err != nil || !created {
+			t.Fatalf("CreateProposal = %+v created=%v err=%v", prop, created, err)
+		}
+		env.clock.Advance(25 * time.Hour)
+		expired, err := env.svc.GetProposal(env.ctx, env.readP, prop.ProposalId)
+		if err != nil || expired.Status != apigen.ProposalStatusExpired {
+			t.Fatalf("proposal past expiry = %+v err=%v, want expired", expired, err)
+		}
+		policyB := env.policy
+		policyB.Release.RequestTTLSeconds = 1800
+		s58SeedPolicy(t, env.ctx, env.appPool, "acme", policyB)
+		stale, err := env.svc.GetProposal(env.ctx, env.readP, prop.ProposalId)
+		if err != nil || stale.Status != apigen.ProposalStatusSuperseded {
+			t.Fatalf("expired proposal under a different latest policy = %+v err=%v, want superseded", stale, err)
+		}
+		s58SeedPolicy(t, env.ctx, env.appPool, "acme", env.policy)
+		back, err := env.svc.GetProposal(env.ctx, env.readP, prop.ProposalId)
+		if err != nil || back.Status != apigen.ProposalStatusExpired {
+			t.Fatalf("expired proposal after its base policy is latest again = %+v err=%v, want expired", back, err)
+		}
+		if n := env.countEventsType(facts.TypeProposalSuperseded); n != 0 {
+			t.Fatalf("proposal.superseded events = %d, want 0", n)
+		}
+	})
+
+	t.Run("approved", func(t *testing.T) {
+		env := newS58Env(t, s58Options{policy: func(e *s58Env) engine.Policy {
+			return s58Policy([]string{e.admin.personID}, func(p *engine.Policy) {
+				p.Governance = &engine.Governance{ChangeDelaySeconds: intPtrAPI(600)}
+			})
+		}})
+		prop, created, err := env.svc.CreateProposal(env.ctx, env.proposeP, proposals.ActionRequest{Type: "key.enroll", PersonID: env.admin.personID}, "")
+		if err != nil || !created {
+			t.Fatalf("CreateProposal = %+v created=%v err=%v", prop, created, err)
+		}
+		approved, err := env.svc.ApproveProposal(env.ctx, env.sessionP, prop.ProposalId, s58SignWire(t, env.admin, prop.Digest, webauthntest.Mutate{}), "")
+		if err != nil || approved.Status != apigen.ProposalStatusApproved {
+			t.Fatalf("ApproveProposal = %+v err=%v, want approved and waiting", approved, err)
+		}
+		policyB := env.policy
+		policyB.Release.RequestTTLSeconds = 1800
+		s58SeedPolicy(t, env.ctx, env.appPool, "acme", policyB)
+		stale, err := env.svc.GetProposal(env.ctx, env.readP, prop.ProposalId)
+		if err != nil || stale.Status != apigen.ProposalStatusSuperseded {
+			t.Fatalf("approved proposal under a different latest policy = %+v err=%v, want superseded", stale, err)
+		}
+		s58SeedPolicy(t, env.ctx, env.appPool, "acme", env.policy)
+		back, err := env.svc.GetProposal(env.ctx, env.readP, prop.ProposalId)
+		if err != nil || back.Status != apigen.ProposalStatusApproved {
+			t.Fatalf("approved proposal after its base policy is latest again = %+v err=%v, want approved", back, err)
+		}
+		if n := env.countEventsType(facts.TypeProposalSuperseded); n != 0 {
+			t.Fatalf("proposal.superseded events = %d, want 0", n)
+		}
+	})
 }
 
 // TestS455_ProposalStatusesAndTransitions covers Proposal and ProposalSummary
@@ -568,6 +678,24 @@ func TestS455_ReleaseRequestKeyRevocationAndExpiry(t *testing.T) {
 		e.revoke(e.bob.credentialID)
 		if _, err := e.svc.GetReleaseRequest(e.ctx, e.readP, req.ReleaseRequestId); !errors.Is(err, api.ErrChainInvalid) {
 			t.Errorf("denied released request without a recorded pass after its key was revoked = %v, want ErrChainInvalid", err)
+		}
+	})
+
+	t.Run("deny and pass recorded before revocation stays released", func(t *testing.T) {
+		e := newS386Env(t, 0, nil)
+		id := e.seed(1, decisionSeed{InitiatorsComplete: true})
+		e.deny(e.alice, id, s386Deny{})
+		req := e.request(id)
+		if _, err := e.approve(e.session(e.bob), e.bob, req); err != nil {
+			t.Fatal(err)
+		}
+		e.combine(id)
+		e.revoke(e.bob.credentialID)
+		if got := e.get(req.ReleaseRequestId).Status; got != apigen.ReleaseRequestStatusReleased {
+			t.Errorf("denied released request after its signer's key was revoked = %s, want released", got)
+		}
+		if out := e.explain(e.readP, 1); !out.Passes {
+			t.Errorf("explainHold after its signer's key was revoked = %+v, want passes", out)
 		}
 	})
 }

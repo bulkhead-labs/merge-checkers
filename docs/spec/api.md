@@ -750,8 +750,7 @@ base64url) are `400 invalid_parameter`.
   refuse it); `revoked` is final (revoking the key again is refused and a
   credential id cannot be enrolled twice) and does not undo a deny or reject
   the key made. A release it signed keeps counting only when the commit has a
-  deny and the decision's pass was recorded before the revocation; other reads
-  that verify that signature fail closed with `500 chain_invalid`. Every projection
+  deny and the decision's pass was recorded before the revocation. Every projection
   row is cross-checked against verified `credential.enrolled`,
   `credential.revoked` and person facts (and the org's `credential.enrolled`
   subjects) in one `REPEATABLE READ, READ ONLY` transaction; any missing,
@@ -914,17 +913,18 @@ for that exact action.
   a deny on the commit isn't in `overrules`; otherwise
   `released` when the engine counts a release for the exact action; otherwise
   `expired` when `now > expires` (at `expires` it is still `open`); otherwise
-  `open`. A `superseded` request reads `open` again (or `released`, when a
-  release for it is counted, as on an A -> B -> A policy rollback that makes
-  the old decision latest again) if the same policy, commit, base commit, base
-  branch and decision are current again and it has not expired; after `expires`
-  it reads `expired` instead. A request that counts no release and whose
-  `overrules` misses a deny on the commit stays `superseded`, because denies
-  are only added; a `released` request that misses a later deny which does not
-  stop the commit keeps reading `released`. A counted release keeps counting
-  after `expires`. After its signer's key is revoked it keeps counting only
-  when the commit has a deny and the decision's pass was recorded before the
-  revocation; otherwise reading the request is `500 chain_invalid` (#287). A
+  `open`. A `superseded` request reads `released` again if a release for it is
+  counted (also after `expires`, as on an A -> B -> A policy rollback that
+  makes the old decision latest again), otherwise `open` again if the same
+  policy, commit, base commit, base branch and decision are current again and
+  it has not expired, or `expired` if past `expires`. A request that counts no
+  release and whose `overrules` misses a deny on the commit stays `superseded`,
+  because denies are only added; a `released` request that misses a later deny
+  which does not stop the commit keeps reading `released`. A counted release
+  keeps counting after `expires`. After its signer's key is revoked it keeps
+  counting only when the commit has a deny and the decision's pass was recorded
+  before the revocation; when they do not hold, reading the request is
+  `500 chain_invalid` (#287). A
   later stopping deny or a policy, commit, base commit, base branch or
   decision change makes it read `superseded`; approvals already made stay
   listed, and approving a superseded or expired request is `409 invalid_state`. `approvals` lists

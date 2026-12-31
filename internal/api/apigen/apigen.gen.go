@@ -1109,9 +1109,8 @@ type CredentialSummary struct {
 	//   `revoked_at` is when. It does not say why or by which change it
 	//   was revoked. It does not undo a deny or a reject the key made.
 	//   A release it signed keeps counting only when the commit has a
-	//   deny and the decision's pass was recorded before the revocation;
-	//   other reads that verify that signature fail closed with
-	//   `500 chain_invalid`. It never changes back to `active`.
+	//   deny and the decision's pass was recorded before the revocation.
+	//   It never changes back to `active`.
 	Status      CredentialSummaryStatus `json:"status"`
 	UsableAfter time.Time               `json:"usable_after"`
 }
@@ -1129,9 +1128,8 @@ type CredentialSummaryAlgorithm string
 //	    `revoked_at` is when. It does not say why or by which change it
 //	    was revoked. It does not undo a deny or a reject the key made.
 //	    A release it signed keeps counting only when the commit has a
-//	    deny and the decision's pass was recorded before the revocation;
-//	    other reads that verify that signature fail closed with
-//	    `500 chain_invalid`. It never changes back to `active`.
+//	    deny and the decision's pass was recorded before the revocation.
+//	    It never changes back to `active`.
 type CredentialSummaryStatus string
 
 // Decision defines model for Decision.
@@ -2784,8 +2782,8 @@ type ReleaseRequest struct {
 	//   stops the commit: then it reads `superseded`. A counted release
 	//   keeps counting after `expires_at`. After its signer's key is
 	//   revoked it keeps counting only when the commit has a deny and
-	//   the decision's pass was recorded before the revocation;
-	//   otherwise reading the request fails closed with
+	//   the decision's pass was recorded before the revocation; when
+	//   they do not hold, reading the request fails closed with
 	//   `500 chain_invalid`. A request that reads `superseded` reads
 	//   `released` again if the same policy, commit, base commit, base
 	//   branch and decision are current again (for example a policy
@@ -2812,10 +2810,11 @@ type ReleaseRequest struct {
 	//   added; a `released` request that misses a later deny which does
 	//   not stop the commit keeps reading `released`. If the mismatch is
 	//   only a changed policy, commit, base commit, base branch or
-	//   latest decision and those match it again, it reads `open` again
-	//   (or `released` if a release for it still counts) when unexpired,
-	//   or `expired` when past `expires_at`. Approvals already made stay
-	//   listed; approving it is refused while it reads `superseded`.
+	//   latest decision and those match it again, it reads `released`
+	//   if a release for it still counts, otherwise `open` again when
+	//   unexpired or `expired` when past `expires_at`. Approvals already
+	//   made stay listed; approving it is refused while it reads
+	//   `superseded`.
 	Status ReleaseRequestStatus `json:"status"`
 }
 
@@ -2843,8 +2842,8 @@ type ReleaseRequest struct {
 //     stops the commit: then it reads `superseded`. A counted release
 //     keeps counting after `expires_at`. After its signer's key is
 //     revoked it keeps counting only when the commit has a deny and
-//     the decision's pass was recorded before the revocation;
-//     otherwise reading the request fails closed with
+//     the decision's pass was recorded before the revocation; when
+//     they do not hold, reading the request fails closed with
 //     `500 chain_invalid`. A request that reads `superseded` reads
 //     `released` again if the same policy, commit, base commit, base
 //     branch and decision are current again (for example a policy
@@ -2871,10 +2870,11 @@ type ReleaseRequest struct {
 //     added; a `released` request that misses a later deny which does
 //     not stop the commit keeps reading `released`. If the mismatch is
 //     only a changed policy, commit, base commit, base branch or
-//     latest decision and those match it again, it reads `open` again
-//     (or `released` if a release for it still counts) when unexpired,
-//     or `expired` when past `expires_at`. Approvals already made stay
-//     listed; approving it is refused while it reads `superseded`.
+//     latest decision and those match it again, it reads `released`
+//     if a release for it still counts, otherwise `open` again when
+//     unexpired or `expired` when past `expires_at`. Approvals already
+//     made stay listed; approving it is refused while it reads
+//     `superseded`.
 type ReleaseRequestStatus string
 
 // Session A signed-in browser session.
