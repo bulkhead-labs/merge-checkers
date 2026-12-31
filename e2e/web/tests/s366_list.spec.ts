@@ -17,6 +17,7 @@ interface Row {
   title: string;
   passes: boolean | null;
   outdated_by: "pull_request" | "rules" | null;
+  decided_in_pr: number | null;
   released_by: string[] | null;
   denied_by: { people: string[]; needed: number; reason: string | null } | null;
   decision: {
@@ -48,6 +49,7 @@ function row(
     title,
     passes: false,
     outdated_by: null,
+    decided_in_pr: null,
     released_by: null,
     denied_by: null,
     decision: {

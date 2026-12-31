@@ -24,13 +24,13 @@ func TestS_256_MCPOutputs(t *testing.T) {
 	if detail["title"] != "Edit CI" || detail["passes"] != false {
 		t.Errorf("list_prs detail item = %v, want title and passes", detail)
 	}
-	for _, field := range []string{"outdated_by", "released_by", "denied_by"} {
+	for _, field := range []string{"outdated_by", "decided_in_pr", "released_by", "denied_by"} {
 		if _, ok := detail[field]; !ok {
 			t.Errorf("list_prs detail item lacks %s: %v", field, detail)
 		}
 	}
 	small := item(map[string]any{})
-	for _, field := range []string{"title", "passes", "outdated_by", "released_by", "denied_by"} {
+	for _, field := range []string{"title", "passes", "outdated_by", "decided_in_pr", "released_by", "denied_by"} {
 		if v, ok := small[field]; ok {
 			t.Errorf("list_prs small item has %s = %v", field, v)
 		}

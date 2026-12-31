@@ -172,6 +172,27 @@ describe("S-366-1 the list's state table and sentences", () => {
       sentence: "It changed after the last decision. Wait for the new checks.",
     },
     {
+      name: "row 2 decided in another pull request",
+      item: row({ outdated_by: "pull_request", decided_in_pr: 4 }),
+      part: "waiting",
+      badge: "unknown",
+      sentence: "It now has the same commit as pull request #4, so it is decided there.",
+    },
+    {
+      name: "row 8 decided in another pull request",
+      item: row({ outdated_by: "rules", decided_in_pr: 4 }),
+      part: "waiting",
+      badge: "unknown",
+      sentence: "It now has the same commit as pull request #4, so it is decided there.",
+    },
+    {
+      name: "row 1 missing decided_in_pr",
+      item: row({ decided_in_pr: undefined }),
+      part: "waiting",
+      badge: "unknown",
+      sentence: "The gate's answer for this one is incomplete. Open it to see more.",
+    },
+    {
       name: "row 2 with a deny before",
       item: row({
         outdated_by: "pull_request",

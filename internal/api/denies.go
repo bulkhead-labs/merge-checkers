@@ -216,7 +216,7 @@ func (v *denyViews) commit(ctx context.Context, key engine.Key) (apigen.DenyView
 }
 
 // buildDeniedBy is the list row's summary of the denies: who denied, how many
-// it takes and, when exactly one person denied, their reason. Null when there
+// it takes and, when there is exactly one deny, its reason. Null when there
 // are no denies.
 func buildDeniedBy(denies []release.CommitDeny, state apigen.DenyState) *apigen.PRDeniedBy {
 	if state == apigen.DenyStateNone {

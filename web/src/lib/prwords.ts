@@ -187,6 +187,11 @@ export function rowReason(
       base = sentence("It changed after the last decision. Wait for the new checks.", before);
       break;
     }
+    case "other_pr":
+      base = [
+        `It now has the same commit as pull request #${item.decided_in_pr}, so it is decided there.`,
+      ];
+      break;
     case "denied": {
       if (!denied) {
         base = ["The gate's answer for this one is incomplete. Open it to see more."];

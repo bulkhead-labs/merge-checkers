@@ -75,8 +75,9 @@ An agent can read why a PR is held and propose a change, and must never be able 
   the verified decision's decoded path-rule findings (bounded).
   Unknown/other-org PRs are 404 and any tampered fact fails closed
   `chain_invalid`. It can also return `chain_invalid` for an untampered history
-  when a new snapshot lands while combine records, and reading the code says
-  the same happens after a key that released the PR is revoked. The MCP tools `explain_hold`
+  when a new snapshot lands while combine records, or when a key is revoked
+  after it signed a release that no recorded pass counts (yet, or any more after
+  a deny). A key revoked after the pass changes nothing. The MCP tools `explain_hold`
   and `run_doctor` call the same `api.Service` methods and keep the same
   scopes; `run_doctor` returns the summary plus open findings
   `{id, scope, target, severity, status, person_only, fix}` with

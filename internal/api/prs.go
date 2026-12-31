@@ -182,6 +182,27 @@ func outdatedBy(row queries.Decision, hasSnap bool, snap facts.PRSnapshot, hasPo
 	return nil
 }
 
+// decidedInPR is the other pull request that holds the decision for row's PR now,
+// or nil. A decision is fixed for its commit, base and rules, so when two pull
+// requests have the same ones only the first to be checked gets it. No new checks
+// will come for the other. It asks only for a row that is outdated.
+func decidedInPR(ctx context.Context, q *queries.Queries, org string, row queries.Decision, snap facts.PRSnapshot, policyHash string) (*int64, error) {
+	key := engine.Key{Org: org, Repo: row.Repo, Head: snap.Head, Base: snap.Base, BaseRef: snap.BaseRef, PolicyHash: policyHash}
+	other, err := q.GetDecisionByID(ctx, queries.GetDecisionByIDParams{OrgID: org, DecisionID: engine.DecisionID(key)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("api: load decision for latest version: %w", err)
+	}
+	if rowKey(other) != key || other.Pr == row.Pr {
+		// The page query returns a PR's own decision for its latest version, so a
+		// miss means that the rows and the log disagree.
+		return nil, ErrChainInvalid
+	}
+	return &other.Pr, nil
+}
+
 func decisionFromPageRow(r queries.ListLatestDecisionPerPRPageRow) queries.Decision {
 	return queries.Decision{
 		OrgID:       r.OrgID,
@@ -292,7 +313,8 @@ func listReleasedBy(ctx context.Context, tx pgx.Tx, org string, row queries.Deci
 }
 
 // ListPRs lists one item per (repo, PR) that has at least one decision, using
-// each PR's latest decision, newest first. It revalidates the caller's token
+// the PR's decision for its latest snapshot when it has one, else its latest
+// decision, newest first. It revalidates the caller's token
 // inside one REPEATABLE READ, READ ONLY transaction. Every returned row is
 // checked against its verified decision.recorded fact and every title comes
 // from the PR's latest verified input; any mismatch fails the whole page with
@@ -417,15 +439,23 @@ func (s *Service) ListPRs(ctx context.Context, p Principal, params ListPRsParams
 		default:
 			return apigen.PRList{}, fmt.Errorf("api: load latest pr.input: %w", err)
 		}
+		outdated := outdatedBy(decision, true, snap, hasPolicy, policyHash)
+		var decidedIn *int64
+		if outdated != nil && hasPolicy {
+			if decidedIn, err = decidedInPR(ctx, q, p.Org, decision, snap, policyHash); err != nil {
+				return apigen.PRList{}, err
+			}
+		}
 		items = append(items, apigen.PRSummary{
-			Owner:      p.Org,
-			Repo:       row.Repo,
-			Number:     row.Pr,
-			Decision:   summary,
-			Passes:     passes,
-			OutdatedBy: outdatedBy(decision, true, snap, hasPolicy, policyHash),
-			ReleasedBy: releasedBy,
-			DeniedBy:   buildDeniedBy(info.denies, info.state),
+			Owner:       p.Org,
+			Repo:        row.Repo,
+			Number:      row.Pr,
+			Decision:    summary,
+			Passes:      passes,
+			OutdatedBy:  outdated,
+			DecidedInPr: decidedIn,
+			ReleasedBy:  releasedBy,
+			DeniedBy:    buildDeniedBy(info.denies, info.state),
 		})
 	}
 	// Blob reads take their own pool connection, so end the transaction first:

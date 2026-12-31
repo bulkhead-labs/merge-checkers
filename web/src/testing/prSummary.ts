@@ -3,7 +3,15 @@ import type { PRSummary } from "../api/client";
 /** Overrides for prSummary; decision fields merge into the base decision. */
 export type PRSummaryOverrides = Pick<
   Partial<PRSummary>,
-  "owner" | "repo" | "number" | "title" | "passes" | "outdated_by" | "released_by" | "denied_by"
+  | "owner"
+  | "repo"
+  | "number"
+  | "title"
+  | "passes"
+  | "outdated_by"
+  | "decided_in_pr"
+  | "released_by"
+  | "denied_by"
 > & {
   decision?: Partial<PRSummary["decision"]>;
 };
@@ -17,6 +25,7 @@ export function prSummary(overrides: PRSummaryOverrides = {}): PRSummary {
     title: "Edit CI",
     passes: false,
     outdated_by: null,
+    decided_in_pr: null,
     released_by: null,
     denied_by: null,
     decision: {

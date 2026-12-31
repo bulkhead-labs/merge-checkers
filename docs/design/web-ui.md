@@ -384,7 +384,7 @@ claim too.
 - The screen has the id `prs` once rows are loaded (`prs-loading` while the
   first load runs, and no id or loading view when the first load fails). Tests
   ids: `prs`, `prs-loading`, `prs-refresh-button`, `prs-load-more-button`,
-  `prs-empty`, `prs-row-reason` (`pr-row-reason`), `prs-needs`,
+  `prs-empty`, `pr-row-reason`, `prs-needs`,
   `prs-needs-empty`, `prs-waiting`, `prs-decided`. Each part is a `section`
   with a heading and rows are keyed by owner, repo and number, so a live
   update keeps focus on the same row.
@@ -414,19 +414,19 @@ claim too.
   | # | When | Part | Badge |
   | --- | --- | --- | --- |
   | 1 | A field the row needs is missing or has an unknown value | Not decided yet | Unknown |
-  | 2 | `outdated_by` is `pull_request` | Not decided yet | Checking |
+  | 2 | `outdated_by` is `pull_request` | Not decided yet | Checking, or Unknown with `decided_in_pr` |
   | 3 | `deny_state` is `stops` | Decided | Denied |
   | 4 | `deny_state` is `overruled` | Decided | Released |
   | 5 | status `deciding`, or `recorded_seq` null | Not decided yet | Checking |
   | 6 | `held` or `pending`, `passes` true | Decided | Released |
   | 7 | `approved`, `passes` true | Decided | Passed |
-  | 8 | `held` or `pending`, `outdated_by` is `rules` | Not decided yet | Held |
+  | 8 | `held` or `pending`, `outdated_by` is `rules` | Not decided yet | Held, or Unknown with `decided_in_pr` |
   | 9 | `held` or `pending`, `passes` false (also `complete: false`) | Needs a decision | Held |
   | 10 | Anything else | Not decided yet | Unknown |
 
   "Denied" and "deny" appear only when `denied_by` or `deny_state` says so. A
-  check never "denied". Parts are Needs a decision, Not decided yet (only when
-  it has rows) and Decided; no rows at all after a good answer shows only "No
+  check never "denied". Parts are Needs a decision, then Not decided yet and
+  Decided, each only when it has rows; no rows at all after a good answer shows only "No
   pull requests with a decision yet.".
 - Row words (`rowReason` returns a `Sentence`, drawn through `Words.tsx` with
   names and reasons as untrusted `<bdi>` text):
@@ -438,6 +438,11 @@ claim too.
     decision. Open it to see why.".
   - Row 2: "It changed after the last decision. Wait for the new checks.",
     adding "The version before was denied by alice." when a deny stops it.
+    The API sends `pull_request` only when the PR has no decision of its own for
+    its current commit and base, so a PR that went back to an earlier commit shows
+    that commit's decision (held, released or denied) and isn't told to wait.
+  - Rows 2 and 8 with `decided_in_pr`: "It now has the same commit as pull request
+    #4, so it is decided there."
   - Row 5: "Checks are still running." plus any check phrases.
   - Row 8: the check phrases, then "The rules have changed since. It has to be
     checked again first.".
@@ -459,7 +464,7 @@ claim too.
     its page.
 - Needs a decision shows "Nothing needs a decision." only when the newest load
   succeeded, there is no error, the rows are not stale, the needs read has no
-  cursor left and no row is under rows 1 or 10. With a cursor left it says
+  cursor left, no row is under rows 1 or 10 and none is decided in another PR. With a cursor left it says
   "None in the part loaded so far. Use Load more to see the rest."; with an
   error or stale rows it shows no empty line. Once rows are loaded the
   footnote says "The gate can't tell yet when a pull request was closed on

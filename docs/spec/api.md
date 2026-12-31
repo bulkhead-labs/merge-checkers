@@ -1224,7 +1224,7 @@ paths.
   PR's **latest** decision: greatest effective order, the later of
   `opened_seq` and the newest `policy.version` seq for the decision's policy
   hash, then `opened_seq` newest first; pages are ordered by the selected
-  latest decision's `opened_seq` newest first (the cursor is its
+  shown decision's `opened_seq` newest first (the cursor is its
   `opened_seq`). Reinstalling a historical policy hash (A -> B -> A)
   therefore makes the existing decision under that hash the latest one
   again. PRs with a
@@ -1247,24 +1247,33 @@ paths.
   PR stays in `needs_release`, because the gate does not record closing.
 - Body: `{"items":[PRSummary], "next_cursor": string|null}` with
   `PRSummary = {owner, repo, number, title|null, passes|null, decision:
-  DecisionSummary, outdated_by: "pull_request"|"rules"|null, released_by:
-  string[]|null, denied_by: {people:[string], needed:int, reason:string|null}|null}`
+  DecisionSummary, outdated_by: "pull_request"|"rules"|null, decided_in_pr:
+  int|null, released_by: string[]|null, denied_by: {people:[string], needed:int, reason:string|null}|null}`
   and
   `DecisionSummary = {decision_id, head_sha, base_sha, base_ref, policy_hash,
   class, status, complete, valid, opened_seq, recorded_seq|null,
   verdicts:[{check, kind}], deny_state}`. `status` is `deciding` while `outcome` is NULL,
-  otherwise the outcome. The latest decision is selected per `(repo, pr)`
-  across all its base branches (the effective order above), and `base_ref` is
+  otherwise the outcome. One decision is selected per `(repo, pr)`
+  across all its base branches: the PR's own one for the head, base and base ref
+  of its latest snapshot, else the latest in the effective order above, which
+  also decides between several. A PR that went back to a commit it had before gets
+  no new decision, so its row is that commit's. The filters and the cursor use
+  the selected decision, and `base_ref` is
   the decision key's base branch.
 - `outdated_by` uses the same comparison as `getPR`'s `current`: the latest
   verified snapshot differs in head, base or base ref means `pull_request`
   (which wins), else a different latest policy hash means `rules`, else null.
+  `getPR` still takes the latest decision, so the two can differ after a PR went
+  back to an earlier commit.
+- `decided_in_pr` is set only on an outdated row, when the decision for its latest
+  snapshot and the latest rules belongs to another PR of the repo on the same
+  commit and base. That decision is fixed, so this PR gets no checks of its own.
   `released_by` is the sorted distinct people of the counted releases of the
   decision that passes because of a release or of the overruling judgement;
   it is null when the decision was not released or a deny stops it.
   `denied_by` is the verified denies on the latest decision's commit: sorted
   distinct person ids, the lowest number needed to stop it, and the reason
-  only when exactly one person denied (untrusted text, rendered as text only);
+  only when there is exactly one deny (untrusted text, rendered as text only);
   null when `deny_state` is `none`. One page reads the policy once and only
   verifies the denies once; rows never read findings, diff or content.
 - `title` is the title in the PR's latest recorded input, the same source as

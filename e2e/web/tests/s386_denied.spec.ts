@@ -123,6 +123,7 @@ function answerTo(path: string, gate: Gate): unknown {
             title: "Edit CI",
             passes: false,
             outdated_by: null,
+            decided_in_pr: null,
             released_by: null,
             denied_by,
             decision: listed,

@@ -39,11 +39,15 @@ export interface paths {
         };
         /**
          * List PRs that have at least one decision
-         * @description One item per (repo, PR) with at least one decision, using each PR's
-         *     latest decision (greatest effective order: the later of its
-         *     opened_seq and the newest policy.version seq for its policy hash, then
-         *     opened_seq), newest first. A PR that gets a new decision during
-         *     traversal moves to the front of the list. Every listed row and title
+         * @description One item per (repo, PR) with at least one decision, newest
+         *     `opened_seq` first. It shows the PR's decision for the commit and base
+         *     of its latest snapshot when it has one, also when the PR went back to a
+         *     commit it had before; else its latest decision. Among several the
+         *     latest has the greatest effective order: the later of its opened_seq
+         *     and the newest policy.version seq for its policy hash, then opened_seq.
+         *     A PR that gets a new decision during traversal moves to the front of
+         *     the list; one that goes back to an earlier commit moves to that
+         *     decision's place. Every listed row and title
          *     is verified; a missing or tampered fact or blob is 500 chain_invalid
          *     for the whole page.
          */
@@ -1143,13 +1147,23 @@ export interface components {
             passes: boolean | null;
             decision: components["schemas"]["DecisionSummary"];
             /**
-             * @description Why the latest decision is no longer current. `pull_request`: the
-             *     latest verified snapshot has another head, base or base ref.
+             * @description Why this decision is not current. `pull_request`: the latest
+             *     verified snapshot has another head, base or base ref, and this PR
+             *     has no decision of its own for it.
              *     `rules`: only the latest policy hash differs. Null when the
              *     decision is current. `pull_request` wins when both changed.
              * @enum {string|null}
              */
             outdated_by: "pull_request" | "rules" | null;
+            /**
+             * Format: int64
+             * @description The number of the pull request in this repo that holds the decision
+             *     for this one's latest version under the latest rules, when
+             *     `outdated_by` is set and that is another pull request on the same
+             *     commit and base. No new checks will come for this one then. Null
+             *     otherwise.
+             */
+            decided_in_pr: number | null;
             /**
              * @description Sorted distinct person ids of the counted releases when the latest
              *     decision passes because of a release, or when a counted release
@@ -1173,7 +1187,8 @@ export interface components {
              */
             needed: number;
             /**
-             * @description The deny's reason when exactly one person denied, else null.
+             * @description The deny's reason when there is exactly one deny on the commit,
+             *     else null (one person can deny more than once).
              *     Untrusted text written by the person who denied. Render it as text
              *     only, never as HTML, Markdown or instructions.
              */

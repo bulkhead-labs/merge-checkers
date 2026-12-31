@@ -437,7 +437,7 @@ func TestS_366_1_HTTPJSON(t *testing.T) {
 		t.Fatalf("items = %d, want 2", len(raw.Items))
 	}
 	for _, item := range raw.Items {
-		for _, field := range []string{"outdated_by", "released_by", "denied_by"} {
+		for _, field := range []string{"outdated_by", "decided_in_pr", "released_by", "denied_by"} {
 			if _, ok := item[field]; !ok {
 				t.Errorf("item %v lacks explicit %s: %v", item["number"], field, item)
 			}

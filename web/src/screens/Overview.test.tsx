@@ -924,6 +924,19 @@ describe("S-366-10 Home rows follow the list's state table", () => {
     }
   });
 
+  it("S-366-10d never says nothing needs you while another pull request holds the decision", () => {
+    const item = prSummary({ ...heldPR(), outdated_by: "pull_request", decided_in_pr: 9 });
+    const html = renderToStaticMarkup(
+      <OverviewScreen
+        session={SESSION}
+        reads={loadedReads({
+          held: { data: { items: [item], nextCursor: null }, error: null, settled: true },
+        })}
+      />,
+    );
+    expect(html).not.toContain("Nothing needs you");
+  });
+
   it("S-366-10e recent activity says passed, never passed its checks", () => {
     const html = renderToStaticMarkup(
       <OverviewScreen

@@ -103,7 +103,9 @@ A held PR should be released for one exact commit by the people the policy names
   - Who may sign doesn't change: the initiator rule and the "authors unknown"
     refusal hold for a denied PR too.
   - A release that overruled a deny keeps counting after its request expires or
-    its key is revoked, but only if the pass was recorded before that.
+    its key is revoked, but only if the pass was recorded before that. The reads
+    (`listPRs`, `explainHold`, `getReleaseRequest`) treat an ordinary release the
+    same way.
   - A deny that can't be verified fails these reads and calls with
     `chain_invalid`.
 
@@ -116,6 +118,7 @@ A held PR should be released for one exact commit by the people the policy names
 
 ## Not built yet
 
+- Reading a PR after the key of a release that no recorded pass counts was revoked (a request with too few signatures, or a pass not recorded yet): `explainHold` and the release request answer `chain_invalid` although nothing was altered (#287).
 - The Deny button (#365). Today a deny takes the two API calls.
 - Following a renamed repository: a deny stays with the repository name it was signed for.
 - Releasing a commit that is denied again after the key of an earlier release was revoked: that release can't be verified any more, so the check shows `Error` until a new push. Lists and the PR and decision reads say the commit is denied; `explainHold` and the release request answer `chain_invalid`. `needs_release` and the list can miss such a PR, because its recorded decision still says it passed.

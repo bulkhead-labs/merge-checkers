@@ -160,18 +160,18 @@ export function PullRequestsScreen({
               <PartRows rows={waiting} policy={policy} names={names} />
             </section>
           ) : null}
-          <section
-            className="pr-part"
-            data-testid={TEST_IDS.prsDecided}
-            aria-labelledby="prs-decided-title"
-          >
-            <h3 id="prs-decided-title" className="pr-part-title">
-              Decided
-            </h3>
-            {decided.length > 0 ? (
+          {decided.length > 0 ? (
+            <section
+              className="pr-part"
+              data-testid={TEST_IDS.prsDecided}
+              aria-labelledby="prs-decided-title"
+            >
+              <h3 id="prs-decided-title" className="pr-part-title">
+                Decided
+              </h3>
               <PartRows rows={decided} policy={policy} names={names} />
-            ) : null}
-          </section>
+            </section>
+          ) : null}
           <p className="hint">
             The gate can&apos;t tell yet when a pull request was closed on GitHub, so a closed
             one may still be listed.

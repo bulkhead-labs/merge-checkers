@@ -1,6 +1,6 @@
 /**
  * S-366 random walk over the one pull request list: a small model of the gate
- * takes random steps (new pull request, push, a check result, an advisory
+ * takes random steps (new pull request, push, push back to an earlier commit, a check result, an advisory
  * objection, deny, second deny, release, overrule, new rules, restart). The
  * page does Refresh, Load more and live updates, and answers come early, late,
  * never or as a 500. After every step the rows must be what the model last
@@ -96,10 +96,41 @@ interface MPR {
   deniedNeeded: number;
   deniedReason: string | null;
   releasedBy: string[] | null;
+  /** The decision each earlier commit got, by head. */
+  earlier: Map<string, Decided>;
+}
+
+/** What belongs to a commit's decision and comes back with that commit. */
+type Decided = Pick<
+  MPR,
+  | "decisionHead"
+  | "decisionBase"
+  | "decisionBaseRef"
+  | "decisionPolicy"
+  | "openedSeq"
+  | "status"
+  | "passes"
+  | "recordedSeq"
+  | "complete"
+  | "valid"
+  | "verdicts"
+  | "denyState"
+  | "deniedPeople"
+  | "deniedNeeded"
+  | "deniedReason"
+  | "releasedBy"
+>;
+
+function decided(pr: MPR): Decided {
+  const { number: _number, title: _title, head: _head, base: _base, baseRef: _baseRef, earlier: _earlier, ...rest } = pr;
+  return { ...rest };
 }
 
 interface Snapshot {
   prs: PRSummary[];
+  /** Worked out from each commit's own decision, never from the row sent. */
+  waitsForPerson: string[];
+  hasOwnDecision: string[];
   policyHash: string;
 }
 
@@ -141,6 +172,7 @@ class ListModel {
       deniedNeeded: 0,
       deniedReason: null,
       releasedBy: null,
+      earlier: new Map(),
     };
     this.prs.push(pr);
     return pr;
@@ -195,7 +227,24 @@ class ListModel {
     const rows = this.prs
       .map((pr) => this.rowView(pr))
       .sort((a, b) => b.decision.opened_seq - a.decision.opened_seq);
-    this.snapshots.set(this.version, { prs: rows, policyHash: this.policyHash });
+    const own = this.prs.flatMap((pr) => {
+      const decision = pr.decisionHead === pr.head ? decided(pr) : pr.earlier.get(pr.head);
+      return decision ? [{ title: pr.title, decision }] : [];
+    });
+    this.snapshots.set(this.version, {
+      prs: rows,
+      policyHash: this.policyHash,
+      hasOwnDecision: own.map(({ title }) => title),
+      waitsForPerson: own
+        .filter(
+          ({ decision: d }) =>
+            d.decisionPolicy === this.policyHash &&
+            (d.status === "held" || d.status === "pending") &&
+            d.passes === false &&
+            (d.denyState === "none" || d.denyState === "below"),
+        )
+        .map(({ title }) => title),
+    });
   }
 
   snapshot(version: number): Snapshot {
@@ -242,6 +291,7 @@ class ListModel {
     const choices = [
       "new_pr",
       "push",
+      "push_back",
       "check",
       "advisory",
       "deny",
@@ -261,13 +311,31 @@ class ListModel {
     if (name === "second_deny" && !this.prs.some((p) => p.deniedPeople.length === 1)) {
       name = "deny";
     }
+    if (name === "push_back" && !this.prs.some((p) => [...p.earlier.keys()].some((head) => head !== p.head))) {
+      name = "push";
+    }
     switch (name) {
       case "new_pr":
         this.addPr();
         break;
       case "push": {
         const pr = this.pick(random);
+        pr.earlier.set(pr.decisionHead, decided(pr));
         pr.head = `${pr.number}h${++this.pushCount}`;
+        break;
+      }
+      case "push_back": {
+        // The gate starts no checks for a commit it already decided: the list
+        // shows that commit's own decision again.
+        const pr = this.prs.find((p) => [...p.earlier.keys()].some((head) => head !== p.head))!;
+        const heads = [...pr.earlier.keys()].filter((head) => head !== pr.head);
+        const head = heads[Math.floor(random() * heads.length)]!;
+        if (pr.decisionHead === pr.head) {
+          coverage.backOverOwnDecision = true;
+        }
+        pr.earlier.set(pr.decisionHead, decided(pr));
+        pr.head = head;
+        Object.assign(pr, pr.earlier.get(head)!);
         break;
       }
       case "check": {
@@ -386,6 +454,8 @@ const coverage = {
   errorBanner: false,
   emptyClaim: false,
   noPrsClaim: false,
+  backOverOwnDecision: false,
+  heldAfterBack: false,
 };
 
 function display(sentence: string): string {
@@ -501,6 +571,15 @@ async function walk(seed: number): Promise<void> {
         return cls.part === "needs" || cls.incomplete;
       });
       expect(bad, `${message}\nnothing needs a decision was not true`).toBe(false);
+    }
+    // What a person must do, from the commits' own decisions and not from the
+    // rows: this holds even if the rows sent were the wrong ones.
+    const needsRows = rows.filter((row) => row.startsWith("needs|")).map((row) => row.split("|")[1]);
+    expect([...needsRows].sort(), `${message}\nrows that wait for a person`).toEqual([...snap.waitsForPerson].sort());
+    for (const row of rows) {
+      if (row.includes("Wait for the new checks.")) {
+        expect(snap.hasOwnDecision, `${message}\nno new checks will come: ${row}`).not.toContain(row.split("|")[1]);
+      }
     }
     if (text.includes("No pull requests with a decision yet.")) {
       coverage.noPrsClaim = true;
@@ -660,6 +739,9 @@ async function walk(seed: number): Promise<void> {
     }
     const action = model.step(random);
     log.push(`step ${step}: ${action}`);
+    if (action === "push_back" && model.snapshot(model.version).waitsForPerson.length > 0) {
+      coverage.heldAfterBack = true;
+    }
     if (action === "new_rules") {
       if (await clickRefresh()) {
         await drive({ force: "good" });
@@ -735,5 +817,7 @@ describe("S-366 random steps", () => {
     expect(coverage.stale).toBe(true);
     expect(coverage.errorBanner).toBe(true);
     expect(coverage.emptyClaim).toBe(true);
+    expect(coverage.backOverOwnDecision).toBe(true);
+    expect(coverage.heldAfterBack).toBe(true);
   }, 120_000);
 });
