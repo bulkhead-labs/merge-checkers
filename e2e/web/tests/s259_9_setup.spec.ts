@@ -8,6 +8,7 @@ import {
   waitCheck,
 } from "./support/control";
 import {
+  approveOnScreen,
   approveReleaseSuccess,
   assertMergeAllowed,
   newHuman,
@@ -99,10 +100,7 @@ test("S-259-9 fresh stack setup to a released PR without opening the policy edit
     const approvalSummary = page.getByTestId("proposal-starter-summary");
     await expect(approvalSummary).toBeVisible({ timeout: 15_000 });
     await expect(approvalSummary).toContainText("No wait");
-    await page.getByTestId("proposal-approve-button").click();
-    await expect(page.getByText("Proposal applied.", { exact: true })).toBeVisible({
-      timeout: 15_000,
-    });
+    await approveOnScreen(page);
     await page.getByRole("link", { name: "Next: require the check on GitHub" }).click();
     await expect(page.getByTestId("setup")).toBeVisible({ timeout: 15_000 });
 

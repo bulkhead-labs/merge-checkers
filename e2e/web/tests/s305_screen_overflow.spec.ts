@@ -15,6 +15,7 @@ import {
   appOrigin,
   approveProposal,
   approveReleaseSuccess,
+  expectApplied,
   newHuman,
   openReleaseDialog,
   openTechnicalDetails,
@@ -650,9 +651,7 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
         await page.goto(appOrigin() + starterPolicyPath, {
           waitUntil: "domcontentloaded",
         });
-        await expect(page.getByText("Proposal applied.", { exact: true })).toBeVisible({
-          timeout: 15_000,
-        });
+        await expectApplied(page);
         await expect(page.getByTestId("proposal-diff")).toBeVisible({
           timeout: 15_000,
         });
@@ -661,9 +660,7 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
         await page.goto(appOrigin() + tightenPath, {
           waitUntil: "domcontentloaded",
         });
-        await expect(page.getByText("Proposal applied.", { exact: true })).toBeVisible({
-          timeout: 15_000,
-        });
+        await expectApplied(page);
         await expect(page.getByTestId("proposal-diff")).toBeVisible({
           timeout: 15_000,
         });
@@ -683,9 +680,7 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
         await page.goto(appOrigin() + personAddPath, {
           waitUntil: "domcontentloaded",
         });
-        await expect(page.getByText("Proposal applied.", { exact: true })).toBeVisible({
-          timeout: 15_000,
-        });
+        await expectApplied(page);
         await expect(page.getByTestId("proposal-invite-create-button")).toBeVisible({
           timeout: 15_000,
         });

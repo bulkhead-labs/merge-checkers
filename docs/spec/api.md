@@ -1126,24 +1126,17 @@ specified in [`proposal-events.md`](proposal-events.md).
   other-org ids are `404 not_found`; malformed ids are `400`, missing or
   revoked credentials follow the shared gate (`401`/`403`). Responses are
   `Cache-Control: no-store`. The UI approval screen at `/proposals/{id}`
-  renders "What changes" (a plain-language effect sentence such as "May loosen
-  the gate: 2 changes in all. Applies as soon as enough admins approve.",
-  group headings for may loosen the gate, sends code or keys somewhere new,
-  tightens and other changes, and the omitted count; closed proposals say
-  applied/expired/superseded/rejected instead of promising to apply), "Full text" with
-  old and new full prompts or shortened values from this operation (derived
-  `checks.<id>.rule.protected_paths` values are resolved from the rule's
-  classes and `class_paths`; a shortened value whose path resolves on neither
-  side falls back to showing both full policies rather than "(not set)"; rule
-  changes show both full policies too; values and full policies with hidden or
-  direction-changing characters carry a warning), then the unchanged exact
-  signed action fields, display text and digest, and finally quorum with a red
-  loosening callout directly above Approve (also for a `person.add` admin
-  grant that loosens the gate). Approve is never disabled because a change is
+  shows the gate's change records grouped by risk, every other value that differs
+  between the two documents, and old and new full prompts or shortened values from this
+  operation (derived `checks.<id>.rule.protected_paths` values are resolved from the
+  rule's classes and `class_paths`; rule changes, omitted changes and values that resolve
+  on neither side show both full policies; values with hidden or direction-changing
+  characters carry a warning). Approve is never disabled because a change is
   risky: it is disabled only while the text to approve is missing (the diff
   failed to load, or a changed prompt or rule check, a shortened value, or any
   change omitted by the 200-change/64 KiB diff cap needs the full policy text
-  and it has not loaded), with a Retry button. The `/policy` proposals table
+  and it has not loaded), with a Retry button, or when the action has something the page
+  doesn't know. The `/policy` proposals table
   adds an Effect column,
   and `formatChangeDelay(undefined)` stays "Default (0s / no delay)".
 - `POST /v1/proposals/{proposal_id}/approve` (`approveProposal`, session +

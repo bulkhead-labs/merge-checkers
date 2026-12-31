@@ -3,6 +3,7 @@ import { test, expect } from "playwright/test";
 import { createProposal, getBootstrapInvite } from "./support/control";
 import {
   appOrigin,
+  approveOnScreen,
   approveProposal,
   enrollKey,
   newHuman,
@@ -77,12 +78,12 @@ test("S-195-15 policy diff loosening shows callout and applies at once", async (
     await expect(page.getByTestId("proposal-effect")).toContainText(
       "May loosen the gate:",
     );
-    await expect(page.getByTestId("proposal-effect")).toContainText(
-      "Applies as soon as enough admins approve.",
+    await expect(page.getByTestId("proposal-state")).toContainText(
+      "It starts once enough admins approve.",
     );
     const callout = page.getByTestId("proposal-loosening-callout");
     await expect(callout).toBeVisible();
-    await expect(callout).toContainText("May loosen the gate:");
+    await expect(callout).toHaveText("This may loosen the gate.");
     await expectScreenFits(page, {
       screen: "loosening proposal",
       loaded: page.getByTestId("proposal-diff"),
@@ -93,11 +94,8 @@ test("S-195-15 policy diff loosening shows callout and applies at once", async (
     await expect(approve).toBeEnabled();
     await expect(page.getByTestId("proposal-approve-blocked")).toHaveCount(0);
     await expect(page.getByTestId("proposal-retry-button")).toHaveCount(0);
-    await approve.click();
-    await expect(page.getByText("Proposal applied.", { exact: true })).toBeVisible({
-      timeout: 15_000,
-    });
-    await expect(page.getByTestId("proposal-quorum")).toContainText("satisfied");
+    await approveOnScreen(page);
+    await expect(page.getByTestId("proposal-quorum")).toContainText("1 of 1 approval so far:");
     await expectScreenFits(page, {
       screen: "applied loosening proposal",
       loaded: page.getByTestId("proposal"),

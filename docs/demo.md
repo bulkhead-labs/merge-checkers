@@ -136,13 +136,13 @@ requests." unchecked. Before you sign, copy the App address from the terminal
 same profile. Setup has no menu until the starter rules are signed; in the new
 tab, click **Pull requests** (you need it for step 5).
 Use this second tab only to watch: do not sign there. Then click **Review and
-sign** in the first tab, and on the proposal page click **Approve with your
-key** and approve with your key.
+sign** in the first tab, and on the change's page click **Approve**, then
+**Approve with your key**, and approve with your key.
 
-**You should see:** The proposal page (headed **Approve a change**) shows the
-**Starter rules** summary and **What you're approving** details. It is marked
-"May loosen the gate" because **No wait** removes the 24-hour delay for keys
-added later. After signing it says "Proposal applied." and the terminal prints
+**You should see:** The page is headed **Start with these rules** and shows the
+**Starter rules** summary and **What changes**. It says
+"This may loosen the gate." because **No wait** removes the 24-hour delay for keys
+added later. After signing it says "Applied" and the terminal prints
 `Step 4 complete: alice signed the starter rules (policy …) for
 acme/storefront.` Click **Next: require the check on GitHub** under the
 summary (or open **Setup**, next to **My keys**). The **Require the check on
@@ -207,12 +207,12 @@ release is bound to this exact commit, so a new push would hold again."
 
 **Do:** In your first tab, open **Home**. Under **Needs you**, find the
 change "Rules change: May loosen the gate. Sends code or keys somewhere new."
-and click **Review change**. Read **What changes**, then click **Approve with
-your key** and approve.
+and click **Review change**. Read **What changes**, then click **Approve**
+and **Approve with your key**, and approve.
 
-**You should see:** The proposal page is headed **Approve a change** and
+**You should see:** The page is headed **Change the rules** and
 shows **What changes** for adding `first-check` with the warning "Sends code
-or keys to a new destination." After signing it says "Proposal applied." The
+or keys to a new destination." After signing it says "Applied". The
 terminal prints `Step 8 complete: the AI review check first-check is now in
 policy <hash>.`
 
@@ -241,9 +241,9 @@ the check pipeline and finding are real. Nobody releases this one."
 ### Step 10: add Carol and invite her
 
 **Do (Alice):** In your first tab, open **People**, click **Add person**, enter
-`carol`, keep **Member**, and click **Review and sign**. On the proposal page
-check the sentence "Adds carol to this gate as a Member." and click **Approve
-with your key**; approve. After "Proposal applied.", in the **Enrollment invite**
+`carol`, keep **Member**, and click **Review and sign**. On the next page
+check the title "Add carol as a member" and click **Approve**, then **Approve
+with your key**; approve. After "Applied", in the **Enrollment invite**
 section click **Create enrollment invite**, click **Copy** on the one-time
 link (it is shown once, expires in 15 minutes, and cannot be shown again;
 keep it off any shared screen), then click **Dismiss**.
@@ -268,8 +268,8 @@ Carol creates her own key; nobody shares a key."
 ### Step 11: allow Carol to release, and she releases PR #4
 
 **Do (Alice):** In your first tab, in **People**, on carol's row, click
-**Allow to release**. On the proposal page click **Approve with your key** and
-approve.
+**Allow to release**. On the next page click **Approve**, then **Approve with
+your key**, and approve.
 
 **Do (Carol, in her profile):** In the tab where she created her key, open
 **Pull requests** and open **Deploy every night** (storefront #4) under
@@ -346,8 +346,8 @@ Do this after Carol is allowed to release and before she releases PR #4:
 
 1. In Alice's first tab, open **Rules** and click **Edit rules**.
 2. Under **Release rules**, change **Required people** to `2`.
-3. Click **Create policy change proposal**, then on the proposal page click
-   **Approve with your key** and approve. Because the starter rules have no
+3. Click **Create policy change proposal**, then on the next page click
+   **Approve** and **Approve with your key**, and approve. Because the starter rules have no
    change delay, the new rules are in force once the proposal is applied.
    Open pull requests are checked again within about a minute; until then
    PR #4's page says "A newer version is waiting" and updates by itself when the

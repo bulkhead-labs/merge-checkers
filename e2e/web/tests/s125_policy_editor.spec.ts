@@ -3,6 +3,7 @@ import { expect, test } from "playwright/test";
 import { createProposal, getBootstrapInvite } from "./support/control";
 import {
   appOrigin,
+  approveOnScreen,
   approveProposal,
   enrollKey,
   newHuman,
@@ -97,18 +98,15 @@ test("S-125-4 policy editor to proposal approval roundtrip in the browser", asyn
     const proposalPathname = new URL(page.url()).pathname;
     expect(proposalPathname).toMatch(/^\/proposals\/prp_[0-9a-f]{32}$/);
     const proposalID = proposalPathname.slice("/proposals/".length);
+    await openTechnicalDetails(page);
     await expect(page.getByTestId("proposal")).toContainText("policy.change");
     await expect(page.getByTestId("proposal-digest")).toContainText(/^[A-Za-z0-9_-]{43}$/);
     await expectScreenFits(page, {
       screen: "proposal from policy editor",
       loaded: page.getByTestId("proposal-approve-button"),
     });
-    await page.getByTestId("proposal-approve-button").click();
-    await expect(page.getByText("Proposal applied.", { exact: true })).toBeVisible({
-      timeout: 15_000,
-    });
-    await expect(page.getByTestId("proposal-quorum")).toContainText("satisfied");
-    await expect(page.getByTestId("proposal-approve-button")).toHaveCount(0);
+    await approveOnScreen(page);
+    await expect(page.getByTestId("proposal-quorum")).toContainText("1 of 1 approval so far:");
     await expectScreenFits(page, {
       screen: "applied proposal",
       loaded: page.getByTestId("proposal"),

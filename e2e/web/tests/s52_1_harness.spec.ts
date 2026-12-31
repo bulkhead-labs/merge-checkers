@@ -1,7 +1,7 @@
 import { test, expect } from "playwright/test";
 
 import { expectScreenFits } from "./support/overflow";
-import { expectNavInView } from "./support/ui";
+import { expectNavInView, openTechnicalDetails } from "./support/ui";
 
 // S-52-1: the Playwright harness runs against the real stack started by the Go
 // e2e test. It receives only the non-secret loopback app URL, never tokens,
@@ -305,6 +305,7 @@ test("S-52-1 Playwright harness loads the real stack UI with security headers", 
       waitUntil: "domcontentloaded",
     });
     await expect(page.getByTestId("proposal")).toBeVisible({ timeout: 15_000 });
+    await openTechnicalDetails(page);
     const fieldNames = page.locator("table.action-fields th[scope=row]");
     const renderedNames = (await fieldNames.allInnerTexts()).map((text) => text.trim());
     expect(renderedNames).toContain("base_policy_hash");
@@ -315,7 +316,7 @@ test("S-52-1 Playwright harness loads the real stack UI with security headers", 
     expect(await basePolicyHeader.evaluate((el) => getComputedStyle(el).textTransform)).toBe("none");
     const headingFaces = await page.evaluate(() => {
       const title = document.querySelector(".screen-heading h2") as HTMLElement;
-      const section = document.querySelector(".detail-section h3") as HTMLElement;
+      const section = document.querySelector(".decision-box h3") as HTMLElement;
       return {
         titleFamily: getComputedStyle(title).fontFamily,
         titleWeight: getComputedStyle(title).fontWeight,

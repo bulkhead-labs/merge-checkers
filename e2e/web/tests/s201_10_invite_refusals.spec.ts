@@ -77,7 +77,7 @@ test("S-201-10 invite links refuse the wrong account, reuse and age", async ({ b
     });
     await openPeople(alice.page);
     await row.getByTestId("people-new-invite-link").click();
-    await expect(alice.page.getByTestId("proposal-people-sentence")).toContainText("carol", {
+    await expect(alice.page.locator("#proposal-title")).toHaveText("Let carol add a key", {
       timeout: 15_000,
     });
     await expectScreenFits(alice.page, {

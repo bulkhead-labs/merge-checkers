@@ -2,6 +2,7 @@ import { test, expect } from "playwright/test";
 
 import { getBootstrapInvite } from "./support/control";
 import {
+  approveOnScreen,
   newHuman,
   preflightUI,
 } from "./support/ui";
@@ -147,10 +148,7 @@ test("S-259-10 setup errors, reloads and the 24-hour choice", async ({ browser }
       screen: "setup starter proposal",
       loaded: page.getByTestId("proposal-approve-button"),
     });
-    await page.getByTestId("proposal-approve-button").click();
-    await expect(page.getByText("Proposal applied.", { exact: true })).toBeVisible({
-      timeout: 15_000,
-    });
+    await approveOnScreen(page);
     // 24 hours is still in words after applying.
     await expect(approvalSummary).toContainText("24 hours");
     await expectScreenFits(page, {
