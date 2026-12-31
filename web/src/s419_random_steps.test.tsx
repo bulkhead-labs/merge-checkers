@@ -1340,6 +1340,16 @@ describe("random steps on the pull request page and the key confirmation", () =>
       { panel: RECORDED, banner: "Your deny is recorded" },
       { script: ["push, no event", "checks passed it, no event", ...DENY, "an event", "sign the deny", "touch the key", "deny signature: answered", "getPR 2: as asked"] },
     ],
+    [
+      "S-436-1 a Refresh from before the deny is answered after it",
+      { panel: RECORDED, banner: "Your deny is recorded" },
+      {
+        script: [
+          ...["push, no event", "checks passed it, no event", ...DENY_SENT, "close", "Refresh", "deny signature: answered"],
+          ...["getPR 3: as asked", "explainHold 3: as asked", "getPRContent 3: now"],
+        ],
+      },
+    ],
     ["S-436-1 a read names the deny", { panel: "Denied\n", banner: "Denied by alice" }, { script: [...DENY_RECORDED, "getPR 2: now", "explainHold 2: now"] }],
     [
       "S-436-3 the gate no longer has the deny that was started",
