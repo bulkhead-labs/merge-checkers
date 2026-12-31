@@ -84,7 +84,10 @@ export function useAddKey({
   /** What failed while the step stayed open. */
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  /** The key that this try sent last. */
   const [attempt, setAttempt] = useState<AddKeyAttempt | null>(null);
+  /** Keys from earlier tries that the gate may have added, or may still add. */
+  const [earlier, setEarlier] = useState<AddKeyAttempt[]>([]);
   const [request, setRequest] = useState<KeyRequest | null>(null);
   const [requestRead, setRequestRead] = useState<"ok" | "checking" | "failed" | "chain_invalid">("ok");
   // Clicks and late answers go by these, never by what was last rendered.
@@ -112,6 +115,7 @@ export function useAddKey({
     if (mountedRef.current) {
       end();
       setAttempt(null);
+      setEarlier([]);
       setRequest(null);
       onUnauthorized();
     }
@@ -153,6 +157,12 @@ export function useAddKey({
     runRef.current = run;
     setOpening(true);
     setNotice(null);
+    // A new try doesn't answer what became of the keys before it.
+    setEarlier(
+      [...earlier, ...(attempt ? [attempt] : [])].filter(
+        (sent) => addKeyResult(sent, list.latestKeys())?.kind === "unknown",
+      ),
+    );
     setAttempt(null);
     onStart();
     try {
@@ -287,6 +297,10 @@ export function useAddKey({
 
   /** What is known now about the key that was sent last. */
   const result = attempt && addKeyResult(attempt, list.keys);
+  const earlierResults = earlier.flatMap((sent) => {
+    const known = addKeyResult(sent, list.keys);
+    return known ? [{ ...known, credentialId: sent.credentialId }] : [];
+  });
 
   const close = () => {
     const run = runRef.current;
@@ -346,6 +360,7 @@ export function useAddKey({
     error,
     notice,
     result,
+    earlierResults,
     request,
     requestRead,
     start,

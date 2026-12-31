@@ -56,27 +56,27 @@ const OTHER_PERSON = read({
 const ADDED = { kind: "added", text: "Your new key was added." };
 const CHECKING = { kind: "checking", text: "Checking whether your new key was added…" };
 const UNCHECKED = {
-  kind: "ended",
+  kind: "unknown",
   text: "We couldn't check whether your new key was added. Use Refresh to check again.",
 };
 const UNCONFIRMED =
   "We couldn't confirm that your new key was added. It wasn't on your account when we checked. Use Refresh to check again.";
-const LEFTOVER = "Your browser may still show the new passkey. It won't work here, so you can delete it.";
+const LEFTOVER = "Your browser may still show the passkey you just made. It won't work here, so you can delete it.";
 const CHAIN =
   "The gate's event log failed its check. Don't release anything until an admin has looked at it.";
 const refused = (status: number, detail: string) => new FlowError(detail, status, "forbidden");
 
 describe("what My keys says about a new key", () => {
-  it.each<[string, FlowError, string, "retry" | "ended"]>([
-    ["403, synced passkey", refused(403, SYNCED_REFUSED), `No key was added. ${SYNCED_REFUSED} Try another key. ${LEFTOVER}`, "retry"],
-    ["403, key model", refused(403, MODEL_REFUSED), `No key was added. ${MODEL_REFUSED} ${LEFTOVER}`, "retry"],
-    ["403", refused(403, "caller is not allowed to perform this operation"), `No key was added. The gate refused this key. Try another key. ${LEFTOVER}`, "retry"],
-    ["400", refused(400, "invalid parameter"), `No key was added. The gate refused this key. Try another key. ${LEFTOVER}`, "retry"],
-    ["409 invalid_state", new FlowError(RESTART, 409, "invalid_state"), `No key was added. ${RESTART}`, "ended"],
-    ["429", new FlowError("too many requests", 429), "No key was added. too many requests", "ended"],
-    ["no answer", new FlowError("failed to fetch"), UNCONFIRMED, "ended"],
-    ["500", new FlowError("internal", 500, "internal"), UNCONFIRMED, "ended"],
-    ["an unreadable 201", new FlowError("bad JSON", 201), UNCONFIRMED, "ended"],
+  it.each<[string, FlowError, string, "retry" | "ended" | "unknown"]>([
+    ["403, synced passkey", refused(403, SYNCED_REFUSED), `No key was added this time. ${SYNCED_REFUSED} Try another key. ${LEFTOVER}`, "retry"],
+    ["403, key model", refused(403, MODEL_REFUSED), `No key was added this time. ${MODEL_REFUSED} ${LEFTOVER}`, "retry"],
+    ["403", refused(403, "caller is not allowed to perform this operation"), `No key was added this time. The gate refused this key. Try another key. ${LEFTOVER}`, "retry"],
+    ["400", refused(400, "invalid parameter"), `No key was added this time. The gate refused this key. Try another key. ${LEFTOVER}`, "retry"],
+    ["409 invalid_state", new FlowError(RESTART, 409, "invalid_state"), `No key was added this time. ${RESTART}`, "ended"],
+    ["429", new FlowError("too many requests", 429), "No key was added this time. too many requests", "ended"],
+    ["no answer", new FlowError("failed to fetch"), UNCONFIRMED, "unknown"],
+    ["500", new FlowError("internal", 500, "internal"), UNCONFIRMED, "unknown"],
+    ["an unreadable 201", new FlowError("bad JSON", 201), UNCONFIRMED, "unknown"],
   ])("S-369-4 every finish outcome against found, not found and unread: %s", (_name, error, text, kind) => {
     const sent = attempt(finishFailure(error));
     expect(addKeyResult(sent, NOT_YET)).toEqual(CHECKING);
@@ -106,7 +106,7 @@ describe("what My keys says about a new key", () => {
     expect(addKeyResult(lost, read({ items: [waits], readAt: 4 }))?.text).toBe(waitsText);
 
     const conflict = attempt(finishFailure(new FlowError("resource conflict", 409, "conflict")));
-    const known = "No key was added. This key is already known to this gate. Use a different one.";
+    const known = "No key was added this time. This key is already known to this gate. Use a different one.";
     expect(addKeyResult(conflict, NOT_YET)).toEqual(CHECKING);
     expect(addKeyResult(conflict, FOUND)?.text).toBe("This key is already on your account.");
     expect(addKeyResult(conflict, NOT_FOUND)).toEqual({ kind: "retry", text: known });
@@ -132,13 +132,13 @@ describe("what My keys says about a new key", () => {
   it("S-369-2 says after every failed confirmation that no key was added", () => {
     const go = "Choose Add another key to";
     expect(confirmFailure(new FlowError("no", 403, "forbidden"))).toBe(
-      `No key was added. The gate refused this signature. ${go} start again.`,
+      `No key was added this time. The gate refused this signature. ${go} start again.`,
     );
-    expect(confirmFailure(new FlowError(RESTART, 409, "invalid_state"))).toBe(`No key was added. ${RESTART}`);
+    expect(confirmFailure(new FlowError(RESTART, 409, "invalid_state"))).toBe(`No key was added this time. ${RESTART}`);
     expect(confirmFailure(new FlowError("failed to fetch"))).toBe(
-      `No key was added, but we couldn't confirm that your signature arrived. ${go} go on.`,
+      `No key was added this time, but we couldn't confirm that your signature arrived. ${go} go on.`,
     );
-    expect(confirmFailure(new FlowError("x", 500, "chain_invalid"))).toBe(`No key was added. ${CHAIN}`);
+    expect(confirmFailure(new FlowError("x", 500, "chain_invalid"))).toBe(`No key was added this time. ${CHAIN}`);
   });
 });
 

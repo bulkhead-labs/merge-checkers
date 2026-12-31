@@ -874,13 +874,19 @@ returns)
 - "Your new key was added." needs the gate's 201 or the key in the key list.
   After any other answer the page reads the list first, and says "Checking whether
   your new key was added…". The sentence is worked out from the newest list each
-  time. After a lost answer it never says that no key was added.
+  time.
+- After a lost answer the gate may have added the key, or may still do it. That
+  stays on the page, as "About an earlier try: …", also while and after the person
+  tries again, until a key list settles it. Leaving or reloading the page
+  forgets it, and the list shows the keys the account has by then. So a try that failed
+  only says "No key was added this time", never that the account has no new key.
 - When the request still needs approval or time, a panel says so, with the count,
   the times and a link. Refresh rereads it. It isn't kept over a reload; Add
   another key shows it again without a second request.
 - `web/src/s369_random_steps.test.tsx` takes the flow through random steps, with
   lost and late answers, a second tab and gate restarts. It fails when the page and the
-  gate disagree on whether a key was added.
+  gate disagree on whether a key was added, or when the page forgets a key whose
+  answer was lost.
 
 **Last-key warning** (My keys, People and the approval page; `lastKeyWarning` in
 `lib/keystate.ts`)

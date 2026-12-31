@@ -1,6 +1,6 @@
 import type { PersonEntry, Session } from "../api/client";
 import { proposalStartPath } from "../auth/flows";
-import { requestPanel } from "../lib/addkey";
+import { earlierText, requestPanel } from "../lib/addkey";
 import type { AddKey } from "../lib/useAddKey";
 import { TEST_IDS } from "../testids";
 import { Callout } from "./Callout";
@@ -29,6 +29,11 @@ export function AddKeyStatus({ add, session, isAdmin, people, now }: AddKeyStatu
   return (
     <>
       <div role="status" data-testid={TEST_IDS.addKeyStatus}>
+        {add.earlierResults.map((earlier) => (
+          <Callout key={earlier.credentialId} tone={earlier.kind === "added" ? "good" : "info"}>
+            {earlierText(earlier)}
+          </Callout>
+        ))}
         {result ? (
           <Callout tone={result.kind === "added" ? "good" : result.kind === "retry" ? "warning" : "info"}>
             {result.text}

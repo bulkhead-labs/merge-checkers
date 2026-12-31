@@ -14,13 +14,16 @@ import { formatWhen } from "./keystate";
 /**
  * What My keys says while a person adds another key. The page never decides that
  * a key was added: only the gate's 201, or the key in the key list, does.
+ * An earlier try whose answer was lost may still have added one, so when a try
+ * fails the page says what happened "this time", never what the account has.
  */
+const NOT_THIS_TIME = "No key was added this time";
 
 export const START_AGAIN = "Choose Add another key to start again.";
 export const GO_ON = "Choose Add another key to go on.";
-export const CLOSED = `No key was added. ${GO_ON}`;
+export const CLOSED = `${NOT_THIS_TIME}. ${GO_ON}`;
 const OTHER_PERSON = "This browser is now signed in as someone else. Reload this page.";
-const NO_MATCH = "The gate's answer doesn't match your request. Nothing was signed.";
+const NO_MATCH = "The gate's answer doesn't match your request, so your key wasn't asked to sign it.";
 
 /** Null when there is no wait or the rules aren't known. */
 export function newKeyWaitText(policy: PolicyDocument | null): string | null {
@@ -65,13 +68,13 @@ export function confirmFailure(error: unknown): string {
   const failed = signingFailure(error);
   switch (failed.kind) {
     case "refused":
-      return `No key was added. The gate refused this signature. ${START_AGAIN}`;
+      return `${NOT_THIS_TIME}. The gate refused this signature. ${START_AGAIN}`;
     case "unconfirmed":
       return isChainInvalid(error)
-        ? `No key was added. ${gateErrorMessage(error)}`
-        : `No key was added, but we couldn't confirm that your signature arrived. ${GO_ON}`;
+        ? `${NOT_THIS_TIME}. ${gateErrorMessage(error)}`
+        : `${NOT_THIS_TIME}, but we couldn't confirm that your signature arrived. ${GO_ON}`;
     default:
-      return `No key was added. ${failed.message}`;
+      return `${NOT_THIS_TIME}. ${failed.message}`;
   }
 }
 
@@ -79,12 +82,12 @@ export function confirmFailure(error: unknown): string {
 export function createFailure(error: unknown): string {
   const code = error instanceof FlowError ? error.code : undefined;
   if (code === "webauthn_cancelled") {
-    return "No key was added. The prompt was cancelled or timed out. Try again when you're ready.";
+    return `${NOT_THIS_TIME}. The prompt was cancelled or timed out. Try again when you're ready.`;
   }
   if (code === "webauthn_already_registered") {
-    return "No key was added. This key is already on your account. Use a different one.";
+    return `${NOT_THIS_TIME}. This key is already on your account. Use a different one.`;
   }
-  return `No key was added. ${errorMessage(error)}`;
+  return `${NOT_THIS_TIME}. ${errorMessage(error)}`;
 }
 
 export function isChainInvalid(error: unknown): boolean {
@@ -143,8 +146,11 @@ export interface KeyRead {
 }
 
 export interface AddKeyResult {
-  /** "retry": the key was refused and the step is still open. "ended": it isn't. */
-  kind: "adding" | "checking" | "added" | "retry" | "ended";
+  /**
+   * "retry": the key was refused and the step is still open. "ended": it isn't.
+   * "unknown": the gate may have added the key, or may still do it.
+   */
+  kind: "adding" | "checking" | "added" | "retry" | "ended" | "unknown";
   text: string;
 }
 
@@ -160,19 +166,19 @@ function notAdded(finish: Exclude<FinishAnswer, { kind: "added" }>): AddKeyResul
       const again = finish.reason.endsWith("Try another key.") ? "" : " Try another key.";
       return {
         kind: "retry",
-        text: `No key was added. ${finish.reason}${again} Your browser may still show the new passkey. It won't work here, so you can delete it.`,
+        text: `${NOT_THIS_TIME}. ${finish.reason}${again} Your browser may still show the passkey you just made. It won't work here, so you can delete it.`,
       };
     }
     case "conflict":
       return {
         kind: "retry",
-        text: "No key was added. This key is already known to this gate. Use a different one.",
+        text: `${NOT_THIS_TIME}. This key is already known to this gate. Use a different one.`,
       };
     case "stopped":
-      return { kind: "ended", text: `No key was added. ${finish.reason}` };
+      return { kind: "ended", text: `${NOT_THIS_TIME}. ${finish.reason}` };
     case "lost":
       return {
-        kind: "ended",
+        kind: "unknown",
         text: "We couldn't confirm that your new key was added. It wasn't on your account when we checked. Use Refresh to check again.",
       };
   }
@@ -209,11 +215,18 @@ export function addKeyResult(attempt: AddKeyAttempt, keys: KeyRead): AddKeyResul
   }
   return keys.failedAt !== null && keys.failedAt > attempt.after
     ? {
-        kind: "ended",
+        kind: "unknown",
         text: `${warning}We couldn't check whether your new key was added. Use Refresh to check again.`,
       }
     : { kind: "checking", text: "Checking whether your new key was added…" };
 }
+
+/**
+ * The result of a try from before this one. What a refused key said about "this
+ * time" and the passkey "you just made" would now be read as about another key.
+ */
+export const earlierText = ({ text }: AddKeyResult) =>
+  `About an earlier try: ${text.startsWith(NOT_THIS_TIME) ? "No key was added then." : text}`;
 
 /** The person's own request to add a key; only getProposal's answer has the approvals. */
 export type KeyRequest = ProposalSummary | Proposal;

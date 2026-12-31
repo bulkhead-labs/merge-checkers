@@ -183,9 +183,9 @@ describe("adding another key", () => {
   });
 
   it.each([
-    ["confirm", 403, "forbidden", "caller is not allowed", `No key was added. The gate refused this signature. ${START_AGAIN}`],
-    ["confirm", 409, "invalid_state", RESTART, `No key was added. ${RESTART}`],
-    ["finish", 409, "invalid_state", RESTART, `No key was added. ${RESTART}`],
+    ["confirm", 403, "forbidden", "caller is not allowed", `No key was added this time. The gate refused this signature. ${START_AGAIN}`],
+    ["confirm", 409, "invalid_state", RESTART, `No key was added this time. ${RESTART}`],
+    ["finish", 409, "invalid_state", RESTART, `No key was added this time. ${RESTART}`],
   ] as const)(
     "S-369-2 a used, run out or replaced step adds nothing and says to start again: %s %i",
     async (step, code, name, detail, said) => {
@@ -220,10 +220,10 @@ describe("adding another key", () => {
     await press(TEST_IDS.keyConfirmationConfirm);
     await press(TEST_IDS.keyConfirmationClose);
     expect(gate.prompts[0]!.aborted).toBe(true);
-    expect(status()).toBe(`No key was added. ${GO_ON}`);
+    expect(status()).toBe(`No key was added this time. ${GO_ON}`);
     await gate.prompts[0]!.touchKey();
     expect(gate.pending).toHaveLength(0);
-    expect(status()).toBe(`No key was added. ${GO_ON}`);
+    expect(status()).toBe(`No key was added this time. ${GO_ON}`);
 
     await toStep2();
     expect(status()).toBe("");
@@ -232,7 +232,7 @@ describe("adding another key", () => {
     expect(gate.newKeyPrompts[0]!.aborted).toBe(true);
     await gate.newKeyPrompts[0]!.touchKey();
     expect(gate.pending).toHaveLength(0);
-    expect(status()).toBe(`No key was added. ${GO_ON}`);
+    expect(status()).toBe(`No key was added this time. ${GO_ON}`);
 
     // A confirmation that was sent before closing opens nothing when it is answered late.
     await add();
@@ -242,7 +242,7 @@ describe("adding another key", () => {
     await press(TEST_IDS.keyConfirmationClose);
     await late.json(WINDOW);
     expect(step2()).toBeNull();
-    expect(status()).toBe(`No key was added. ${GO_ON}`);
+    expect(status()).toBe(`No key was added this time. ${GO_ON}`);
 
     // Leaving the page does the same.
     await toStep2();
@@ -265,20 +265,20 @@ describe("adding another key", () => {
     await gate.request(CONFIRM, "POST").json(WINDOW);
     await press(TEST_IDS.addKeyCreate);
     await gate.newKeyPrompts[0]!.cancel();
-    expect(step2()).toContain("No key was added. The prompt was cancelled or timed out. Try again when you're ready.");
+    expect(step2()).toContain("No key was added this time. The prompt was cancelled or timed out. Try again when you're ready.");
     await press(TEST_IDS.addKeyCreate);
     expect(step2()).not.toContain("No key was added");
     await gate.newKeyPrompts[1]!.fail("already_registered", "x");
-    expect(step2()).toContain("No key was added. This key is already on your account. Use a different one.");
+    expect(step2()).toContain("No key was added this time. This key is already on your account. Use a different one.");
     await press(TEST_IDS.addKeyCreate);
     await gate.newKeyPrompts[2]!.fail("unavailable", "This browser can't use passkeys here.");
-    expect(step2()).toContain("No key was added. This browser can't use passkeys here.");
+    expect(step2()).toContain("No key was added this time. This browser can't use passkeys here.");
     expect(gate.pending).toHaveLength(0);
   });
 
   const enroll = request().action as Record<string, unknown>;
   const OTHER = "This browser is now signed in as someone else. Reload this page.";
-  const MISMATCH = "The gate's answer doesn't match your request. Nothing was signed.";
+  const MISMATCH = "The gate's answer doesn't match your request, so your key wasn't asked to sign it.";
   const options = beginAnswer(PENDING).confirm!.options;
   it.each([
     ["another person", beginAnswer({ action: { ...enroll, person_id: BOB } as never }), OTHER],
@@ -336,7 +336,7 @@ describe("adding another key", () => {
       const sent = gate.request(CONFIRM, "POST");
       await (lose === "drop" ? sent.drop() : lose === "500" ? sent.problem(500, "internal") : wait(60_000));
       expect(alerts()).toEqual([
-        `No key was added, but we couldn't confirm that your signature arrived. ${GO_ON}`,
+        `No key was added this time, but we couldn't confirm that your signature arrived. ${GO_ON}`,
       ]);
       expect(step1()).toBeNull();
       expect(gate.pending).toHaveLength(0);
@@ -510,7 +510,7 @@ describe("adding another key", () => {
     await gate.request("/keys").json({ items: [KEY] });
     const stays = code === 403 || code === 400 || name === "conflict";
     if (stays) {
-      expect(step2()).toContain("No key was added.");
+      expect(step2()).toContain("No key was added this time.");
       await press(TEST_IDS.addKeyCreate);
       expect(step2()).not.toContain("No key was added");
       await gate.newKeyPrompts.at(-1)!.touchKey("Fourth");
@@ -520,7 +520,7 @@ describe("adding another key", () => {
     } else {
       expect(step2()).toBeNull();
       expect(status()).toContain(
-        name === "invalid_state" ? "No key was added." : "It wasn't on your account when we checked.",
+        name === "invalid_state" ? "No key was added this time." : "It wasn't on your account when we checked.",
       );
     }
   });
@@ -574,6 +574,90 @@ describe("adding another key", () => {
     expect(status()).toBe("");
   });
 
+  it.each([
+    ["step 1 closed", "status", `No key was added this time. ${GO_ON}`],
+    ["step 2 closed", "status", `No key was added this time. ${GO_ON}`],
+    ["step 2 prompt cancelled", "step 2", "No key was added this time. The prompt was cancelled"],
+    ["confirm 403", "alert", "No key was added this time. The gate refused this signature."],
+    ["confirm 409", "alert", `No key was added this time. ${RESTART}`],
+    ["confirm lost", "alert", "No key was added this time, but we couldn't confirm that your signature arrived."],
+    ["begin lost", "alert", "Can't reach the gate."],
+    ["the new key refused", "step 2", `No key was added this time. ${SYNCED_REFUSED}`],
+  ] as const)("S-369-4 a key whose answer was lost stays open while another try fails: %s", async (how, where, said) => {
+    const UNREAD = "About an earlier try: We couldn't check whether your new key was added. Use Refresh to check again.";
+    const LATER = { ...NEW_KEY, credential_id: "Later" };
+    await open();
+    await toFinish();
+    // The gate adds the key, but neither its answer nor the list arrives.
+    await gate.request(FINISH, "POST").drop();
+    await gate.request("/keys").drop();
+    expect(status()).toBe(UNREAD.replace("About an earlier try: ", ""));
+
+    if (how === "begin lost") {
+      await press(TEST_IDS.keysAddButton);
+      expect(status()).toBe(UNREAD);
+      await gate.request(BEGIN, "POST").drop();
+    } else if (/^step 2|refused/.test(how)) {
+      await toStep2();
+      expect(status()).toBe(UNREAD);
+      await press(TEST_IDS.addKeyCreate);
+      if (how === "the new key refused") {
+        await gate.newKeyPrompts.at(-1)!.touchKey("Second");
+        await gate.request(FINISH, "POST").problem(403, "forbidden", SYNCED_REFUSED);
+        await gate.request("/keys").json({ items: [KEY] });
+      } else {
+        await (how === "step 2 closed" ? press(TEST_IDS.addKeyClose) : gate.newKeyPrompts.at(-1)!.cancel());
+      }
+    } else {
+      await add();
+      expect(status()).toBe(UNREAD);
+      if (how === "step 1 closed") {
+        await press(TEST_IDS.keyConfirmationClose);
+      } else {
+        await press(TEST_IDS.keyConfirmationConfirm);
+        await gate.prompts.at(-1)!.touchKey();
+        const sent = gate.request(CONFIRM, "POST");
+        await (how === "confirm lost"
+          ? sent.drop()
+          : how === "confirm 403"
+            ? sent.problem(403, "forbidden", "no")
+            : sent.problem(409, "invalid_state", RESTART));
+      }
+    }
+    expect(where === "status" ? status() : where === "alert" ? alerts().join() : step2()).toContain(said);
+    // Nothing on the page says that the account has no new key.
+    expect(gate.text).not.toMatch(/No key was added(?! this time)/);
+    expect(status()).toContain(
+      how === "the new key refused"
+        ? "About an earlier try: We couldn't confirm that your new key was added. It wasn't on your account when we checked."
+        : UNREAD,
+    );
+    // A list that has the key settles it, also behind an open dialog.
+    await press(TEST_IDS.keysRefreshButton);
+    await gate.request("/keys").json({ items: [KEY, NEW_KEY] });
+    expect(status()).toContain("About an earlier try: Your new key was added.");
+    if (step2()) {
+      await press(TEST_IDS.addKeyClose);
+    }
+    // Settled: the next try starts without it.
+    await toFinish(undefined, "Later");
+    expect(status()).toBe("");
+    await gate.request(FINISH, "POST").json({ credential: LATER }, 201);
+    expect(status()).toBe("Your new key was added.");
+  });
+
+  it("S-369-4 a key that was refused earlier isn't mixed up with the one just added", async () => {
+    await open();
+    await toFinish(undefined, "Refused");
+    await gate.request(FINISH, "POST").problem(403, "forbidden", SYNCED_REFUSED);
+    await gate.request("/keys").drop();
+    await toFinish();
+    await gate.request(FINISH, "POST").json({ credential: NEW_KEY }, 201);
+    expect(status()).toContain("About an earlier try: We couldn't check whether your new key was added.");
+    await gate.request("/keys").json({ items: [KEY, NEW_KEY] });
+    expect(status()).toMatch(/^About an earlier try: No key was added then\.\s*Your new key was added\.$/);
+  });
+
   it("S-369-4 closing while the key is sent still shows the result", async () => {
     await open();
     await toFinish();
@@ -591,7 +675,7 @@ describe("adding another key", () => {
     expect(status()).toBe(CHECKING);
     await gate.request("/keys").json({ items: [KEY, NEW_KEY] });
     expect(step2()).toBeNull();
-    expect(status()).toContain(`No key was added. ${SYNCED_REFUSED}`);
+    expect(status()).toContain(`No key was added this time. ${SYNCED_REFUSED}`);
     expect(addIsOff()).toBe(false);
   });
 

@@ -26,12 +26,20 @@ import { randomNumbers } from "./testing/releaseWalk";
 
 const SEEDS = Array.from({ length: 150 }, (_, index) => index + 1);
 const STEPS = 60;
-const NOT_ADDED = /No key was added/;
-const ADDED = /Your new key was added/;
+const NOT_ADDED = /(?<!earlier try: )No key was added/;
+/** Said about the account, and not only about one try. */
+const NONE_AT_ALL = /No key was added(?! this time| then)/;
+const ADDED = /(?<!earlier try: )Your new key was added/;
+const EARLIER_ADDED = /earlier try: Your new key was added/;
+/** Every sentence about one key that was sent, except that it wasn't added. */
+const ABOUT_A_KEY = /Your new key was added|couldn't check whether|couldn't confirm that your new key|Checking whether|Adding your new key/g;
 /** The walks together must meet each of these. */
 const SENTENCES = [
   NOT_ADDED,
   ADDED,
+  EARLIER_ADDED,
+  /earlier try: We couldn't check whether/,
+  /earlier try: We couldn't confirm that/,
   /couldn't check whether/,
   /wasn't on your account/,
   /couldn't confirm that your signature/,
@@ -153,15 +161,26 @@ async function walk(seed: number): Promise<{ log: string[]; screens: string[] }>
   let newKeys = 0;
   /** The id of the key that the page's own sentence is about. */
   let sentKey: string | null = null;
+  /** Every key sent since the page was loaded, until the page could tell what became of it. */
+  let openKeys: string[] = [];
   let closedInPrompt = false;
 
-  const give = (sent: PendingRequest, answer: Answer) =>
-    answer.status < 400
+  /** Keys whose 201 reached the page. */
+  const answered = new Set<string>();
+  const give = (sent: PendingRequest, answer: Answer) => {
+    if (answer.status === 201) {
+      answered.add((answer.body as { credential: CredentialSummary }).credential.credential_id);
+    }
+    return answer.status < 400
       ? sent.json(answer.body, answer.status)
       : sent.problem(answer.status, answer.code!, answer.detail);
+  };
   const byId = (id: string) => byTestId(gate.page, id);
   const text = (id: string) => (byId(id) ? visibleText(byId(id)!) : "");
   const press = (id: string) => gate.act(() => click(byId(id)));
+
+  const gateHas = (id: string) => model.keys.some((key) => key.credential_id === id);
+  const times = (page: string, words: RegExp) => page.match(new RegExp(words, "g"))?.length ?? 0;
 
   const check = () => {
     const page = visibleText(gate.page);
@@ -171,13 +190,21 @@ async function walk(seed: number): Promise<{ log: string[]; screens: string[] }>
         met.add(String(words));
       }
     }
-    const has = sentKey !== null && model.keys.some((key) => key.credential_id === sentKey);
+    const has = sentKey !== null && gateHas(sentKey);
     if (ADDED.test(page)) {
       expect(has, "says that a key was added, which the gate doesn't have").toBe(true);
     }
     if (NOT_ADDED.test(page)) {
       expect(has, "says that no key was added, but the gate has it").toBe(false);
     }
+    const added = openKeys.filter(gateHas);
+    if (NONE_AT_ALL.test(page)) {
+      expect(added, "says that no key was added at all, but the gate has one").toEqual([]);
+    }
+    expect(times(page, EARLIER_ADDED), "says that more earlier keys were added than the gate has").toBeLessThanOrEqual(
+      added.filter((id) => id !== sentKey).length,
+    );
+    expect(times(page, ABOUT_A_KEY), `says nothing about a key that the gate has: ${added}`).toBeGreaterThanOrEqual(added.length);
     expect(model.added, "more keys than approvals").toBeLessThanOrEqual(model.approvals);
     if (closedInPrompt) {
       expect(gate.pending.filter((sent) => /confirm|finish/.test(sent.path) && !held.has(sent)), "sent after closing").toEqual([]);
@@ -189,6 +216,9 @@ async function walk(seed: number): Promise<{ log: string[]; screens: string[] }>
       const button = byId(TEST_IDS.keysAddButton);
       return button && !button.hasAttribute("aria-disabled")
         ? () => {
+            // The page knows a key once its list has it. Until then a new try must not drop it.
+            const listed = (gate.page.textContent!.match(/New\d+/g) ?? []) as string[];
+            openKeys = openKeys.filter((key) => !listed.includes(key) && !answered.has(key));
             sentKey = null;
             closedInPrompt = false;
             return press(TEST_IDS.keysAddButton);
@@ -212,6 +242,7 @@ async function walk(seed: number): Promise<{ log: string[]; screens: string[] }>
       return () => {
         if (!prompt.aborted) {
           sentKey = id;
+          openKeys.push(id);
         }
         return prompt.touchKey(id);
       };
@@ -254,6 +285,7 @@ async function walk(seed: number): Promise<{ log: string[]; screens: string[] }>
       await gate.close();
       held.clear();
       sentKey = null;
+      openKeys = [];
       closedInPrompt = false;
       gate = new FakeGate();
       gate.ignoreAbort = true;
@@ -290,9 +322,36 @@ async function walk(seed: number): Promise<{ log: string[]; screens: string[] }>
     }
   };
 
+  /** Some walks start from a key that the gate has while the page can't tell: that is rare by chance. */
+  const loseAKey = async () => {
+    log.push("starts with a key whose answer was lost");
+    model.begin();
+    model.approve();
+    const answerAll = async () => {
+      for (const sent of [...gate.pending]) {
+        await give(sent, model.handle(sent));
+      }
+    };
+    await answerAll();
+    for (const name of ["add", "press the key button", "touch the key", "press the key button", "touch the new key"]) {
+      await steps[name]!()!();
+      if (name !== "touch the new key") {
+        await answerAll();
+      }
+    }
+    const finish = gate.request("/keys/add/finish", "POST");
+    model.handle(finish);
+    await finish.drop();
+    await gate.request("/keys").drop();
+    check();
+  };
+
   try {
     gate.ignoreAbort = true;
     await gate.open("/keys");
+    if (seed % 3 === 0) {
+      await loseAKey();
+    }
     for (let count = 0; count < STEPS; count++) {
       if (gate.pending.length > 0 && random() < 0.6) {
         await network();
@@ -335,6 +394,7 @@ async function walk(seed: number): Promise<{ log: string[]; screens: string[] }>
     if (sentKey && !byId(TEST_IDS.addKeyDialog) && model.keys.some((key) => key.credential_id === sentKey)) {
       expect(text(TEST_IDS.addKeyStatus)).toMatch(ADDED);
     }
+    expect(times(visibleText(gate.page), EARLIER_ADDED)).toBe(openKeys.filter((id) => gateHas(id) && id !== sentKey).length);
     return { log, screens };
   } catch (error) {
     throw new Error(`seed ${seed}, ${(error as Error).message}\nafter:\n  ${log.join("\n  ")}\npage:\n${visibleText(gate.page)}`);

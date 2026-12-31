@@ -264,7 +264,7 @@ test("S-369-2 every step of adding a key by keyboard, its focus and its fit", as
       await expect(useKey).toHaveText("Waiting for your key…");
       await page.keyboard.press("Escape");
       await expect(step1).toHaveCount(0);
-      await expect(status).toHaveText("No key was added. Choose Add another key to go on.");
+      await expect(status).toHaveText("No key was added this time. Choose Add another key to go on.");
       await expect(add).toBeFocused();
       expect(await prompts(page)).toEqual({ get: 1, create: 0, aborted: 1 });
 
@@ -273,7 +273,7 @@ test("S-369-2 every step of adding a key by keyboard, its focus and its fit", as
       await expect(create).toHaveText("Waiting for your new key…");
       await page.keyboard.press("Escape");
       await expect(step2).toHaveCount(0);
-      await expect(status).toHaveText("No key was added. Choose Add another key to go on.");
+      await expect(status).toHaveText("No key was added this time. Choose Add another key to go on.");
       await expect(add).toBeFocused();
       expect(await prompts(page)).toEqual({ get: 1, create: 1, aborted: 1 });
     });
@@ -302,7 +302,7 @@ test("S-369-2 every step of adding a key by keyboard, its focus and its fit", as
           await fits("step 2", step2);
           await create.click();
           await touchKey(page);
-          await expect(step2.getByRole("alert")).toContainText("No key was added. This key is a synced passkey");
+          await expect(step2.getByRole("alert")).toContainText("No key was added this time. This key is a synced passkey");
           await expect(create).toHaveText("Add the new key");
           await fits("a refused key", step2);
           await expect(create).toBeInViewport({ ratio: 1 });

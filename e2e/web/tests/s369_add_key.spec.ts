@@ -31,7 +31,7 @@ test("S-369-1 add a key on My keys and sign in with it", async ({ browser }) => 
     await test.step("the key they already have isn't added again", async () => {
       await page.getByTestId("add-key-create").click();
       await expect(create).toContainText(
-        "No key was added. This key is already on your account. Use a different one.",
+        "No key was added this time. This key is already on your account. Use a different one.",
       );
     });
     await alice.takeAnotherKey();
