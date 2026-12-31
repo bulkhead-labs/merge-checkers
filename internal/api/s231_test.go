@@ -84,7 +84,7 @@ func TestS_231_1_OperationTableHasRegisteredPermission(t *testing.T) {
 	// skip permission registration.
 	wantNone := []string{
 		"ApproveProposal", "ApproveReleaseRequest", "BeginEnrollGitHubLink",
-		"BeginSignIn", "ConfirmAddKey", "EndSession", "FinishAddKey", "FinishDeny", "FinishEnroll", "FinishEnrollGitHubLink",
+		"BeginSignIn", "ConfirmAddKey", "EndSession", "FinishAddKey", "FinishDeny", "FinishEnroll", "FinishEnrollGitHubLink", "FinishRejectProposal",
 		"FinishSignIn", "GetSession", "GetSetupStatus", "InspectEnrollInvite",
 		"RedeemEnrollInvite",
 	}

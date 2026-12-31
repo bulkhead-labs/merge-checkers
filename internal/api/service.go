@@ -15,6 +15,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 	"github.com/bulkhead-labs/merge-checkers/internal/blob"
 	"github.com/bulkhead-labs/merge-checkers/internal/doctor"
+	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/enroll"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
@@ -70,7 +71,8 @@ type Service struct {
 	doctorAppID  int64
 	enroll       *enroll.Service
 	addKeys      *addKeyStore
-	denies       *denyStore
+	denies       *pendingStore[engine.DenyAction]
+	rejects      *pendingStore[engine.RejectAction]
 }
 
 // NewService returns a Service reading pool.
@@ -94,7 +96,8 @@ func NewServiceWithOptions(pool *pgxpool.Pool, opts Options) *Service {
 		pool: pool, now: now, producer: opts.Producer, blobs: opts.Blobs,
 		doctorClient: opts.DoctorClient, doctorTokens: opts.DoctorTokens, doctorAppID: opts.DoctorAppID,
 		enroll: opts.Enroll, addKeys: newAddKeyStore(defaultMaxAddKeys),
-		denies: newDenyStore(),
+		denies:  newPendingStore[engine.DenyAction](),
+		rejects: newPendingStore[engine.RejectAction](),
 	}
 }
 

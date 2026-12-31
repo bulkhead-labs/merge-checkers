@@ -33,15 +33,16 @@ The API is the product: the UI, the CLI and the MCP server should all be its cli
   `__Host-mc_session`: `Secure; HttpOnly; SameSite=Strict; Path=/`, no
   `Domain`, hash at rest; browser writes need exact `Origin` and
   `http.CrossOriginProtection`; cookie and bearer are mutually exclusive), or both; `x-mc-fresh-assertion: true` on
-  `approveReleaseRequest`, `approveProposal`, `confirmAddKey` and `finishDeny` whose body is only the
+  `approveReleaseRequest`, `approveProposal`, `confirmAddKey`, `finishDeny` and `finishRejectProposal` whose body is only the
   WebAuthn assertion over the server-computed digest; per-operation
   `x-mc-error-codes` over an extended `Problem.code` enum adding `forbidden`,
   `invalid_state`, `conflict` and `not_implemented`; optional
   `Idempotency-Key` on every non-GET operation. Only creating a release
   request, approving a release, creating a proposal and revoking a key replay a
   repeated key. Creating an invite, approving a proposal, the three steps for
-  adding a key (`beginAddKey`, `confirmAddKey`, `finishAddKey`) and the two for
-  denying a PR (`beginDeny`, `finishDeny`) only check its format, and sign-in, enrollment and session operations ignore it. `internal/api.LookupOperation`
+  adding a key (`beginAddKey`, `confirmAddKey`, `finishAddKey`), the two for
+  denying a PR (`beginDeny`, `finishDeny`) and the two for rejecting a proposal
+  (`beginRejectProposal`, `finishRejectProposal`) only check its format, and sign-in, enrollment and session operations ignore it. `internal/api.LookupOperation`
   holds the credential table (no bearer on approve, revoke, enroll, session or
   other privileged operations; bearer reaches only reads and the two propose
   starts), and `Server.Auth` refuses a valid bearer on any operation that does

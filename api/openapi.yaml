@@ -1412,9 +1412,10 @@ paths:
         409 conflict.
 
         An open proposal for the same action is returned, not replaced. An
-        approved one stays open until it applies, also after `expires_at`; one
-        without its approvals is replaced once it expires. A rejected, applied
-        or superseded proposal is closed, so the same action opens a new one.
+        approved one stays open, also after `expires_at`, until it applies, an
+        admin rejects it or another policy change supersedes it; one without its
+        approvals is replaced once it expires. A rejected, applied or superseded
+        proposal is closed, so the same action opens a new one.
         Replaying an `Idempotency-Key` returns its proposal in whatever state
         it is in, also when it was rejected: send a new key to suggest the
         change again.
@@ -1645,6 +1646,127 @@ paths:
       responses:
         '200':
           description: The proposal after this approval.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Proposal'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /proposals/{proposal_id}/reject/begin:
+    post:
+      operationId: beginRejectProposal
+      summary: Start rejecting a proposal with a key
+      description: |
+        Session-only, for a person who could approve this proposal, with a key
+        the base policy accepts now. One admin is enough, also one who suggested
+        or approved it. Returns the exact action and the options to sign it.
+        Nothing is recorded until finishRejectProposal. A proposal can be
+        rejected while it is pending and not expired, and while an approved one
+        waits for applies_at, also after expires_at. The step runs out after 5
+        minutes, and each call replaces the one that was open in this session.
+        Someone who isn't an admin of the base policy, or has no key it accepts,
+        is 403. So is an admin whose own key the proposal revokes or whom it
+        takes off the admin list, whichever key they use: another admin has to
+        reject it. A proposal that is applied, superseded, rejected, expired or
+        based on an old policy is 409 invalid_state, and so is a person whose
+        only accepted keys are still in their waiting time.
+      security:
+        - session: []
+      parameters:
+        - name: proposal_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^prp_[0-9a-f]{32}$'
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional idempotency key (1..128 bytes), validated but not replayed; each call replaces the previous step.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - forbidden
+        - invalid_parameter
+        - not_found
+        - invalid_state
+        - chain_invalid
+        - internal
+      responses:
+        '200':
+          description: The action to sign and the WebAuthn request options.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RejectBeginResponse'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /proposals/{proposal_id}/reject/finish:
+    post:
+      operationId: finishRejectProposal
+      summary: Reject a proposal with a fresh WebAuthn assertion
+      description: |
+        Session and fresh assertion only. The body is only the assertion over
+        the challenge from beginRejectProposal; the action is never
+        client-supplied. The begun reject belongs to this session and this
+        proposal and is used up by the first attempt, right or wrong. Everything
+        beginRejectProposal checks is checked again. A valid one records one
+        `credential.asserted` and one `proposal.rejected` in one transaction. The
+        proposal then never applies, the policy stays the same, and the same
+        action can be proposed again. No open reject (ran out, used, another
+        session or proposal, or a server restart) is 409 invalid_state: call
+        beginRejectProposal again. So is a proposal that closed or expired in the
+        meantime. A key that isn't the person's own or that the base policy
+        doesn't accept, a bad signature and a counter regression (which is
+        recorded) are 403. If the answer is lost, read getProposal.
+      security:
+        - session: []
+      x-mc-fresh-assertion: true
+      parameters:
+        - name: proposal_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^prp_[0-9a-f]{32}$'
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional idempotency key (1..128 bytes), validated but not replayed; a begun reject works once.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssertionApprovalRequest'
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - forbidden
+        - invalid_parameter
+        - not_found
+        - invalid_state
+        - chain_invalid
+        - internal
+      responses:
+        '200':
+          description: The rejected proposal.
           content:
             application/json:
               schema:
@@ -3197,9 +3319,54 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CredentialSummary'
+    RejectAction:
+      type: object
+      description: Mirrors engine.RejectAction; exactly what a reject signs.
+      required:
+        - action
+        - org
+        - proposal_id
+        - proposal_digest
+        - nonce
+        - expires
+      properties:
+        action:
+          type: string
+          enum: [proposal.reject]
+        org:
+          type: string
+        proposal_id:
+          type: string
+          pattern: '^prp_[0-9a-f]{32}$'
+        proposal_digest:
+          type: string
+          description: The digest of the exact change being rejected.
+        nonce:
+          type: string
+        expires:
+          type: integer
+          format: int64
+    RejectBeginResponse:
+      type: object
+      required:
+        - action
+        - display
+        - expires_at
+        - options
+      properties:
+        action:
+          $ref: '#/components/schemas/RejectAction'
+        display:
+          type: string
+          description: Plain text of the exact action being signed and of the change it rejects.
+        expires_at:
+          type: string
+          format: date-time
+        options:
+          $ref: '#/components/schemas/WebAuthnRequestOptions'
     AssertionApprovalRequest:
       type: object
-      description: A fresh WebAuthn assertion approving a stored release request or proposal, confirming a new key or denying a PR.
+      description: A fresh WebAuthn assertion approving a stored release request or proposal, confirming a new key, denying a PR or rejecting a proposal.
       required:
         - assertion
       properties:

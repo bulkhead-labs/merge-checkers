@@ -112,6 +112,8 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 		"FinishAddKey":           {http.MethodPost, "/v1/keys/add/finish", ""},
 		"BeginDeny":              {http.MethodPost, "/v1/prs/acme/app/1/deny/begin", ""},
 		"FinishDeny":             {http.MethodPost, "/v1/prs/acme/app/1/deny/finish", ""},
+		"BeginRejectProposal":    {http.MethodPost, "/v1/proposals/" + proposalID + "/reject/begin", ""},
+		"FinishRejectProposal":   {http.MethodPost, "/v1/proposals/" + proposalID + "/reject/finish", ""},
 		"CreateReleaseRequest":   {http.MethodPost, "/v1/release-requests", ""},
 		"GetReleaseRequest":      {http.MethodGet, "/v1/release-requests/" + requestID, ""},
 		"ApproveReleaseRequest":  {http.MethodPost, "/v1/release-requests/" + requestID + "/approve", ""},
@@ -124,8 +126,8 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 
 	iface := reflect.TypeOf((*apigen.ServerInterface)(nil)).Elem()
 	table := api.OperationScopes()
-	if iface.NumMethod() != 35 || len(table) != 35 || len(requests) != 35 {
-		t.Fatalf("ServerInterface=%d, credential table=%d, request table=%d; want 35 each", iface.NumMethod(), len(table), len(requests))
+	if iface.NumMethod() != 37 || len(table) != 37 || len(requests) != 37 {
+		t.Fatalf("ServerInterface=%d, credential table=%d, request table=%d; want 37 each", iface.NumMethod(), len(table), len(requests))
 	}
 	for i := 0; i < iface.NumMethod(); i++ {
 		name := iface.Method(i).Name
@@ -210,9 +212,9 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 				switch op.ID {
 				case "endSession":
 					want = http.StatusNoContent
-				case "approveReleaseRequest", "approveProposal", "createEnrollInvite", "confirmAddKey", "finishAddKey", "beginDeny", "finishDeny":
+				case "approveReleaseRequest", "approveProposal", "createEnrollInvite", "confirmAddKey", "finishAddKey", "beginDeny", "finishDeny", "finishRejectProposal":
 					want = http.StatusBadRequest
-				case "revokeKey":
+				case "revokeKey", "beginRejectProposal":
 					want = http.StatusNotFound
 				}
 				if sresp.StatusCode != want {

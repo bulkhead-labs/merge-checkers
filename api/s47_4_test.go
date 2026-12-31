@@ -13,6 +13,7 @@ func TestS_47_4_ScopedTokensRefusedOnPrivilegedOperations(t *testing.T) {
 		"beginAddKey", "confirmAddKey", "finishAddKey",
 		"approveReleaseRequest", "approveProposal",
 		"beginDeny", "finishDeny",
+		"beginRejectProposal", "finishRejectProposal",
 	}
 	for _, id := range privileged {
 		info, ok := ops[id]
@@ -47,8 +48,8 @@ func TestS_47_4_ScopedTokensRefusedOnPrivilegedOperations(t *testing.T) {
 			t.Errorf("fresh-assertion operation %s security = %q, want session only", id, s471SecuritySignature(t, info.Op))
 		}
 	}
-	if len(freshOps) != 4 || !freshOps["finishDeny"] || !freshOps["approveReleaseRequest"] || !freshOps["approveProposal"] || !freshOps["confirmAddKey"] {
-		t.Errorf("fresh-assertion operations = %v, want approveReleaseRequest, approveProposal, confirmAddKey and finishDeny", freshOps)
+	if len(freshOps) != 5 || !freshOps["finishRejectProposal"] || !freshOps["finishDeny"] || !freshOps["approveReleaseRequest"] || !freshOps["approveProposal"] || !freshOps["confirmAddKey"] {
+		t.Errorf("fresh-assertion operations = %v, want approveReleaseRequest, approveProposal, confirmAddKey, finishDeny and finishRejectProposal", freshOps)
 	}
 
 	// Bearer tokens reach only read operations and the two propose starts.

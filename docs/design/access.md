@@ -99,6 +99,10 @@ Every action should be tied to a known person or token with one named permission
   `finishDeny` needs no permission because the signature decides. Both ask for a
   person on the release list with a key the release rules accept. No role lets
   anyone deny, and a token can't.
+  Rejecting a suggested change works the same way: `beginRejectProposal` needs
+  `gate.read`, `finishRejectProposal` needs no permission, and both ask for an
+  admin of the change's base policy with a key it accepts
+  ([proposals](proposals.md#rejecting-a-change)).
   Auth rejects both cookie and bearer `400 invalid_parameter` (also malformed
   or duplicate cookies), ignores session cookies on public operations, and
   enforces `http.CrossOriginProtection` plus an exact Origin equal to the

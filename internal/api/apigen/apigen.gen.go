@@ -794,6 +794,21 @@ func (e ProposalSummaryStatus) Valid() bool {
 	}
 }
 
+// Defines values for RejectActionAction.
+const (
+	ProposalReject RejectActionAction = "proposal.reject"
+)
+
+// Valid indicates whether the value is a known member of the RejectActionAction enum.
+func (e RejectActionAction) Valid() bool {
+	switch e {
+	case ProposalReject:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ReleaseActionAction.
 const (
 	Release ReleaseActionAction = "release"
@@ -1060,7 +1075,7 @@ type Approval struct {
 	SignedAt     time.Time `json:"signed_at"`
 }
 
-// AssertionApprovalRequest A fresh WebAuthn assertion approving a stored release request or proposal, confirming a new key or denying a PR.
+// AssertionApprovalRequest A fresh WebAuthn assertion approving a stored release request or proposal, confirming a new key, denying a PR or rejecting a proposal.
 type AssertionApprovalRequest struct {
 	// Assertion A WebAuthn assertion; binary fields are unpadded base64url.
 	Assertion WebAuthnAssertion `json:"assertion"`
@@ -2261,6 +2276,34 @@ type Reason struct {
 	Subject *string `json:"subject,omitempty"`
 }
 
+// RejectAction Mirrors engine.RejectAction; exactly what a reject signs.
+type RejectAction struct {
+	Action  RejectActionAction `json:"action"`
+	Expires int64              `json:"expires"`
+	Nonce   string             `json:"nonce"`
+	Org     string             `json:"org"`
+
+	// ProposalDigest The digest of the exact change being rejected.
+	ProposalDigest string `json:"proposal_digest"`
+	ProposalId     string `json:"proposal_id"`
+}
+
+// RejectActionAction defines model for RejectAction.Action.
+type RejectActionAction string
+
+// RejectBeginResponse defines model for RejectBeginResponse.
+type RejectBeginResponse struct {
+	// Action Mirrors engine.RejectAction; exactly what a reject signs.
+	Action RejectAction `json:"action"`
+
+	// Display Plain text of the exact action being signed and of the change it rejects.
+	Display   string    `json:"display"`
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// Options Request options the UI maps to navigator.credentials.get.
+	Options WebAuthnRequestOptions `json:"options"`
+}
+
 // ReleaseAction Mirrors engine.ReleaseAction; exactly what a release signs.
 type ReleaseAction struct {
 	Action   ReleaseActionAction `json:"action"`
@@ -2544,6 +2587,18 @@ type ApproveProposalParams struct {
 	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
 }
 
+// BeginRejectProposalParams defines parameters for BeginRejectProposal.
+type BeginRejectProposalParams struct {
+	// IdempotencyKey Optional idempotency key (1..128 bytes), validated but not replayed; each call replaces the previous step.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+}
+
+// FinishRejectProposalParams defines parameters for FinishRejectProposal.
+type FinishRejectProposalParams struct {
+	// IdempotencyKey Optional idempotency key (1..128 bytes), validated but not replayed; a begun reject works once.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+}
+
 // ListPRsParams defines parameters for ListPRs.
 type ListPRsParams struct {
 	// Limit Page size, 1-100 (default 50).
@@ -2641,6 +2696,9 @@ type CreateProposalJSONRequestBody = CreateProposalRequest
 
 // ApproveProposalJSONRequestBody defines body for ApproveProposal for application/json ContentType.
 type ApproveProposalJSONRequestBody = AssertionApprovalRequest
+
+// FinishRejectProposalJSONRequestBody defines body for FinishRejectProposal for application/json ContentType.
+type FinishRejectProposalJSONRequestBody = AssertionApprovalRequest
 
 // BeginDenyJSONRequestBody defines body for BeginDeny for application/json ContentType.
 type BeginDenyJSONRequestBody = DenyBeginRequest
@@ -3508,9 +3566,10 @@ type ClientInterface interface {
 	// 409 conflict.
 	//
 	// An open proposal for the same action is returned, not replaced. An
-	// approved one stays open until it applies, also after `expires_at`; one
-	// without its approvals is replaced once it expires. A rejected, applied
-	// or superseded proposal is closed, so the same action opens a new one.
+	// approved one stays open, also after `expires_at`, until it applies, an
+	// admin rejects it or another policy change supersedes it; one without its
+	// approvals is replaced once it expires. A rejected, applied or superseded
+	// proposal is closed, so the same action opens a new one.
 	// Replaying an `Idempotency-Key` returns its proposal in whatever state
 	// it is in, also when it was rejected: send a new key to suggest the
 	// change again.
@@ -3537,9 +3596,10 @@ type ClientInterface interface {
 	// 409 conflict.
 	//
 	// An open proposal for the same action is returned, not replaced. An
-	// approved one stays open until it applies, also after `expires_at`; one
-	// without its approvals is replaced once it expires. A rejected, applied
-	// or superseded proposal is closed, so the same action opens a new one.
+	// approved one stays open, also after `expires_at`, until it applies, an
+	// admin rejects it or another policy change supersedes it; one without its
+	// approvals is replaced once it expires. A rejected, applied or superseded
+	// proposal is closed, so the same action opens a new one.
 	// Replaying an `Idempotency-Key` returns its proposal in whatever state
 	// it is in, also when it was rejected: send a new key to suggest the
 	// change again.
@@ -3615,6 +3675,67 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /proposals/{proposal_id}/policy (the `GetProposalPolicy` operationId).
 	GetProposalPolicy(ctx context.Context, proposalId string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BeginRejectProposal Start rejecting a proposal with a key
+	//
+	// Session-only, for a person who could approve this proposal, with a key
+	// the base policy accepts now. One admin is enough, also one who suggested
+	// or approved it. Returns the exact action and the options to sign it.
+	// Nothing is recorded until finishRejectProposal. A proposal can be
+	// rejected while it is pending and not expired, and while an approved one
+	// waits for applies_at, also after expires_at. The step runs out after 5
+	// minutes, and each call replaces the one that was open in this session.
+	// Someone who isn't an admin of the base policy, or has no key it accepts,
+	// is 403. So is an admin whose own key the proposal revokes or whom it
+	// takes off the admin list, whichever key they use: another admin has to
+	// reject it. A proposal that is applied, superseded, rejected, expired or
+	// based on an old policy is 409 invalid_state, and so is a person whose
+	// only accepted keys are still in their waiting time.
+	//
+	// Corresponds with POST /proposals/{proposal_id}/reject/begin (the `BeginRejectProposal` operationId).
+	BeginRejectProposal(ctx context.Context, proposalId string, params *BeginRejectProposalParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// FinishRejectProposalWithBody Reject a proposal with a fresh WebAuthn assertion
+	//
+	// Session and fresh assertion only. The body is only the assertion over
+	// the challenge from beginRejectProposal; the action is never
+	// client-supplied. The begun reject belongs to this session and this
+	// proposal and is used up by the first attempt, right or wrong. Everything
+	// beginRejectProposal checks is checked again. A valid one records one
+	// `credential.asserted` and one `proposal.rejected` in one transaction. The
+	// proposal then never applies, the policy stays the same, and the same
+	// action can be proposed again. No open reject (ran out, used, another
+	// session or proposal, or a server restart) is 409 invalid_state: call
+	// beginRejectProposal again. So is a proposal that closed or expired in the
+	// meantime. A key that isn't the person's own or that the base policy
+	// doesn't accept, a bad signature and a counter regression (which is
+	// recorded) are 403. If the answer is lost, read getProposal.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /proposals/{proposal_id}/reject/finish (the `FinishRejectProposal` operationId).
+	FinishRejectProposalWithBody(ctx context.Context, proposalId string, params *FinishRejectProposalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// FinishRejectProposal Reject a proposal with a fresh WebAuthn assertion
+	//
+	// Session and fresh assertion only. The body is only the assertion over
+	// the challenge from beginRejectProposal; the action is never
+	// client-supplied. The begun reject belongs to this session and this
+	// proposal and is used up by the first attempt, right or wrong. Everything
+	// beginRejectProposal checks is checked again. A valid one records one
+	// `credential.asserted` and one `proposal.rejected` in one transaction. The
+	// proposal then never applies, the policy stays the same, and the same
+	// action can be proposed again. No open reject (ran out, used, another
+	// session or proposal, or a server restart) is 409 invalid_state: call
+	// beginRejectProposal again. So is a proposal that closed or expired in the
+	// meantime. A key that isn't the person's own or that the base policy
+	// doesn't accept, a bad signature and a counter regression (which is
+	// recorded) are 403. If the answer is lost, read getProposal.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /proposals/{proposal_id}/reject/finish (the `FinishRejectProposal` operationId).
+	FinishRejectProposal(ctx context.Context, proposalId string, params *FinishRejectProposalParams, body FinishRejectProposalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListPRs List PRs that have at least one decision
 	//
@@ -4553,9 +4674,10 @@ func (c *Client) ListProposals(ctx context.Context, params *ListProposalsParams,
 // 409 conflict.
 //
 // An open proposal for the same action is returned, not replaced. An
-// approved one stays open until it applies, also after `expires_at`; one
-// without its approvals is replaced once it expires. A rejected, applied
-// or superseded proposal is closed, so the same action opens a new one.
+// approved one stays open, also after `expires_at`, until it applies, an
+// admin rejects it or another policy change supersedes it; one without its
+// approvals is replaced once it expires. A rejected, applied or superseded
+// proposal is closed, so the same action opens a new one.
 // Replaying an `Idempotency-Key` returns its proposal in whatever state
 // it is in, also when it was rejected: send a new key to suggest the
 // change again.
@@ -4592,9 +4714,10 @@ func (c *Client) CreateProposalWithBody(ctx context.Context, params *CreatePropo
 // 409 conflict.
 //
 // An open proposal for the same action is returned, not replaced. An
-// approved one stays open until it applies, also after `expires_at`; one
-// without its approvals is replaced once it expires. A rejected, applied
-// or superseded proposal is closed, so the same action opens a new one.
+// approved one stays open, also after `expires_at`, until it applies, an
+// admin rejects it or another policy change supersedes it; one without its
+// approvals is replaced once it expires. A rejected, applied or superseded
+// proposal is closed, so the same action opens a new one.
 // Replaying an `Idempotency-Key` returns its proposal in whatever state
 // it is in, also when it was rejected: send a new key to suggest the
 // change again.
@@ -4711,6 +4834,97 @@ func (c *Client) ApproveProposal(ctx context.Context, proposalId string, params 
 // Corresponds with GET /proposals/{proposal_id}/policy (the `GetProposalPolicy` operationId).
 func (c *Client) GetProposalPolicy(ctx context.Context, proposalId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetProposalPolicyRequest(c.Server, proposalId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BeginRejectProposal Start rejecting a proposal with a key
+//
+// Session-only, for a person who could approve this proposal, with a key
+// the base policy accepts now. One admin is enough, also one who suggested
+// or approved it. Returns the exact action and the options to sign it.
+// Nothing is recorded until finishRejectProposal. A proposal can be
+// rejected while it is pending and not expired, and while an approved one
+// waits for applies_at, also after expires_at. The step runs out after 5
+// minutes, and each call replaces the one that was open in this session.
+// Someone who isn't an admin of the base policy, or has no key it accepts,
+// is 403. So is an admin whose own key the proposal revokes or whom it
+// takes off the admin list, whichever key they use: another admin has to
+// reject it. A proposal that is applied, superseded, rejected, expired or
+// based on an old policy is 409 invalid_state, and so is a person whose
+// only accepted keys are still in their waiting time.
+//
+// Corresponds with POST /proposals/{proposal_id}/reject/begin (the `BeginRejectProposal` operationId).
+func (c *Client) BeginRejectProposal(ctx context.Context, proposalId string, params *BeginRejectProposalParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBeginRejectProposalRequest(c.Server, proposalId, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FinishRejectProposalWithBody Reject a proposal with a fresh WebAuthn assertion
+//
+// Session and fresh assertion only. The body is only the assertion over
+// the challenge from beginRejectProposal; the action is never
+// client-supplied. The begun reject belongs to this session and this
+// proposal and is used up by the first attempt, right or wrong. Everything
+// beginRejectProposal checks is checked again. A valid one records one
+// `credential.asserted` and one `proposal.rejected` in one transaction. The
+// proposal then never applies, the policy stays the same, and the same
+// action can be proposed again. No open reject (ran out, used, another
+// session or proposal, or a server restart) is 409 invalid_state: call
+// beginRejectProposal again. So is a proposal that closed or expired in the
+// meantime. A key that isn't the person's own or that the base policy
+// doesn't accept, a bad signature and a counter regression (which is
+// recorded) are 403. If the answer is lost, read getProposal.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /proposals/{proposal_id}/reject/finish (the `FinishRejectProposal` operationId).
+func (c *Client) FinishRejectProposalWithBody(ctx context.Context, proposalId string, params *FinishRejectProposalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFinishRejectProposalRequestWithBody(c.Server, proposalId, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FinishRejectProposal Reject a proposal with a fresh WebAuthn assertion
+//
+// Session and fresh assertion only. The body is only the assertion over
+// the challenge from beginRejectProposal; the action is never
+// client-supplied. The begun reject belongs to this session and this
+// proposal and is used up by the first attempt, right or wrong. Everything
+// beginRejectProposal checks is checked again. A valid one records one
+// `credential.asserted` and one `proposal.rejected` in one transaction. The
+// proposal then never applies, the policy stays the same, and the same
+// action can be proposed again. No open reject (ran out, used, another
+// session or proposal, or a server restart) is 409 invalid_state: call
+// beginRejectProposal again. So is a proposal that closed or expired in the
+// meantime. A key that isn't the person's own or that the base policy
+// doesn't accept, a bad signature and a counter regression (which is
+// recorded) are 403. If the answer is lost, read getProposal.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /proposals/{proposal_id}/reject/finish (the `FinishRejectProposal` operationId).
+func (c *Client) FinishRejectProposal(ctx context.Context, proposalId string, params *FinishRejectProposalParams, body FinishRejectProposalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFinishRejectProposalRequest(c.Server, proposalId, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -6256,6 +6470,117 @@ func NewGetProposalPolicyRequest(server string, proposalId string) (*http.Reques
 	return req, nil
 }
 
+// NewBeginRejectProposalRequest constructs an http.Request for the BeginRejectProposal method
+func NewBeginRejectProposalRequest(server string, proposalId string, params *BeginRejectProposalParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "proposal_id", proposalId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/proposals/" + pathParam0 + "/reject/begin"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewFinishRejectProposalRequest calls the generic FinishRejectProposal builder with application/json body
+func NewFinishRejectProposalRequest(server string, proposalId string, params *FinishRejectProposalParams, body FinishRejectProposalJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewFinishRejectProposalRequestWithBody(server, proposalId, params, "application/json", bodyReader)
+}
+
+// NewFinishRejectProposalRequestWithBody constructs an http.Request for the FinishRejectProposal method, with any body, and a specified content type
+func NewFinishRejectProposalRequestWithBody(server string, proposalId string, params *FinishRejectProposalParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "proposal_id", proposalId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/proposals/" + pathParam0 + "/reject/finish"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListPRsRequest constructs an http.Request for the ListPRs method
 func NewListPRsRequest(server string, params *ListPRsParams) (*http.Request, error) {
 	var err error
@@ -7414,9 +7739,10 @@ type ClientWithResponsesInterface interface {
 	// 409 conflict.
 	//
 	// An open proposal for the same action is returned, not replaced. An
-	// approved one stays open until it applies, also after `expires_at`; one
-	// without its approvals is replaced once it expires. A rejected, applied
-	// or superseded proposal is closed, so the same action opens a new one.
+	// approved one stays open, also after `expires_at`, until it applies, an
+	// admin rejects it or another policy change supersedes it; one without its
+	// approvals is replaced once it expires. A rejected, applied or superseded
+	// proposal is closed, so the same action opens a new one.
 	// Replaying an `Idempotency-Key` returns its proposal in whatever state
 	// it is in, also when it was rejected: send a new key to suggest the
 	// change again.
@@ -7443,9 +7769,10 @@ type ClientWithResponsesInterface interface {
 	// 409 conflict.
 	//
 	// An open proposal for the same action is returned, not replaced. An
-	// approved one stays open until it applies, also after `expires_at`; one
-	// without its approvals is replaced once it expires. A rejected, applied
-	// or superseded proposal is closed, so the same action opens a new one.
+	// approved one stays open, also after `expires_at`, until it applies, an
+	// admin rejects it or another policy change supersedes it; one without its
+	// approvals is replaced once it expires. A rejected, applied or superseded
+	// proposal is closed, so the same action opens a new one.
 	// Replaying an `Idempotency-Key` returns its proposal in whatever state
 	// it is in, also when it was rejected: send a new key to suggest the
 	// change again.
@@ -7525,6 +7852,69 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /proposals/{proposal_id}/policy (the `GetProposalPolicy` operationId).
 	GetProposalPolicyWithResponse(ctx context.Context, proposalId string, reqEditors ...RequestEditorFn) (*GetProposalPolicyResponse, error)
+
+	// BeginRejectProposalWithResponse Start rejecting a proposal with a key
+	//
+	// Session-only, for a person who could approve this proposal, with a key
+	// the base policy accepts now. One admin is enough, also one who suggested
+	// or approved it. Returns the exact action and the options to sign it.
+	// Nothing is recorded until finishRejectProposal. A proposal can be
+	// rejected while it is pending and not expired, and while an approved one
+	// waits for applies_at, also after expires_at. The step runs out after 5
+	// minutes, and each call replaces the one that was open in this session.
+	// Someone who isn't an admin of the base policy, or has no key it accepts,
+	// is 403. So is an admin whose own key the proposal revokes or whom it
+	// takes off the admin list, whichever key they use: another admin has to
+	// reject it. A proposal that is applied, superseded, rejected, expired or
+	// based on an old policy is 409 invalid_state, and so is a person whose
+	// only accepted keys are still in their waiting time.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /proposals/{proposal_id}/reject/begin (the `BeginRejectProposal` operationId).
+	BeginRejectProposalWithResponse(ctx context.Context, proposalId string, params *BeginRejectProposalParams, reqEditors ...RequestEditorFn) (*BeginRejectProposalResponse, error)
+
+	// FinishRejectProposalWithBodyWithResponse Reject a proposal with a fresh WebAuthn assertion
+	//
+	// Session and fresh assertion only. The body is only the assertion over
+	// the challenge from beginRejectProposal; the action is never
+	// client-supplied. The begun reject belongs to this session and this
+	// proposal and is used up by the first attempt, right or wrong. Everything
+	// beginRejectProposal checks is checked again. A valid one records one
+	// `credential.asserted` and one `proposal.rejected` in one transaction. The
+	// proposal then never applies, the policy stays the same, and the same
+	// action can be proposed again. No open reject (ran out, used, another
+	// session or proposal, or a server restart) is 409 invalid_state: call
+	// beginRejectProposal again. So is a proposal that closed or expired in the
+	// meantime. A key that isn't the person's own or that the base policy
+	// doesn't accept, a bad signature and a counter regression (which is
+	// recorded) are 403. If the answer is lost, read getProposal.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /proposals/{proposal_id}/reject/finish (the `FinishRejectProposal` operationId).
+	FinishRejectProposalWithBodyWithResponse(ctx context.Context, proposalId string, params *FinishRejectProposalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FinishRejectProposalResponse, error)
+
+	// FinishRejectProposalWithResponse Reject a proposal with a fresh WebAuthn assertion
+	//
+	// Session and fresh assertion only. The body is only the assertion over
+	// the challenge from beginRejectProposal; the action is never
+	// client-supplied. The begun reject belongs to this session and this
+	// proposal and is used up by the first attempt, right or wrong. Everything
+	// beginRejectProposal checks is checked again. A valid one records one
+	// `credential.asserted` and one `proposal.rejected` in one transaction. The
+	// proposal then never applies, the policy stays the same, and the same
+	// action can be proposed again. No open reject (ran out, used, another
+	// session or proposal, or a server restart) is 409 invalid_state: call
+	// beginRejectProposal again. So is a proposal that closed or expired in the
+	// meantime. A key that isn't the person's own or that the base policy
+	// doesn't accept, a bad signature and a counter regression (which is
+	// recorded) are 403. If the answer is lost, read getProposal.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /proposals/{proposal_id}/reject/finish (the `FinishRejectProposal` operationId).
+	FinishRejectProposalWithResponse(ctx context.Context, proposalId string, params *FinishRejectProposalParams, body FinishRejectProposalJSONRequestBody, reqEditors ...RequestEditorFn) (*FinishRejectProposalResponse, error)
 
 	// ListPRsWithResponse List PRs that have at least one decision
 	//
@@ -8883,6 +9273,102 @@ func (r GetProposalPolicyResponse) ContentType() string {
 	return ""
 }
 
+type BeginRejectProposalResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *RejectBeginResponse
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r BeginRejectProposalResponse) GetJSON200() *RejectBeginResponse {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r BeginRejectProposalResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r BeginRejectProposalResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r BeginRejectProposalResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r BeginRejectProposalResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r BeginRejectProposalResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type FinishRejectProposalResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Proposal
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r FinishRejectProposalResponse) GetJSON200() *Proposal {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r FinishRejectProposalResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r FinishRejectProposalResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r FinishRejectProposalResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r FinishRejectProposalResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r FinishRejectProposalResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListPRsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -10081,9 +10567,10 @@ func (c *ClientWithResponses) ListProposalsWithResponse(ctx context.Context, par
 // 409 conflict.
 //
 // An open proposal for the same action is returned, not replaced. An
-// approved one stays open until it applies, also after `expires_at`; one
-// without its approvals is replaced once it expires. A rejected, applied
-// or superseded proposal is closed, so the same action opens a new one.
+// approved one stays open, also after `expires_at`, until it applies, an
+// admin rejects it or another policy change supersedes it; one without its
+// approvals is replaced once it expires. A rejected, applied or superseded
+// proposal is closed, so the same action opens a new one.
 // Replaying an `Idempotency-Key` returns its proposal in whatever state
 // it is in, also when it was rejected: send a new key to suggest the
 // change again.
@@ -10116,9 +10603,10 @@ func (c *ClientWithResponses) CreateProposalWithBodyWithResponse(ctx context.Con
 // 409 conflict.
 //
 // An open proposal for the same action is returned, not replaced. An
-// approved one stays open until it applies, also after `expires_at`; one
-// without its approvals is replaced once it expires. A rejected, applied
-// or superseded proposal is closed, so the same action opens a new one.
+// approved one stays open, also after `expires_at`, until it applies, an
+// admin rejects it or another policy change supersedes it; one without its
+// approvals is replaced once it expires. A rejected, applied or superseded
+// proposal is closed, so the same action opens a new one.
 // Replaying an `Idempotency-Key` returns its proposal in whatever state
 // it is in, also when it was rejected: send a new key to suggest the
 // change again.
@@ -10227,6 +10715,87 @@ func (c *ClientWithResponses) GetProposalPolicyWithResponse(ctx context.Context,
 		return nil, err
 	}
 	return ParseGetProposalPolicyResponse(rsp)
+}
+
+// BeginRejectProposalWithResponse Start rejecting a proposal with a key
+//
+// Session-only, for a person who could approve this proposal, with a key
+// the base policy accepts now. One admin is enough, also one who suggested
+// or approved it. Returns the exact action and the options to sign it.
+// Nothing is recorded until finishRejectProposal. A proposal can be
+// rejected while it is pending and not expired, and while an approved one
+// waits for applies_at, also after expires_at. The step runs out after 5
+// minutes, and each call replaces the one that was open in this session.
+// Someone who isn't an admin of the base policy, or has no key it accepts,
+// is 403. So is an admin whose own key the proposal revokes or whom it
+// takes off the admin list, whichever key they use: another admin has to
+// reject it. A proposal that is applied, superseded, rejected, expired or
+// based on an old policy is 409 invalid_state, and so is a person whose
+// only accepted keys are still in their waiting time.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /proposals/{proposal_id}/reject/begin (the `BeginRejectProposal` operationId).
+func (c *ClientWithResponses) BeginRejectProposalWithResponse(ctx context.Context, proposalId string, params *BeginRejectProposalParams, reqEditors ...RequestEditorFn) (*BeginRejectProposalResponse, error) {
+	rsp, err := c.BeginRejectProposal(ctx, proposalId, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBeginRejectProposalResponse(rsp)
+}
+
+// FinishRejectProposalWithBodyWithResponse Reject a proposal with a fresh WebAuthn assertion
+//
+// Session and fresh assertion only. The body is only the assertion over
+// the challenge from beginRejectProposal; the action is never
+// client-supplied. The begun reject belongs to this session and this
+// proposal and is used up by the first attempt, right or wrong. Everything
+// beginRejectProposal checks is checked again. A valid one records one
+// `credential.asserted` and one `proposal.rejected` in one transaction. The
+// proposal then never applies, the policy stays the same, and the same
+// action can be proposed again. No open reject (ran out, used, another
+// session or proposal, or a server restart) is 409 invalid_state: call
+// beginRejectProposal again. So is a proposal that closed or expired in the
+// meantime. A key that isn't the person's own or that the base policy
+// doesn't accept, a bad signature and a counter regression (which is
+// recorded) are 403. If the answer is lost, read getProposal.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /proposals/{proposal_id}/reject/finish (the `FinishRejectProposal` operationId).
+func (c *ClientWithResponses) FinishRejectProposalWithBodyWithResponse(ctx context.Context, proposalId string, params *FinishRejectProposalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FinishRejectProposalResponse, error) {
+	rsp, err := c.FinishRejectProposalWithBody(ctx, proposalId, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFinishRejectProposalResponse(rsp)
+}
+
+// FinishRejectProposalWithResponse Reject a proposal with a fresh WebAuthn assertion
+//
+// Session and fresh assertion only. The body is only the assertion over
+// the challenge from beginRejectProposal; the action is never
+// client-supplied. The begun reject belongs to this session and this
+// proposal and is used up by the first attempt, right or wrong. Everything
+// beginRejectProposal checks is checked again. A valid one records one
+// `credential.asserted` and one `proposal.rejected` in one transaction. The
+// proposal then never applies, the policy stays the same, and the same
+// action can be proposed again. No open reject (ran out, used, another
+// session or proposal, or a server restart) is 409 invalid_state: call
+// beginRejectProposal again. So is a proposal that closed or expired in the
+// meantime. A key that isn't the person's own or that the base policy
+// doesn't accept, a bad signature and a counter regression (which is
+// recorded) are 403. If the answer is lost, read getProposal.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /proposals/{proposal_id}/reject/finish (the `FinishRejectProposal` operationId).
+func (c *ClientWithResponses) FinishRejectProposalWithResponse(ctx context.Context, proposalId string, params *FinishRejectProposalParams, body FinishRejectProposalJSONRequestBody, reqEditors ...RequestEditorFn) (*FinishRejectProposalResponse, error) {
+	rsp, err := c.FinishRejectProposal(ctx, proposalId, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFinishRejectProposalResponse(rsp)
 }
 
 // ListPRsWithResponse List PRs that have at least one decision
@@ -11339,6 +11908,72 @@ func ParseGetProposalPolicyResponse(rsp *http.Response) (*GetProposalPolicyRespo
 	return response, nil
 }
 
+// ParseBeginRejectProposalResponse parses an HTTP response from a BeginRejectProposalWithResponse call
+func ParseBeginRejectProposalResponse(rsp *http.Response) (*BeginRejectProposalResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &BeginRejectProposalResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest RejectBeginResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseFinishRejectProposalResponse parses an HTTP response from a FinishRejectProposalWithResponse call
+func ParseFinishRejectProposalResponse(rsp *http.Response) (*FinishRejectProposalResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &FinishRejectProposalResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Proposal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListPRsResponse parses an HTTP response from a ListPRsWithResponse call
 func ParseListPRsResponse(rsp *http.Response) (*ListPRsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -11809,6 +12444,12 @@ type ServerInterface interface {
 	// GetProposalPolicy Get the full base and proposed policies for a policy.change proposal
 	// (GET /proposals/{proposal_id}/policy)
 	GetProposalPolicy(w http.ResponseWriter, r *http.Request, proposalId string)
+	// BeginRejectProposal Start rejecting a proposal with a key
+	// (POST /proposals/{proposal_id}/reject/begin)
+	BeginRejectProposal(w http.ResponseWriter, r *http.Request, proposalId string, params BeginRejectProposalParams)
+	// FinishRejectProposal Reject a proposal with a fresh WebAuthn assertion
+	// (POST /proposals/{proposal_id}/reject/finish)
+	FinishRejectProposal(w http.ResponseWriter, r *http.Request, proposalId string, params FinishRejectProposalParams)
 	// ListPRs List PRs that have at least one decision
 	// (GET /prs)
 	ListPRs(w http.ResponseWriter, r *http.Request, params ListPRsParams)
@@ -12740,6 +13381,106 @@ func (siw *ServerInterfaceWrapper) GetProposalPolicy(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// BeginRejectProposal operation middleware
+func (siw *ServerInterfaceWrapper) BeginRejectProposal(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "proposal_id" -------------
+	var proposalId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "proposal_id", r.PathValue("proposal_id"), &proposalId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "proposal_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params BeginRejectProposalParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BeginRejectProposal(w, r, proposalId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// FinishRejectProposal operation middleware
+func (siw *ServerInterfaceWrapper) FinishRejectProposal(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "proposal_id" -------------
+	var proposalId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "proposal_id", r.PathValue("proposal_id"), &proposalId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "proposal_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params FinishRejectProposalParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FinishRejectProposal(w, r, proposalId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListPRs operation middleware
 func (siw *ServerInterfaceWrapper) ListPRs(w http.ResponseWriter, r *http.Request) {
 
@@ -13435,6 +14176,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/proposals/{proposal_id}", wrapper.GetProposal)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/proposals/{proposal_id}/policy", wrapper.GetProposalPolicy)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/proposals/{proposal_id}/approve", wrapper.ApproveProposal)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/proposals/{proposal_id}/reject/begin", wrapper.BeginRejectProposal)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/proposals/{proposal_id}/reject/finish", wrapper.FinishRejectProposal)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/policy", wrapper.GetPolicy)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/doctor", wrapper.RunDoctor)
 

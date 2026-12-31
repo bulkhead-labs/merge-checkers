@@ -33,8 +33,7 @@ func (e *s359Env) suggest(p api.Principal, idem string) (apigen.Proposal, bool) 
 	return v, created
 }
 
-// rejectInLog records alice's signed reject of v, as the reject calls (#438)
-// will.
+// rejectInLog records alice's signed reject of v without the reject calls.
 func (e *s359Env) rejectInLog(v apigen.Proposal) {
 	e.t.Helper()
 	nonce, err := proposals.NewNonce()

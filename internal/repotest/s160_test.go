@@ -211,7 +211,7 @@ func TestS_160_8_M6CDocsAndGuardChecks(t *testing.T) {
 	}
 	apiDoc := readRepoFile(t, filepath.Join("docs", "spec", "api.md"))
 	for _, want := range []string{
-		"35 operations", "All 35 are backed", "35 operations / 35", "`explainHold`", "`runDoctor`",
+		"37 operations", "All 37 are backed", "37 operations / 37", "`explainHold`", "`runDoctor`",
 		"GET /v1/prs/{owner}/{repo}/{number}/explain", "GET /v1/doctor",
 		"at most 50 unique", "capped at 1 MiB", "Released:",
 	} {

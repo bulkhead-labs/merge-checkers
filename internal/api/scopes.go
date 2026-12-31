@@ -398,6 +398,23 @@ var operationScopes = map[string]Operation{
 		Implemented:    true,
 		Permission:     authz.PermissionNone,
 	},
+	"BeginRejectProposal": {
+		ID:          "beginRejectProposal",
+		Method:      http.MethodPost,
+		Path:        "/v1/proposals/{proposal_id}/reject/begin",
+		Session:     true,
+		Implemented: true,
+		Permission:  authz.PermissionGateRead,
+	},
+	"FinishRejectProposal": {
+		ID:             "finishRejectProposal",
+		Method:         http.MethodPost,
+		Path:           "/v1/proposals/{proposal_id}/reject/finish",
+		Session:        true,
+		FreshAssertion: true,
+		Implemented:    true,
+		Permission:     authz.PermissionNone,
+	},
 }
 
 // LookupOperation returns the operation matching method and path, if any.

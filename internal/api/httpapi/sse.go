@@ -213,6 +213,8 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		writeProblem(w, http.StatusForbidden, apigen.ProblemCodeForbidden, enrollSyncedPasskeyMessage)
 	case errors.Is(err, api.ErrKeyModelNotAllowed):
 		writeProblem(w, http.StatusForbidden, apigen.ProblemCodeForbidden, addKeyModelRefusedReason)
+	case errors.Is(err, api.ErrRejectOwnRemoval):
+		writeProblem(w, http.StatusForbidden, apigen.ProblemCodeForbidden, rejectOwnRemovalMessage)
 	case errors.Is(err, api.ErrForbidden):
 		writeProblem(w, http.StatusForbidden, apigen.ProblemCodeForbidden, "caller is not allowed to perform this operation")
 	case errors.Is(err, api.ErrAddKeyRestart):
@@ -223,6 +225,10 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		writeProblem(w, http.StatusConflict, apigen.ProblemCodeInvalidState, denyRestartMessage)
 	case errors.Is(err, api.ErrDenyKeyWaiting):
 		writeProblem(w, http.StatusConflict, apigen.ProblemCodeInvalidState, denyKeyWaitingMessage)
+	case errors.Is(err, api.ErrRejectRestart):
+		writeProblem(w, http.StatusConflict, apigen.ProblemCodeInvalidState, rejectRestartMessage)
+	case errors.Is(err, api.ErrRejectKeyWaiting):
+		writeProblem(w, http.StatusConflict, apigen.ProblemCodeInvalidState, rejectKeyWaitingMessage)
 	case errors.Is(err, api.ErrInvalidState):
 		writeProblem(w, http.StatusConflict, apigen.ProblemCodeInvalidState, "resource state does not allow this operation")
 	case errors.Is(err, api.ErrConflict):

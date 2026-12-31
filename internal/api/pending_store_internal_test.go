@@ -10,20 +10,20 @@ import (
 
 func TestS386_3_DenyStore(t *testing.T) {
 	now := time.Unix(1800000000, 0)
-	entry := func(person string, pr int64, ttl time.Duration) denyEntry {
-		return denyEntry{personID: person, action: engine.DenyAction{PR: pr}, expiresAt: now.Add(ttl)}
+	entry := func(person string, pr int64, ttl time.Duration) pendingEntry[engine.DenyAction] {
+		return pendingEntry[engine.DenyAction]{personID: person, action: engine.DenyAction{PR: pr}, expiresAt: now.Add(ttl)}
 	}
-	s := newDenyStore()
+	s := newPendingStore[engine.DenyAction]()
 	s.put("bob", entry("bob", 1, time.Minute), now)
 	// One person with far more sessions than fit only loses their own oldest ones.
 	const sessions = 2000
 	for i := range sessions {
 		s.put(fmt.Sprint(i), entry("alice", int64(i), time.Minute+time.Duration(i)*time.Second), now)
 	}
-	if len(s.entries) != maxPendingDenies+1 {
-		t.Errorf("entries = %d, want %d of alice's and bob's", len(s.entries), maxPendingDenies)
+	if len(s.entries) != maxPending+1 {
+		t.Errorf("entries = %d, want %d of alice's and bob's", len(s.entries), maxPending)
 	}
-	first, last := fmt.Sprint(sessions-maxPendingDenies), fmt.Sprint(sessions-1)
+	first, last := fmt.Sprint(sessions-maxPending), fmt.Sprint(sessions-1)
 	// Replacing an entry takes no more room.
 	s.put(last, entry("alice", 7, time.Hour), now)
 	if _, ok := s.entries[first]; !ok {

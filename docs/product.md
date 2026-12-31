@@ -193,6 +193,9 @@ loosening waits and how many approval rounds adding someone takes (one by
 default, or two). Those settings form one governance record. (v0.3 for the
 signed form.) The person who starts a change counts toward the admin quorum
 like any other admin; a team that wants a second person sets the quorum to 2.
+Any one admin who could approve a suggested change can reject it with their key
+until it takes effect, except one that revokes their own key or takes them off
+the admin list. (v0.1, through the API; the button is not built yet)
 
 - Each version is signed with the keys of the admin quorum the previous version
   named; the signer checks the chain before trusting it.
