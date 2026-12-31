@@ -21,3 +21,10 @@ export async function installWebKitPasskeys(context: BrowserContext): Promise<vo
   });
   await context.credentials.install();
 }
+
+/** Puts every test passkey of this context away, as if another key is held next. */
+export async function forgetWebKitPasskeys(context: BrowserContext): Promise<void> {
+  for (const credential of await context.credentials.get()) {
+    await context.credentials.delete(credential.id);
+  }
+}

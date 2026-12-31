@@ -172,6 +172,11 @@ describe("S-126-3 key invite and revoke UI safety guards", () => {
     for (const file of [
       "screens/Proposal.tsx",
       "screens/Keys.tsx",
+      "lib/addkey.ts",
+      "lib/useAddKey.ts",
+      "lib/useKeyList.ts",
+      "components/AddKeyDialog.tsx",
+      "components/AddKeyStatus.tsx",
       "screens/People.tsx",
       "components/ChangePeople.tsx",
       "components/CopyField.tsx",

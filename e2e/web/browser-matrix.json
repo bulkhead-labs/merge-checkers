@@ -22,6 +22,9 @@
       "s364_confirm.spec.ts": ["S-364-1"],
       "s364_dialog.spec.ts": ["S-364-6"],
       "s365_page.spec.ts": ["S-365-5"],
+      "s369_add_key.spec.ts": ["S-369-1"],
+      "s369_approval.spec.ts": ["S-369-3"],
+      "s369_states.spec.ts": ["S-369-2"],
       "s386_denied.spec.ts": ["S-386-9"],
       "s386_deny.spec.ts": ["S-386-11"],
       "s438_reject.spec.ts": ["S-377-1"],
@@ -38,13 +41,16 @@
       "s52_1_harness.spec.ts": ["S-52-1"],
       "s259_11_setup_status_unknown.spec.ts": ["S-259-11"],
       "s54_enroll.spec.ts": ["S-54-4"],
-      "s364_dialog.spec.ts": ["S-364-6"]
+      "s364_dialog.spec.ts": ["S-364-6"],
+      "s369_states.spec.ts": ["S-369-2"]
     },
     "webkit": {
       "s201_9_people.spec.ts": ["S-201-9"],
       "s52_1_harness.spec.ts": ["S-52-1"],
       "s259_11_setup_status_unknown.spec.ts": ["S-259-11"],
-      "s364_dialog.spec.ts": ["S-364-6"]
+      "s364_dialog.spec.ts": ["S-364-6"],
+      "s369_add_key.spec.ts": ["S-369-1"],
+      "s369_states.spec.ts": ["S-369-2"]
     },
     "brave": {
       "s125_policy_editor.spec.ts": ["S-125-4"],
@@ -68,6 +74,9 @@
       "s364_confirm.spec.ts": ["S-364-1"],
       "s364_dialog.spec.ts": ["S-364-6"],
       "s365_page.spec.ts": ["S-365-5"],
+      "s369_add_key.spec.ts": ["S-369-1"],
+      "s369_approval.spec.ts": ["S-369-3"],
+      "s369_states.spec.ts": ["S-369-2"],
       "s386_denied.spec.ts": ["S-386-9"],
       "s386_deny.spec.ts": ["S-386-11"],
       "s438_reject.spec.ts": ["S-377-1"],
@@ -117,6 +126,9 @@
       "TestS_364_KeyConfirmation": ["s364_confirm.spec.ts"],
       "TestS_364_KeyConfirmationDialog": ["s364_dialog.spec.ts"],
       "TestS_365_PullRequestPage": ["s365_page.spec.ts"],
+      "TestS_369_1_AddAnotherKey": ["s369_add_key.spec.ts"],
+      "TestS_369_2_AddKeyStates": ["s369_states.spec.ts"],
+      "TestS_369_3_AddKeyAfterApproval": ["s369_approval.spec.ts"],
       "TestS_386_11_DenyThenOverrule": ["s386_deny.spec.ts"],
       "TestS_386_9_DeniedScreens": ["s386_denied.spec.ts"],
       "TestS_438_RejectThenSuggestAgain": ["s438_reject.spec.ts"],

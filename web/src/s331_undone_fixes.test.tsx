@@ -97,6 +97,7 @@ describe("the read-facts check fails when it should", () => {
     // It never waits for the rules: listing it under the keys alone isn't enough.
     expect(await without("keys", "empty", "/policy")).toEqual([
       'My keys (/keys), case "empty", GET /policy, no answer yet: says "No keys are enrolled for your account yet.", which this read has in neither needs nor stands',
+      'My keys (/keys), case "empty", GET /policy, no answer yet: says "Keep at least two keys, so losing one doesn\'t lock you out.", which this read has in neither needs nor stands',
     ]);
     // No row lists an old pull request's title anywhere else.
     expect((await without("holds", "loaded", "/prs")).join("\n")).toContain(

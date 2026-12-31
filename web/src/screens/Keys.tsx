@@ -1,30 +1,33 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import {
   ApiClient,
-  ProblemError,
   type CredentialSummary,
   type PersonEntry,
   type PolicyView,
   type Session,
 } from "../api/client";
 import {
-  createKeyEnrollProposalFlow,
   errorMessage,
   FlowError,
   keyRevokeStartPath,
   loadPeople,
   loadPolicy,
-  proposalStartPath,
   requestKeyRevokeFlow,
 } from "../auth/flows";
+import type { WebAuthnClient } from "../auth/webauthn";
+import { AddKeyDialog } from "../components/AddKeyDialog";
+import { AddKeyStatus } from "../components/AddKeyStatus";
 import { Button } from "../components/Button";
 import { backupKind, keyLabel } from "../components/KeyType";
 import { KeyTechnicalDetails } from "../components/KeyTechnicalDetails";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { RevokeKeyDialog, type RevokeQuestion } from "../components/RevokeKeyDialog";
 import { StatusBadge } from "../components/StatusBadge";
+import { newKeyWaitText } from "../lib/addkey";
 import { formatTimestamp, keyIsRefused, keyState, lastKeyWarning } from "../lib/keystate";
-import { formatWait } from "../policy/setup";
+import { useAddKey } from "../lib/useAddKey";
+import { useKeyList } from "../lib/useKeyList";
+import { LIVE_REQUEST_TIMEOUT_MS } from "../lib/useEvents";
 import { isAdminSession } from "../setup/steps";
 import { screenTestId, TEST_IDS } from "../testids";
 
@@ -69,30 +72,32 @@ export interface KeysScreenProps {
   policy?: PolicyView | null;
   /** True while the policy read for the hints has not settled. */
   checkingRules?: boolean;
-  isAdmin?: boolean;
+  /** The first step of adding a key is being asked for. */
+  addOpening?: boolean;
   addBusy?: boolean;
   onAddKey?: () => void;
+  addButtonRef?: Ref<HTMLButtonElement>;
+  /** How adding a key is going. */
+  addStatus?: ReactNode;
 }
 
 /** What to know before adding a key; null items means they aren't known now. */
 export function addKeyHint(
   items: CredentialSummary[] | null,
   policy: PolicyView | null | undefined,
-  isAdmin: boolean,
   now: number,
 ): string {
   const release = policy?.policy.release ?? null;
   const usable = items?.filter((item) => keyState(item, release, now) === "usable").length;
-  const lead =
+  return [
     usable !== undefined && usable < 2
-      ? "Keep at least two keys, so losing one doesn't lock you out. "
-      : "";
-  const how = isAdmin
-    ? "Adding a key starts a change that admins sign. Then the approval page gives you an invite link for the new key."
-    : "Adding a key starts a change that an admin must approve. The admin then sends you an invite link for the new key.";
-  const seconds = policy ? (policy.policy.governance?.enrollment_delay_seconds ?? 86400) : 0;
-  const wait = seconds > 0 ? ` The new key can release or approve ${formatWait(seconds)} after you create it.` : "";
-  return `${lead}${how}${wait}`;
+      ? "Keep at least two keys, so losing one doesn't lock you out."
+      : null,
+    "You confirm with the key you signed in with, then add the new one on this page. If your rules need someone else to approve, that comes first.",
+    newKeyWaitText(policy?.policy ?? null),
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 export function KeysScreen({
@@ -106,9 +111,11 @@ export function KeysScreen({
   onRevoke,
   policy,
   checkingRules = false,
-  isAdmin = false,
+  addOpening = false,
   addBusy = false,
   onAddKey,
+  addButtonRef,
+  addStatus,
 }: KeysScreenProps) {
   const canRevoke = Boolean(onRevoke);
   return (
@@ -131,22 +138,26 @@ export function KeysScreen({
             </button>
           ) : null}
           {onAddKey ? (
+            // Not `disabled` while busy: that would drop the focus.
             <Button
+              ref={addButtonRef}
               variant="primary"
               data-testid={TEST_IDS.keysAddButton}
-              onClick={onAddKey}
-              disabled={addBusy || revokeBusyId !== null}
+              aria-disabled={addBusy ? true : undefined}
+              onClick={addBusy ? undefined : onAddKey}
+              disabled={revokeBusyId !== null}
             >
-              {addBusy ? "Opening…" : "Add another key"}
+              {addOpening ? "Opening…" : "Add another key"}
             </Button>
           ) : null}
         </div>
       </div>
       <ProblemBanner message={error} />
       <ProblemBanner message={actionError} />
+      {addStatus}
       {onAddKey && items !== null ? (
         <p className="hint">
-          {addKeyHint(error === null ? items : null, policy, isAdmin, now)}
+          {addKeyHint(error === null ? items : null, policy, now)}
           {checkingRules
             ? " Checking the release rules…"
             : policy === undefined
@@ -254,6 +265,7 @@ export function KeysScreen({
 
 export interface KeysPageProps {
   client: ApiClient;
+  webauthn: WebAuthnClient;
   session: Session;
   onUnauthorized: () => void;
   navigate: (path: string) => void;
@@ -262,85 +274,74 @@ export interface KeysPageProps {
 
 export function KeysPage({
   client,
+  webauthn,
   session,
   onUnauthorized,
   navigate,
   now = Date.now,
 }: KeysPageProps) {
-  // Every key on the gate: whether others can help depends on theirs.
-  const [keys, setKeys] = useState<CredentialSummary[] | null>(null);
+  const list = useKeyList(client, onUnauthorized);
+  const { loading, readKeys, latestKeys } = list;
+  const { items: keys, error } = list.keys;
   const [people, setPeople] = useState<PersonEntry[] | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [policy, setPolicy] = useState<PolicyView | null | undefined>(undefined);
   const [checkingRules, setCheckingRules] = useState(true);
-  const [adding, setAdding] = useState(false);
+  const addButton = useRef<HTMLButtonElement>(null);
   const [question, setQuestion] = useState<RevokeQuestion | null>(null);
   const items = useMemo(
     () => keys?.filter((item) => item.person.person_id === session.person.person_id) ?? null,
     [keys, session.person.person_id],
   );
 
+  const liveClient = useMemo(() => client.withTimeout(LIVE_REQUEST_TIMEOUT_MS), [client]);
+
   const load = useCallback(async () => {
-    setLoading(true);
     setActionError(null);
-    try {
-      const list = await client.get("/keys");
-      setKeys(list.items);
-      setError(null);
-    } catch (err) {
-      if (err instanceof ProblemError && err.status === 401) {
-        setKeys(null);
-        onUnauthorized();
-        return;
-      }
-      setError(errorMessage(err));
+    await readKeys();
+  }, [readKeys]);
+
+  // An open question used facts that may be old by now.
+  useEffect(() => {
+    if (error !== null) {
       setQuestion(null);
-    } finally {
-      setLoading(false);
     }
-  }, [client, onUnauthorized]);
+  }, [error]);
 
   // The rules and people only add hints here, so the keys never wait for them.
-  const readHints = useCallback(() => {
-    setCheckingRules(true);
-    loadPolicy(client).then(
-      (value) => {
+  const rulesSeq = useRef(0);
+  const readRules = useCallback(() => {
+    const seq = ++rulesSeq.current;
+    const show = (value: PolicyView | null | undefined) => {
+      if (seq === rulesSeq.current) {
         setPolicy(value);
         setCheckingRules(false);
-      },
-      () => {
-        setPolicy(undefined);
-        setCheckingRules(false);
-      },
-    );
+      }
+    };
+    setCheckingRules(true);
+    loadPolicy(liveClient).then(show, () => show(undefined));
+  }, [liveClient]);
+  const readHints = useCallback(() => {
+    readRules();
     loadPeople(client).then(setPeople, () => setPeople(null));
-  }, [client]);
+  }, [client, readRules]);
 
   useEffect(() => {
     void load();
     readHints();
   }, [load, readHints]);
 
-  const reloadAfterRevokeConflict = useCallback(async (): Promise<boolean> => {
-    try {
-      const list = await client.get("/keys");
-      setKeys(list.items);
-      setError(null);
-      return true;
-    } catch (err) {
-      if (err instanceof ProblemError && err.status === 401) {
-        setKeys(null);
-        onUnauthorized();
-        return false;
-      }
-      setError(errorMessage(err));
-      return false;
-    }
-  }, [client, onUnauthorized]);
-
+  const add = useAddKey({
+    client,
+    webauthn,
+    session,
+    list,
+    // The page may be old: say what the rules are now.
+    onStart: readRules,
+    onUnauthorized,
+    now,
+  });
   const onRevoke = useCallback(
     async (credentialId: string) => {
       if (revokingId !== null) {
@@ -354,7 +355,6 @@ export function KeysPage({
       } catch (err) {
         const failure = classifyKeyRevokeFailure(err);
         if (failure === "unauthorized") {
-          setKeys(null);
           onUnauthorized();
           return;
         }
@@ -364,8 +364,8 @@ export function KeysPage({
             failure === "not-found"
               ? "This key was not found; the list was refreshed."
               : "This key is already revoked or cannot be revoked; the list was refreshed.";
-          const refreshed = await reloadAfterRevokeConflict();
-          if (refreshed) {
+          await readKeys();
+          if (latestKeys().error === null) {
             setActionError(`${prefix} ${message}`);
           }
         } else if (failure === "refused") {
@@ -379,7 +379,7 @@ export function KeysPage({
         setRevokingId(null);
       }
     },
-    [client, navigate, onUnauthorized, reloadAfterRevokeConflict, revokingId],
+    [client, navigate, onUnauthorized, readKeys, latestKeys, revokingId],
   );
 
   const warningFor = (credentialId: string) =>
@@ -407,27 +407,6 @@ export function KeysPage({
     void onRevoke(credentialId);
   };
 
-  const onAddKey = async () => {
-    if (adding) {
-      return;
-    }
-    setAdding(true);
-    setActionError(null);
-    try {
-      const proposal = await createKeyEnrollProposalFlow(session.person.person_id, { client });
-      navigate(proposalStartPath(proposal));
-    } catch (err) {
-      if (err instanceof FlowError && err.status === 401) {
-        setKeys(null);
-        onUnauthorized();
-        return;
-      }
-      setActionError(errorMessage(err));
-    } finally {
-      setAdding(false);
-    }
-  };
-
   return (
     <>
       <KeysScreen
@@ -440,13 +419,31 @@ export function KeysPage({
         onRefresh={() => {
           void load();
           readHints();
+          void add.refresh();
         }}
         onRevoke={askOrRevoke}
         policy={policy}
         checkingRules={checkingRules}
-        isAdmin={isAdminSession(session)}
-        addBusy={adding}
-        onAddKey={() => void onAddKey()}
+        addOpening={add.opening}
+        addBusy={add.busy}
+        addButtonRef={addButton}
+        onAddKey={() => {
+          setActionError(null);
+          void add.start();
+        }}
+        addStatus={
+          <AddKeyStatus
+            add={add}
+            isAdmin={isAdminSession(session)}
+            people={people}
+            now={now()}
+          />
+        }
+      />
+      <AddKeyDialog
+        add={add}
+        policy={checkingRules ? null : (policy?.policy ?? null)}
+        returnFocus={() => addButton.current}
       />
       <RevokeKeyDialog
         question={question && openQuestion(question)}

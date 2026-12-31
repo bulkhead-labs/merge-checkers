@@ -76,6 +76,7 @@ func TestS_358_2_BrowserMatrixSelectsListedTests(t *testing.T) {
 			files: []string{
 				"s259_11_setup_status_unknown.spec.ts",
 				"s364_dialog.spec.ts",
+				"s369_states.spec.ts",
 				"s52_1_harness.spec.ts",
 				"s54_enroll.spec.ts",
 			},
@@ -84,20 +85,23 @@ func TestS_358_2_BrowserMatrixSelectsListedTests(t *testing.T) {
 			goTests: []string{
 				"TestS_259_11_UnknownSetupStatusAndStoredInvites",
 				"TestS_364_KeyConfirmationDialog",
+				"TestS_369_2_AddKeyStates",
 				"TestS_52_1_PlaywrightHarnessRealStack",
 				"TestS_54_4_BrowserEnrollmentAndDevStack",
 			},
 		},
 		{
 			browser: BrowserWebKit,
-			// WebKit runs the passkey-free screens and the main passkey path
-			// (S-201-9) through Playwright's test passkeys over the HTTPS
+			// WebKit runs the passkey-free screens, the main passkey path
+			// (S-201-9) and adding a key (S-369-1) through Playwright's test passkeys over the HTTPS
 			// gate. The S-54-4 enrollment contract stays out because it
 			// checks the http://localhost origin itself.
 			files: []string{
 				"s201_9_people.spec.ts",
 				"s259_11_setup_status_unknown.spec.ts",
 				"s364_dialog.spec.ts",
+				"s369_add_key.spec.ts",
+				"s369_states.spec.ts",
 				"s52_1_harness.spec.ts",
 			},
 			selected: []string{"s52_1_harness.spec.ts", "s201_9_people.spec.ts"},
@@ -106,6 +110,8 @@ func TestS_358_2_BrowserMatrixSelectsListedTests(t *testing.T) {
 				"TestS_201_9_AddTeammateWhoReleases",
 				"TestS_259_11_UnknownSetupStatusAndStoredInvites",
 				"TestS_364_KeyConfirmationDialog",
+				"TestS_369_1_AddAnotherKey",
+				"TestS_369_2_AddKeyStates",
 				"TestS_52_1_PlaywrightHarnessRealStack",
 			},
 		},

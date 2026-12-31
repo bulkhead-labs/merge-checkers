@@ -684,7 +684,7 @@ claim too.
   opening the dialog, doesn't clear it: only a good answer from what reported it
   does, or a Refresh in which every read of the page works.
 - "Exactly what your key signs" has the signed fields, text and digest. It
-  starts closed.
+  starts closed. Without fields (step 1 of adding a key) the text has it all.
 - The key button and any error stay in view while the rest scrolls. The button
   asks for a fresh assertion over the same digest as the request's own page.
 - The key button goes away, with the reason beside it, when the pull request has
@@ -839,20 +839,56 @@ returns)
 
 **My keys** (`/keys`)
 
-- The signed-in person's keys with their state. "Add another key" starts
-  `key.enroll` for them; the page tells members that an admin must approve,
-  says how long new keys wait, and suggests two keys while fewer than two are
-  usable. The hint says "Checking the release rules…" until the policy read
+- The signed-in person's keys with their state. The hint says how adding a key
+  works and how long a new key waits, and suggests two keys while fewer than two
+  are usable. It says "Checking the release rules…" until the policy read
   settles, and "Couldn't check the release rules." when it failed.
 - "Usable now" shows only once the keys and the rules answered, because the
   rules may refuse the key. After a failed key list the old rows stay, but until
   a retry succeeds nothing says whether a key is usable, waiting or refused, the
   hint doesn't suggest two keys, Revoke is off and an open Revoke question
   closes. A failed key list and a failed Revoke or Add have separate errors.
+  Reads of the list are numbered, and an older answer never replaces a newer one.
 - Each key shows its type, state and dates. Technical details below the table
   has each key's credential ID, AAGUID, algorithm and sign count, under the
   key's type and date. A Revoke button is named by the same type and date.
 - Revoke asks first (`RevokeKeyDialog`) when there is a last-key warning.
+
+**Adding a key** (My keys; `useAddKey`, `AddKeyDialog`, `AddKeyStatus`, texts in
+`lib/addkey.ts`; the gate's side is in [enrollment](enrollment.md#add-another-key))
+
+- "Add another key" asks the gate to begin. That is no read (it can open a
+  request and it replaces the open step), so it only runs on that click.
+- Step 1 confirms with the key of this session, in the shared key confirmation.
+  When the reader's own approval is the last one missing, it says that the
+  signature also approves the request. No dialog opens when the answer is for
+  another person or org, or would sign something other than the request shown.
+- Step 2 creates the new key. It has its own button, because browsers want a
+  click for each key prompt.
+- Each step says until when it is open, and closes by itself after that. Closing a
+  dialog or leaving the page aborts the prompt, and a key touched late sends
+  nothing. While the new key is on its way, closing only hides the dialog.
+- The page never retries. When a step can't go on, the dialog closes, the page
+  says why, and Add another key starts again. A cancelled prompt or a refused key
+  leaves the step open.
+- "Your new key was added." needs the gate's 201 or the key in the key list.
+  After any other answer the page reads the list first, and says "Checking whether
+  your new key was added…". The sentence is worked out from the newest list each
+  time.
+- After a lost answer the gate may have added the key, or may still do it. That
+  stays on the page, as "About an earlier try: …", also while and after the person
+  tries again, until a key list settles it. Leaving or reloading the page
+  forgets it, and the list shows the keys the account has by then. So a try that failed
+  only says "No key was added this time", never that the account has no new key.
+- When the request still needs approval or time, a panel says so, with the count,
+  the times and a link. It never says who has approved, because the answer that
+  opens it doesn't: an admin reads that they can sign "if you haven't signed it
+  yet". Refresh rereads the request. The panel isn't kept over a reload; Add
+  another key shows it again without a second request.
+- `web/src/s369_random_steps.test.tsx` takes the flow through random steps, with
+  lost and late answers, a second tab and gate restarts. It fails when the page and the
+  gate disagree on whether a key was added, or when the page forgets a key whose
+  answer was lost.
 
 **Last-key warning** (My keys, People and the approval page; `lastKeyWarning` in
 `lib/keystate.ts`)
@@ -1264,7 +1300,7 @@ returns)
   the click handler, retry with a fresh redeem, same key-type-refused state),
   the Setup screen and the approval page's starter-rules summary described
   above, My keys
-  (filtered to the signed-in person; status, "Add another key" and a
+  (filtered to the signed-in person; status, "Add another key" as described above and a
   per-active-key "Revoke key" action that starts a `key.revoke` proposal via
   `revokeKey` and navigates only to the sanitized same-origin `approve_url`
   or `/proposals/{id}` fallback, with busy/disabled and 401/403/404/409/500

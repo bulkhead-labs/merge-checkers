@@ -182,7 +182,7 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   `context.credentials`). No third-party WebAuthn or CBOR library is used.
   `MC_E2E_BROWSER` selects the browser (`chromium` default, `firefox`,
   `webkit`, `brave`); Chromium keeps the full suite, WebKit also runs the main
-  passkey path (S-201-9) over a test HTTPS gate, Firefox runs only the
+  passkey path (S-201-9) and adding a key (S-369-1) over a test HTTPS gate, Firefox runs only the
   passkey-free specs listed for it in `e2e/web/browser-matrix.json`, and Brave
   needs `MC_E2E_BRAVE_PATH=/abs/path/to/brave` and runs the full Chromium list
   locally only. `e2e/web/browser-matrix.json` is the single source of truth

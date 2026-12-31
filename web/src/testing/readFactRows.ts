@@ -20,8 +20,9 @@ import type {
   ReleaseRequest,
 } from "../api/client";
 import { firstInstallPolicy } from "../policy/setup";
+import { beginAnswer } from "./addKeyFacts";
 import { PERSON_ID } from "./gate";
-import { ProblemAnswer, type ReadFacts, type ReadFactsRow } from "./readFacts";
+import { ProblemAnswer, type ReadFacts, type ReadFactsCase, type ReadFactsRow } from "./readFacts";
 
 /** The time the rows are written for; tests fix the clock to it. */
 export const ROWS_NOW = Date.UTC(2026, 11, 28, 12);
@@ -43,6 +44,8 @@ function policyView(edit: (policy: PolicyDocument) => PolicyDocument = (policy) 
 }
 
 const NO_REPOS = policyView((policy) => ({ ...policy, repos: [] }));
+/** New keys wait 24 hours, which is the default. */
+const WAITING_RULES = policyView((policy) => ({ ...policy, governance: {} }));
 /** Refuses synced passkeys. */
 const NO_SYNCED = policyView((policy) => ({
   ...policy,
@@ -424,6 +427,9 @@ const KEY_ROW = [
 
 const WAITS = `Not yet usable until ${LATER}`;
 const REFUSED = "Refused by the release rules";
+/** The hint about adding a key. Its first part needs the key list, its last the rules. */
+const TWO_KEYS = "Keep at least two keys, so losing one doesn't lock you out.";
+const NEW_KEY_WAITS = "With the current rules, a new key can't release or approve until 24 hours after you add it.";
 
 const RULES_TEXT = ["Workflow edits are held.", "No model endpoints configured."];
 const NO_RULES = "No rules have been recorded for this organization yet";
@@ -506,6 +512,17 @@ const prReads = (dialog: string[], detail = DETAIL): Record<string, ReadFacts> =
     },
   },
 });
+
+/** My keys with one usable key. */
+const MY_ONE_KEY: ReadFactsCase["reads"] = {
+  "/keys": {
+    answer: list(key("KeyOne", ALICE)),
+    needs: ["Usable now", TWO_KEYS],
+    stands: [...KEY_TABLE, ...KEY_ROW, NEW_KEY_WAITS],
+  },
+  "/policy": { answer: WAITING_RULES, needs: ["Usable now", NEW_KEY_WAITS], stands: [TWO_KEYS] },
+  "/people": names,
+};
 
 export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
   home: {
@@ -934,22 +951,16 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
       {
         name: "empty",
         reads: {
-          "/keys": { answer: list(), needs: [NO_KEYS] },
-          "/policy": { answer: policyView(), needs: [], stands: [NO_KEYS] },
+          "/keys": { answer: list(), needs: [NO_KEYS], stands: [NEW_KEY_WAITS] },
+          "/policy": { answer: policyView(), needs: [], stands: [NO_KEYS, TWO_KEYS] },
           "/people": names,
         },
       },
+      { name: "one key", reads: MY_ONE_KEY },
       {
-        name: "one key",
-        reads: {
-          "/keys": {
-            answer: list(key("KeyOne", ALICE)),
-            needs: ["Usable now"],
-            stands: [...KEY_TABLE, ...KEY_ROW],
-          },
-          "/policy": { answer: policyView(), needs: ["Usable now"] },
-          "/people": names,
-        },
+        name: "adding a key, step 1 open",
+        opens: { button: "Add another key", answer: beginAnswer() },
+        reads: MY_ONE_KEY,
       },
       {
         name: "no usable key",
@@ -960,10 +971,10 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
               key("KeyTwo", ALICE, { backup_eligible: true }),
             ),
             needs: [WAITS, REFUSED],
-            stands: [...KEY_TABLE, ...KEY_ROW, LATER, "Synced passkey"],
+            stands: [...KEY_TABLE, ...KEY_ROW, LATER, "Synced passkey", NEW_KEY_WAITS],
           },
           // Whatever the rules say, a key can't be used before its wait ends.
-          "/policy": { answer: NO_SYNCED, needs: [REFUSED], stands: [WAITS] },
+          "/policy": { answer: NO_SYNCED, needs: [REFUSED], stands: [WAITS, TWO_KEYS] },
           "/people": names,
         },
       },

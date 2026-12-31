@@ -88,7 +88,9 @@ if the browser has none, then calls `context.credentials.install()`. Those
 keys are ES256 with `none` attestation, user verified, a counter that goes up
 and a stored user handle, and report a hardware or device key with an
 all-zero AAGUID that is not synced, so AAGUID-allowlist and synced-key tests
-stay in Chromium. Asking for a synced or backup key in WebKit throws, and so
+stay in Chromium. To add a second key, a test first puts the old one away, as
+the browser refuses a key that is already on the account: Chromium gets a new
+virtual authenticator, WebKit deletes the test passkey. Asking for a synced or backup key in WebKit throws, and so
 does any passkey use in Firefox.
 
 **The HTTPS gate (test code only).** WebKit rejects the product's required
@@ -145,15 +147,17 @@ every spec passed by a runner is in the matrix.
 | `s357_lost_code` (S-357-1), `s357_lost_invite` (S-357-4) | runs | out | out | runs | setup/invite flows enroll through the CDP virtual authenticator (`newHuman`) |
 | `s364_dialog` (S-364-6) | runs | runs | runs | runs | mocked API; the key prompt is a stand-in that only counts and waits, so nothing is signed |
 | `s365_page` (S-365-5) | runs | out | out | runs | mocked API and no key prompt |
+| `s369_add_key` (S-369-1) | runs | out | runs | runs | two key prompts, each from its own click, which Safari's engine is strict about |
+| `s369_states` (S-369-2) | runs | runs | runs | runs | mocked API; both key prompts are stand-ins |
 | `s386_denied` (S-386-9) | runs | out | out | runs | mocked API and no key prompt; the dialog's focus rules are already checked in every browser by `s364_dialog` |
-| all other S-60/S-125/S-195/S-201/S-258/S-259/S-260/S-276/S-277/S-304/S-305/S-307/S-363/S-364 specs, `s386_deny` (S-386-11) and `s438_reject` (S-377-1) | runs | out | out | runs | passkey sign-in, approval or release through the CDP virtual authenticator |
+| all other S-60/S-125/S-195/S-201/S-258/S-259/S-260/S-276/S-277/S-304/S-305/S-307/S-363/S-364 specs, `s369_approval` (S-369-3), `s386_deny` (S-386-11) and `s438_reject` (S-377-1) | runs | out | out | runs | passkey sign-in, approval or release through the CDP virtual authenticator |
 
 Firefox has no CDP virtual authenticator and no test passkey, so its list
 holds only the passkey-free specs; the S-54-4 contract half stays in
 `s54_enroll.spec.ts` and the virtual-authenticator half in
 `s54_enroll_register.spec.ts`. WebKit lists the passkey-free screens plus
-`s201_9_people` (S-201-9) through the HTTPS gate and Playwright's test
-passkeys; `s54_enroll` stays out because it checks the `http://localhost`
+`s201_9_people` (S-201-9) and `s369_add_key` (S-369-1) through the HTTPS gate
+and Playwright's test passkeys; `s54_enroll` stays out because it checks the `http://localhost`
 origin itself and S-201-9 covers the same steps over HTTPS. A missing
 Firefox or WebKit binary fails at the first browser spec with Playwright's own
 message plus the harness's line naming the browser and

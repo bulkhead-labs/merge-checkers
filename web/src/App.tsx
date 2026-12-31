@@ -340,6 +340,7 @@ function routeContent(ctx: RouteContext) {
       return (
         <KeysPage
           client={client}
+          webauthn={webauthn}
           session={session}
           onUnauthorized={onUnauthorized}
           navigate={navigate}

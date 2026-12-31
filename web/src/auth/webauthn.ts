@@ -193,11 +193,12 @@ const ALLOWED_TRANSPORTS = new Set(["usb", "nfc", "ble", "internal"]);
 export async function createEnrollmentAttestation(
   options: WebAuthnCreationOptions,
   ctx?: WebAuthnContext,
+  signal?: AbortSignal,
 ): Promise<WebAuthnAttestation> {
   const context = requireContext(ctx);
   const publicKey = buildEnrollCreationOptions(options);
   try {
-    const credential = await context.credentials.create({ publicKey });
+    const credential = await context.credentials.create({ publicKey, ...(signal ? { signal } : {}) });
     if (!credential || credential.type !== "public-key") {
       throw new WebAuthnError("failed", "The authenticator did not create a passkey.");
     }
@@ -239,12 +240,13 @@ export async function getFreshAssertion(
 
 export interface WebAuthnClient {
   signIn(options: WebAuthnRequestOptions): Promise<WebAuthnAssertion>;
-  createEnrollment(options: WebAuthnCreationOptions): Promise<WebAuthnAttestation>;
+  /** Aborting closes the key prompt; the call then fails as cancelled. */
+  createEnrollment(options: WebAuthnCreationOptions, signal?: AbortSignal): Promise<WebAuthnAttestation>;
   freshAssertion(options: FreshAssertionOptions): Promise<WebAuthnAssertion>;
 }
 
 export const browserWebAuthn: WebAuthnClient = {
   signIn: (options) => getSignInAssertion(options),
-  createEnrollment: (options) => createEnrollmentAttestation(options),
+  createEnrollment: (options, signal) => createEnrollmentAttestation(options, undefined, signal),
   freshAssertion: (options) => getFreshAssertion(options),
 };
