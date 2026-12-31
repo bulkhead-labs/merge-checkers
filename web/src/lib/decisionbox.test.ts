@@ -269,7 +269,7 @@ describe("S-365-5 box-decided", () => {
 
   it("released: names who signed only when every name is known, and says when GitHub waits", () => {
     const settled = { ...RELEASED, settlement: { check_run_id: 1, conclusion: "success" as const, seq: 20 } };
-    const PENDING = "GitHub hasn't been updated yet.";
+    const PENDING = "GitHub may not show it as passed.";
     const both = released([PERSON_ID, BOB]);
     expect(box(page(NONE, settled), released([PERSON_ID])).says).toEqual(["Released", "Signed by alice at 2026-12-27 09:30 UTC."]);
     expect(box(page(NONE, settled), both).says[1]).toBe("Signed by alice and ben, the last at 2026-12-27 09:30 UTC.");
@@ -470,7 +470,7 @@ describe("S-365-5 box-denied", () => {
 
   it("says when GitHub may still show it as passed", () => {
     const settled = { ...PASSED, settlement: { check_run_id: 1, conclusion: "success" as const, seq: 20 } };
-    expect(banners(page(DENIED, settled))[0]!.at(-1)).toContain("GitHub hasn't been updated yet, so it may still show as passed.");
+    expect(banners(page(DENIED, settled))[0]!.at(-1)).toContain("GitHub may still show it as passed.");
     expect(banners(page(DENIED, PASSED))[0]!.at(-1)).not.toContain("GitHub");
   });
 

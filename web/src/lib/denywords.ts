@@ -78,26 +78,41 @@ const GENERAL = new Set([
   "not found",
 ]);
 
+/** A failed request. The gate's own refusals have a code; without one, the text isn't the gate's. */
+interface Refusal {
+  status?: number;
+  code?: string;
+  message: string;
+}
+
+/** The gate's own sentence about a deny, if it gave one. No other refusal has one of these codes. */
+const gateSentence = ({ code, message }: Refusal): string | null =>
+  (code === "forbidden" || code === "invalid_state" || code === "conflict") && !GENERAL.has(message) ? message : null;
+
 /** Why a deny couldn't start. Nothing was signed: no key prompt opens without an answer. */
-export function denyStartError({ status, code, message }: { status?: number; code?: string; message: string }): string {
+export function denyStartError(refusal: Refusal): string {
+  const { status, code } = refusal;
   if (code === "chain_invalid") {
     return "The gate's event log failed its check, so it couldn't start the deny.";
   }
-  if (status === undefined || status < 400 || status >= 500) {
+  if (!code || status === undefined || status < 400 || status >= 500) {
     return "The gate gave no usable answer, so nothing was signed. Try again.";
   }
   if (status === 400) {
     return "The gate didn't accept this reason. Change it and try again.";
   }
-  return GENERAL.has(message) ? "The gate didn't start this deny." : message;
+  return gateSentence(refusal) ?? "The gate didn't start this deny.";
 }
 
 /**
  * Why the gate refused a signature. It can have recorded the deny all the same, when the
  * request was sent twice, so this never says that nothing was recorded.
  */
-export function denyRefusal({ status, message }: { status?: number; message: string }): string {
-  return status === 400 || GENERAL.has(message) ? "The gate refused your signature. Start again." : message;
+export function denyRefusal(refusal: Refusal): string {
+  if (!refusal.code) {
+    return "The gate gave no usable answer to your signature. Start again.";
+  }
+  return gateSentence(refusal) ?? "The gate refused your signature. Start again.";
 }
 
 /** What a deny does, from the gate's answer to starting it. `known`: what the page says now. */
@@ -115,16 +130,17 @@ export function denyEffects({ action, needed }: Pick<DenyBeginResponse, "action"
       ? ["Until GitHub is updated, it can still merge."]
       : []),
     "This doesn't undo a merge, and the gate can't tell whether it has merged.",
-    onGitHub(needed <= 1 && onScreen?.valid === true),
+    onGitHub(),
   ];
 }
 
 /**
- * What GitHub shows of a deny. The signer posts "Denied" for a valid decision that a deny
- * stops, and never the reason. #469 will show who denied it and why, and changes this.
+ * What GitHub shows of a deny. It doesn't say what the check will show: that can be "Error"
+ * when the key of an earlier release was revoked, and the page can't know that. The signer
+ * never posts the reason. #469 will show who denied it and why, and changes this.
  */
-function onGitHub(saysDenied: boolean): string {
-  return saysDenied ? "GitHub only says Denied." : "GitHub doesn't show your reason.";
+function onGitHub(): string {
+  return "GitHub doesn't show your reason.";
 }
 
 /** The last thing that is known about one attempt to deny. */

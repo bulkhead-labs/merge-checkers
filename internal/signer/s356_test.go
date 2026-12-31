@@ -293,6 +293,34 @@ func TestS356_14_StaleReleaseByARevokedKeyWithoutARecordedPass(t *testing.T) {
 	e.wantLatest(e.head, "failure", "Error")
 }
 
+// A deny undoes the recorded pass, so the release is judged again as of now and its
+// revoked key fails that: the check says Error, not Denied. wantLatest also proves
+// that it doesn't show the reason. So the page never says which title a deny gives.
+func TestS436_DenyAfterTheReleasesKeyWasRevokedPostsError(t *testing.T) {
+	for title, revoked := range map[string]bool{"Denied": false, "Error": true} {
+		t.Run(title, func(t *testing.T) {
+			e := newS356Env(t, nil)
+			req := e.decide(1, e.head, e.base, engine.VerdictDeny)
+			now := s57Time(time.Now().Unix())
+			e.release(req, "", now, now.Unix()+600)
+			if apiErr := e.settle(req); apiErr != nil {
+				t.Fatal(apiErr)
+			}
+			e.wantLatest(e.head, "success", "Released")
+			e.recordPass(req)
+			// The env has one key, so it denies before it is revoked. The deny stands either way.
+			e.deny(req)
+			if revoked {
+				e.revokeKey()
+			}
+			if apiErr := e.settle(req); (apiErr != nil) != revoked {
+				t.Fatalf("settle = %v, want an error: %v", apiErr, revoked)
+			}
+			e.wantLatest(e.head, "failure", title)
+		})
+	}
+}
+
 func TestS356_16_UnverifiableDenyPostsError(t *testing.T) {
 	t.Run("current key", func(t *testing.T) {
 		e := newS356Env(t, nil)

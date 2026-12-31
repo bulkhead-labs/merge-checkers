@@ -749,6 +749,8 @@ claim too.
     stays through live updates, and goes with a Refresh or when the reader starts
     again.
   - `sent` goes only with the gate's answer, or with what ends every line at once.
+  - A read that fails, or that can't say who may sign the same decision (`unknown`),
+    ends no line. The gate gives no hint while it records a release.
 - A line about a deny has its own rules (`denyLineEnds`), because a new decision or a release says
   nothing about whether the gate has the deny. It goes when an answer names that deny, or
   with a Refresh in which every read worked, which doesn't end `sent`. "We can't tell if that went
@@ -760,8 +762,6 @@ claim too.
   the banner and the badge too, until an answer names the deny. An answer without it is
   an older one, whenever it was asked for, because a deny never goes away. Meanwhile a release request
   that doesn't list the deny gets no key.
-  - A read that fails, or that can't say who may sign the same decision (`unknown`),
-    ends no line. The gate gives no hint while it records a release.
 - When the answer to a signature arrives after a deny that ended that request, the
   line is "Your signature was recorded, but someone has denied this pull request
   since.", beside the page's own state.
@@ -780,8 +780,9 @@ claim too.
 - `log` also shows after the confirmation has closed. A Refresh in which every read
   worked ends it, and connects live updates again.
 - A released PR says who released it by login, using the summary only when it
-  is for the decision shown and describes a release, or "Signed with a key." It adds "GitHub hasn't
-  been updated yet." until the check run is settled as a success.
+  is for the decision shown and describes a release, or "Signed with a key." It adds "GitHub may
+  not show it as passed." until the check run is settled as a success. It doesn't say that GitHub
+  hasn't been updated: the check can say "Error" when the release's key was revoked.
 - From 1100 px it is a sticky second column. Below that it is a bar fixed to
   the bottom, at most 40vh, with padding so it never covers content or focus. A
   long reason scrolls and the button stays in view.
@@ -909,13 +910,15 @@ claim too.
 - It says what the deny does: with one person needed, that the gate won't pass it unless a
   release overrules the deny, and that it can still merge until GitHub is updated when the last
   settled check is a success; with more, how many it takes. Always that it doesn't undo a
-  merge. "GitHub only says Denied." shows only when this deny is enough and the
-  decision on screen is the valid one that it is for; otherwise "GitHub doesn't show your reason."
-  Both are in `onGitHub` in `lib/denywords.ts`.
+  merge, and "GitHub doesn't show your reason." (`onGitHub` in `lib/denywords.ts`). It doesn't say
+  what the check will show, because the page can't know: "Denied"; "Error", for example when the key
+  of an earlier release was revoked; or no change while more people are needed.
 - Five minutes after the gate's answer arrived the dialog goes back to the reason, by elapsed time.
   It does so too when the page reads that the reader has denied it somewhere else.
 - It uses the page's one refresh gate, which `useReleaseSigning` owns: nothing is read
   while the key prompt is open, and a release and a deny can't be signed at once.
+- It shows the text of a refusal only for the gate's own refusals of a deny, by their problem
+  code. For anything else, such as a proxy's 429, it says that the gate gave no usable answer.
 - After a refused signature the page is read before the dialog says why. When an
   answer names the deny, it was recorded after all, and the dialog closes.
 
@@ -1694,7 +1697,7 @@ When a page can't load:
   anything until an admin has looked at it."
 - Any other 5xx: "The gate had an error." No answer: "Can't reach the gate."
 - The API has no field for GitHub being unreachable. A missing `settlement`
-  after a pass only says "GitHub hasn't been updated yet."
+  after a release only says "GitHub may not show it as passed."
 
 ### Packages
 

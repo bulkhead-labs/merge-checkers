@@ -66,6 +66,7 @@ const BEGUN: DenyBeginResponse = {
     allow_credential_ids: ["AAAA", "BBBB"],
   },
 };
+const SUCCESS = { conclusion: "success" as const, check_run_id: 1, seq: 16 };
 const RECORDED = { deny_id: ID, seq: 30, at: "2026-12-28T12:00:00Z" };
 
 let gate: FakeGate;
@@ -240,6 +241,21 @@ describe("S-436-3 a refused deny", () => {
     expect(visibleText(gate.page)).not.toContain("Nothing was");
   });
 
+  it("a refusal that isn't the gate's, such as a proxy's, never shows its own text", async () => {
+    await openPage();
+    await askToDeny();
+    await gate.request(BEGIN, "POST").json({}, 429);
+    expect(error()).toBe(LOST);
+    await press(TEST_IDS.denyContinue);
+    await gate.request(BEGIN, "POST").json(BEGUN);
+    await press(TEST_IDS.keyConfirmationConfirm);
+    await gate.prompts.at(-1)!.touchKey();
+    await gate.request(FINISH, "POST").json({}, 429);
+    await answerPage(HELD);
+    expect(error()).toBe("The gate gave no usable answer to your signature. Start again.");
+    expect(value()).toBe(REASON);
+  });
+
   it("a refused signature whose deny the page then reads counts as recorded", async () => {
     await send();
     await gate.request(FINISH, "POST").problem(403, "forbidden", GENERAL);
@@ -338,6 +354,28 @@ describe("S-436-4 a lost answer", () => {
     }
   });
 
+  it("a late answer to a release doesn't take its place", async () => {
+    // The page read the reader's signature first, so it offers Deny. Then Ben's deny ends that request.
+    const bens = { ...viewOf(2), items: [{ ...viewOf(2).items[0]!, deny_id: "cd".repeat(32), person_id: BOB }] };
+    const detail = detailOf({ denies: bens });
+    await openPage();
+    await press(TEST_IDS.releaseStartButton);
+    await gate.request("/release-requests", "POST").json(RELEASE_REQUEST);
+    await press(TEST_IDS.keyConfirmationConfirm);
+    await gate.prompts.at(-1)!.touchKey();
+    await press(TEST_IDS.keyConfirmationClose);
+    await answerPage(HELD, hintOf(HELD, { viewer: "already_signed" }));
+    await askToDeny();
+    await gate.request(BEGIN, "POST").json({ ...BEGUN, needed: 2 });
+    await press(TEST_IDS.keyConfirmationConfirm);
+    await gate.prompts.at(-1)!.touchKey();
+    await gate.request(FINISH, "POST").drop();
+    await answerPage(detail);
+    expect(box()).toBe(LOST);
+    await gate.request(`/release-requests/${RELEASE}/approve`, "POST").problem(403, "forbidden", "x");
+    expect(box()).toBe(LOST);
+  });
+
   it("a read with the deny ends it", async () => {
     await send();
     await gate.request(FINISH, "POST").drop();
@@ -390,6 +428,7 @@ describe("S-436-6 the gate answers for something else", () => {
     ["another challenge", { ...BEGUN, options: { ...BEGUN.options, challenge: encodeBase64Url(new Uint8Array(32)) } }],
     ["a challenge that isn't one", { ...BEGUN, options: { ...BEGUN.options, challenge: "!" } }],
     ["any key", { ...BEGUN, options: { ...BEGUN.options, allow_credential_ids: [] } }],
+    ["a deny that nobody has to sign", { ...BEGUN, needed: 0 }],
     ["no action", { ...BEGUN, action: undefined as never }],
   ])("%s", async (_, answer) => {
     await openPage();
@@ -455,24 +494,25 @@ describe("what the key signs", () => {
       `You're denying acme/app #7: “${REASON}”`,
       "The gate won't pass it unless a release overrules the deny. A new push doesn't change that.",
       "This doesn't undo a merge, and the gate can't tell whether it has merged.",
-      "GitHub only says Denied.",
+      "GitHub doesn't show your reason.",
       "It is recorded as alice.",
     ]);
   });
 
   it("says that it can still merge only where GitHub shows a success", async () => {
-    const settled = { status: "approved", passes: true, settlement: { conclusion: "success", check_run_id: 1, seq: 16 } } satisfies Change;
-    await toKey(detailOf(settled));
+    await toKey(detailOf({ status: "approved", passes: true, settlement: SUCCESS }));
     expect(step2()).toContain("Until GitHub is updated, it can still merge.");
   });
 
   it.each<[string, PRDetail, DenyBeginResponse]>([
     ["the decision isn't valid", detailOf({ valid: false }), BEGUN],
     ["the deny is for another decision", HELD, { ...BEGUN, action: { ...BEGUN.action, decision: "e".repeat(64) } }],
-  ])("doesn't say what GitHub shows when %s", async (_, detail, begun) => {
+    // The key of the release can have been revoked since, and then the check says "Error".
+    ["it was released", detailOf({ status: "held", passes: true, settlement: SUCCESS }), BEGUN],
+  ])("doesn't say what the check will show when %s", async (_, detail, begun) => {
     await toKey(detail, begun);
     expect(step2()).toContain("GitHub doesn't show your reason.");
-    expect(step2()).not.toContain("GitHub only says");
+    expect(step2()).not.toMatch(/GitHub (only )?(says|shows)|\bDenied\b/);
   });
 
   it.each([
@@ -557,6 +597,18 @@ describe("sources that fail", () => {
     await event("decision.recorded");
     await answerPage(detail);
     expect(box()).toContain("Your deny is recorded");
+  });
+
+  it("recorded, reads fail: History doesn't show the old badge either", async () => {
+    const { decision_id, recorded_seq, status } = PASSED.decision!;
+    const row = { ...PASSED.decision!, decision_id, recorded_seq, status, deny_state: "none" as const };
+    await send({ ...PASSED, history: [row] });
+    const badges = () =>
+      findAll(gate.page, (el) => el.getAttribute("class")?.includes("status-badge-label") ?? false).map((el) => el.textContent);
+    await gate.request(FINISH, "POST").json(RECORDED);
+    await gate.request(PR).problem(500, "internal");
+    expect(badges().filter((label) => label === "Deny recorded")).toHaveLength(3);
+    expect(badges()).not.toContain("passed");
   });
 
   it("feed off: the page reads itself again after its own deny", async () => {

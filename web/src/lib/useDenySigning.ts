@@ -314,7 +314,7 @@ export function useDenySigning(options: UseDenySigningOptions): DenySigning {
         end();
         return;
       }
-      const text = denyRefusal(failed);
+      const text = denyRefusal(toFlowError(error, ""));
       if (!attempt.closed) {
         attempt.refused = text;
         show("checking");

@@ -372,7 +372,7 @@ function stateBox(
     return {
       state,
       title: "Released",
-      text: [signedBy(known, names), ...(pending ? [["GitHub hasn't been updated yet."]] : [])],
+      text: [signedBy(known, names), ...(pending ? [["GitHub may not show it as passed."]] : [])],
       button: null,
     };
   }
@@ -634,7 +634,7 @@ function mainBanner(
         ...quotes(denies.items, (deny) => ["“", { untrusted: deny.reason }, "”"]),
         [
           "The gate won't let it merge. After a new push it is checked again, and still needs a person to release it.",
-          ...(old ? [" GitHub hasn't been updated yet, so it may still show as passed."] : []),
+          ...(old ? [" GitHub may still show it as passed."] : []),
         ],
       ],
     };

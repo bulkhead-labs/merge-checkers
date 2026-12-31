@@ -540,7 +540,7 @@ describe("S-258-4 decision box states", () => {
       detail: detail({ decision: decision({ passes: true, status: "held", settlement: null }) }),
       explain: explain({ summary: "Released: a person released this decision with a key." }),
       state: "released",
-      text: "Released\nSigned with a key.\nGitHub hasn't been updated yet.",
+      text: "Released\nSigned with a key.\nGitHub may not show it as passed.",
     },
     {
       name: "released settled",

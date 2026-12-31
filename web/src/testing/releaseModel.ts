@@ -477,7 +477,7 @@ export class GateModel {
       return lines(
         "Released",
         mine ? `Signed by alice at ${at} UTC.` : "Signed with a key.",
-        !this.settled && "GitHub hasn't been updated yet.",
+        !this.settled && "GitHub may not show it as passed.",
         canDeny && "You can still deny it.",
         deny,
       );
@@ -538,7 +538,7 @@ export class GateModel {
     const lines: string[] = [];
     const people = peopleIn(this.denies.map((deny) => deny.id));
     if (this.denied()) {
-      const github = this.settled && !this.moved ? " GitHub hasn't been updated yet, so it may still show as passed." : "";
+      const github = this.settled && !this.moved ? " GitHub may still show it as passed." : "";
       lines.push(
         people === 1 ? `Denied by ${nameOf(this.denies[0]!.person)}` : `Denied by ${people} people`,
         // The box quotes three at most.

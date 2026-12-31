@@ -720,7 +720,7 @@ export const SENTENCES: Sentence[] = [
     falseWhen: isStopped,
   },
   {
-    text: "GitHub hasn't been updated yet, so it may still show as passed.",
+    text: "GitHub may still show it as passed.",
     in: "banner",
     falseWhen: (c) => isStopped(c) ?? unless(c.page.pr.settled, NEVER),
   },
@@ -857,7 +857,7 @@ export const SENTENCES: Sentence[] = [
     falseWhen: (c, { person }) => letsMerge(c) ?? releasedByReader(c, person),
   },
   {
-    text: "GitHub hasn't been updated yet.",
+    text: "GitHub may not show it as passed.",
     in: "panel",
     // Only getPR says what GitHub has.
     falseWhen: ({ page }) => unless(!page.pr.settled, told(page.pr, "GitHub has been updated")),
@@ -1252,13 +1252,7 @@ export const SENTENCES: Sentence[] = [
     in: "deny",
     stands: "It is how the gate works: it records no merges.",
   },
-  {
-    text: "GitHub only says Denied.",
-    in: "deny",
-    falseWhen: ({ deny, page }) =>
-      unless(deny!.start?.needed === 1 && page.pr.n === deny!.start.n, "one deny doesn't stop it, or it is about another decision"),
-  },
-  { text: "GitHub doesn't show your reason.", in: "deny", stands: "The signer never gets the reason." },
+  { text: "GitHub doesn't show your reason.", in: "deny", stands: "The signer never posts the reason, whatever the check shows." },
   {
     text: "Deny with your key",
     in: "deny",

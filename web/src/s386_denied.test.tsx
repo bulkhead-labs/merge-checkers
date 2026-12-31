@@ -300,7 +300,7 @@ describe("S-386-9 the pull request page looks at the deny first", () => {
   const OVERRULED: Wanted = {
     badge: "released",
     banner: "Released\nThis overruled the earlier deny. The gate lets it merge into main. A new push is checked again.",
-    box: "Released\nSigned with a key.\nGitHub hasn't been updated yet.",
+    box: "Released\nSigned with a key.\nGitHub may not show it as passed.",
     button: null,
   };
   const PAGES: Array<[string, PRDetail, Wanted]> = [
@@ -464,7 +464,7 @@ describe("S-386-9 the pull request page looks at the deny first", () => {
       detailOf(DENIED, { ...RELEASED, settlement: { conclusion: "success", check_run_id: 1, seq: 9 } }),
     );
     expect(textOf(TEST_IDS.prSummary)).toBe(
-      `${BY_BEN} GitHub hasn't been updated yet, so it may still show as passed.`,
+      `${BY_BEN} GitHub may still show it as passed.`,
     );
     expect(panelText()).toBe(OVERRULE);
     await gate.act(() => click(button()));

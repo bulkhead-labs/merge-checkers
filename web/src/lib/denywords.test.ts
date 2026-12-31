@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { PERSON_ID } from "../testing/gate";
 import { DENY, DETAIL, RELEASE_REQUEST } from "../testing/readFactRows";
-import { denyEffects, denyLineEnds, plainSpaces, reasonIsReady, reasonLength, refusedCharacter, type DenyLine } from "./denywords";
+import { denyEffects, denyLineEnds, denyRefusal, denyStartError, plainSpaces, reasonIsReady, reasonLength, refusedCharacter, type DenyLine } from "./denywords";
 import { knownFrom } from "./releasefacts";
 
 describe("the reason: the gate's own rules (facts.ValidateDenyReason)", () => {
@@ -58,7 +58,23 @@ describe("what a deny does", () => {
     [2, "success", false],
   ] as const)("%i needed, GitHub shows %s", (needed, conclusion, stillMerges) => {
     expect(effects(needed, conclusion).includes("Until GitHub is updated, it can still merge.")).toBe(stillMerges);
-    expect(effects(needed, conclusion)).toContain(needed === 1 ? "GitHub only says Denied." : "GitHub doesn't show your reason.");
+    // It never says what the check shows: after a release whose key was revoked that is "Error".
+    expect(effects(needed, conclusion)).toContain("GitHub doesn't show your reason.");
+    expect(effects(needed, conclusion)).not.toContain("Denied");
+  });
+});
+
+describe("S-436-3 a refusal that isn't one of the gate's own", () => {
+  it.each([400, 403, 404, 409, 413, 429])("a %i without a code never shows its text", (status) => {
+    const refusal = { status, message: `unexpected HTTP status ${status}` };
+    expect(denyStartError(refusal)).toBe("The gate gave no usable answer, so nothing was signed. Try again.");
+    expect(denyRefusal(refusal)).toBe("The gate gave no usable answer to your signature. Start again.");
+  });
+
+  it("nor does a refusal of the gate that isn't about denying", () => {
+    const refusal = { status: 406, code: "not_acceptable", message: "Accept must allow it" };
+    expect(denyStartError(refusal)).toBe("The gate didn't start this deny.");
+    expect(denyRefusal(refusal)).toBe("The gate refused your signature. Start again.");
   });
 });
 
