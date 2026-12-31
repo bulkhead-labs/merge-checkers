@@ -263,13 +263,21 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   `main` and `workflow_dispatch` only (never on pull requests). CI runs the same
   loop in `.github/workflows/e2e.yml` on every non-draft `pull_request` (CI
   runs when marked ready for review), path-filtered pushes to `main` and
-  `workflow_dispatch` (Node from `.nvmrc`, Go from `go.mod`, cached Chromium
+  `workflow_dispatch` (Node from `.nvmrc`, Go from `go.mod`, the Go cache
+  restored from the key `ci.yml` saves and never saved by e2e, cached Chromium
   revision 1260 headless shell, `TMPDIR=/var/tmp`, 45-minute job cap,
-  `contents: read`, pinned action SHAs). A `scope` step on PRs compares the
-  PR's changed paths (`HEAD^1..HEAD`) with the single `on.push.paths` list
-  using the base branch's copy of `internal/tools/e2escope`, skips the browser
-  steps when no listed path changed, and runs them on any doubt or error. It
-  uploads only allowlisted,
+  `contents: read`, pinned action SHAs). A `scope` step on PRs runs the base
+  branch's copy of `internal/tools/e2escope` with `GOMODCACHE` and `GOCACHE`
+  under `$RUNNER_TEMP` so the restored caches stay untouched, compares the
+  PR's changed paths (`HEAD^1..HEAD`, `--ignore-submodules=none`) with the
+  single `on.push.paths` list, skips the browser steps when no listed path
+  changed, and runs them on any doubt or error. The path list covers every
+  package `mc` and the e2e tests import; `make check` guards it in
+  `internal/repotest` with `go list -tags e2e -deps -test ./e2e/... ./cmd/mc
+  ./internal/tools/noskip` and the `internal/prready` matcher, failing closed
+  on any error or missing package. `make check` also fails on any
+  `.unroute(` call under `e2e/web/tests/` (use `page.unrouteAll({ behavior:
+  "wait" })`). It uploads only allowlisted,
   secret-scanned `.mc/e2e-artifacts/` evidence for 14 days; `make check` stays
   fast and browser-free, and nightly/live-model/compose e2e runs wait for
   M4/#153. `e2e/` is behind `//go:build e2e`: `make check` only vets it
