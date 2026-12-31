@@ -245,6 +245,9 @@ function sentenceForEvent(
         actionText = "used a key to deny a pull request";
       } else if (purpose === "reject") {
         actionText = "used a key to reject a suggested change";
+      } else if (purpose === "enroll") {
+        // Only the confirmation: whether a key was added is an event of its own.
+        actionText = "used a key to confirm adding a key";
       } else {
         actionText = "used a key";
       }

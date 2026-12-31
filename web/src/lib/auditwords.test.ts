@@ -374,7 +374,10 @@ describe("S-307-2b Audit sentences", () => {
     expect(text(assertedReleaseWithPr)).toBe("ada used a key to sign a release of app #4");
     expect(text(assertedReleaseNoPr)).toBe("ada used a key to sign a release");
     expect(text(assertedProposal)).toBe("ada used a key to approve a change");
-    expect(text(assertedEnroll)).toBe("ada used a key");
+    expect(text(assertedEnroll)).toBe("ada used a key to confirm adding a key");
+    expect(auditRows([event("credential.asserted", { purpose: "enroll" })], {})[0]!.text).toBe(
+      "A key was used to confirm adding a key",
+    );
     expect(text(assertedRevoke)).toBe("ben used a key");
     expect(text(assertedOther)).toBe("ada used a key");
     expect(text(sessionStartedUnknown)).toBe("A session started");

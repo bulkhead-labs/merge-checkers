@@ -248,7 +248,7 @@ describe("S-276-2 and S-276-3 My keys page", () => {
     vi.useRealTimers();
   });
 
-  it("starts another key for the signed-in person", async () => {
+  it("starts adding a key on the page, without a request of its own", async () => {
     await gate.open("/keys");
     await gate.request("/keys").json({ items: [credential()] });
     expect(gate.text).toContain("Checking the release rules…");
@@ -256,10 +256,10 @@ describe("S-276-2 and S-276-3 My keys page", () => {
     expect(gate.text).not.toContain("Checking the release rules…");
     expect(gate.text).toContain("Keep at least two keys");
     await clickId(TEST_IDS.keysAddButton);
-    const post = gate.request("/proposals", "POST");
-    expect(post.body).toEqual({ action: { type: "key.enroll", person_id: PERSON_ID } });
-    await post.json(change, 201);
-    expect(pathname()).toBe(`/proposals/${NEXT}`);
+    // The gate knows who asks from the session; the page names nobody.
+    expect(gate.request("/keys/add/begin", "POST").body).toBeUndefined();
+    expect(gate.waiting("/proposals", "POST")).toHaveLength(0);
+    expect(pathname()).toBe("/keys");
   });
 
   it("S-331-4 never calls a key usable before the rules answered", async () => {
@@ -279,7 +279,7 @@ describe("S-276-2 and S-276-3 My keys page", () => {
     await clickId(TEST_IDS.keysRefreshButton);
     await gate.request("/keys").problem(500, "internal");
     await clickId(TEST_IDS.keysAddButton);
-    await gate.request("/proposals", "POST").problem(403, "forbidden");
+    await gate.request("/keys/add/begin", "POST").problem(403, "forbidden");
     expect(gate.text).toContain("problem internal");
     expect(gate.text).toContain("problem forbidden");
     expect(byTestId(gate.page, TEST_IDS.keysEmpty)).toBeNull();
@@ -324,13 +324,13 @@ describe("S-276-2 and S-276-3 My keys page", () => {
     expect(dialogText()).toContain("This is your only active key.");
   });
 
-  it("tells members that an admin must approve, and how long a new key waits", () => {
+  it("says that someone else may have to approve, and how long a new key waits", () => {
     const waits = { ...rules, policy: { ...rules.policy, governance: {} } };
     const none = { ...rules, policy: { ...rules.policy, governance: { enrollment_delay_seconds: 0 } } };
-    expect(addKeyHint([credential()], waits, false, NOW)).toContain("an admin must approve");
-    expect(addKeyHint([credential()], waits, false, NOW)).toContain("24 hours after you create it");
+    expect(addKeyHint([credential()], waits, NOW)).toContain("If your rules need someone else to approve, that comes first.");
+    expect(addKeyHint([credential()], waits, NOW)).toContain("until 24 hours after you add it");
     const two = [credential(), credential({ credential_id: "Second" })];
-    expect(addKeyHint(two, none, true, NOW)).not.toMatch(/at least two|after you create/);
+    expect(addKeyHint(two, none, NOW)).not.toMatch(/at least two|after you add/);
   });
 
   const BOB = "per_" + "b".repeat(32);

@@ -25,7 +25,7 @@ export interface KeyConfirmationProps {
   warnings?: KeyWarning[];
   /** Directly below the sentence. */
   children?: ReactNode;
-  /** Exactly what the key signs, shown in a closed section. */
+  /** Exactly what the key signs, shown in a closed section. No rows: the text has it all. */
   signs: { rows: SignedFieldRow[]; text: string; digest: string };
   /** What failed, beside the buttons. It is an alert of its own. */
   error?: string | null;
@@ -124,7 +124,7 @@ export function KeyConfirmation({
         </ul>
       ) : null}
       <Details summary="Exactly what your key signs" testId={TEST_IDS.keyConfirmationSigns}>
-        <SignedFields rows={signs.rows} />
+        {signs.rows.length > 0 ? <SignedFields rows={signs.rows} /> : null}
         <TextBlock
           text={signs.text}
           label="What you are signing"

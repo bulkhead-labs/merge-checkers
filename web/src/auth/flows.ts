@@ -2,6 +2,9 @@ import {
   ApiClient,
   ApiError,
   ProblemError,
+  type AddKeyBeginResponse,
+  type AddKeyConfirmation,
+  type AddKeyConfirmResponse,
   type CredentialSummary,
   type DoctorReport,
   type EnrollGitHubFinishResponse,
@@ -892,8 +895,71 @@ export async function createKeyEnrollProposalFlow(
   }
 }
 
+/**
+ * Starts adding a key to the signed-in person's own account. It is no read: it
+ * can open a request, and it replaces the step open in this session.
+ */
+export async function beginAddKeyFlow(client: ApiClient): Promise<AddKeyBeginResponse> {
+  try {
+    return await client.post("/keys/add/begin");
+  } catch (error) {
+    throw toFlowError(error, "Could not start adding a key.");
+  }
+}
+
+/**
+ * Signs exactly the challenge on screen with the key the gate named, and sends
+ * it. Call it from the click handler: the browser wants a click for the prompt.
+ */
+export async function confirmAddKeyFlow(
+  { options }: AddKeyConfirmation,
+  deps: Omit<ReleaseApprovalDeps, "storage">,
+): Promise<AddKeyConfirmResponse> {
+  try {
+    const assertion = await deps.webauthn.freshAssertion({
+      digest: options.challenge,
+      rpId: options.rp_id,
+      credentialId: options.allow_credential_ids?.[0],
+      timeoutMs: options.timeout_ms,
+      signal: deps.signal,
+    });
+    stopIfAborted(deps.signal);
+    deps.onSending?.();
+    return await deps.client.post("/keys/add/confirm", { body: { assertion } });
+  } catch (error) {
+    throw toFlowError(error, "Could not confirm with your key.");
+  }
+}
+
+/** Creates the new key and sends it once. Call it from a click of its own. */
+export async function finishAddKeyFlow(
+  { options }: AddKeyConfirmResponse,
+  deps: Omit<ReleaseApprovalDeps, "storage" | "onSending"> & {
+    onSending: (credentialId: string) => void;
+    personId: string;
+  },
+): Promise<CredentialSummary> {
+  try {
+    const attestation = await deps.webauthn.createEnrollment(options, deps.signal);
+    stopIfAborted(deps.signal);
+    deps.onSending(attestation.credential_id);
+    const { credential } = await deps.client.post("/keys/add/finish", { body: { attestation } });
+    if (
+      credential.credential_id !== attestation.credential_id ||
+      credential.person.person_id !== deps.personId
+    ) {
+      throw new FlowError("The gate answered for another key.");
+    }
+    return credential;
+  } catch (error) {
+    throw toFlowError(error, "Could not add the key.");
+  }
+}
+
 /** Resolves a change's approve_url to a same-origin known UI path. */
-export function proposalStartPath(proposal: Proposal): string {
+export function proposalStartPath(
+  proposal: Pick<Proposal, "approve_url" | "proposal_id">,
+): string {
   return resolveApproveUrl(proposal.approve_url, proposalPath(proposal.proposal_id));
 }
 
@@ -1013,6 +1079,13 @@ export interface ReleaseApprovalDeps extends FlowDeps {
   onSending?: () => void;
 }
 
+/** A key can be touched just as its prompt is closed. Await nothing between this and the POST. */
+function stopIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) {
+    throw new WebAuthnError("cancelled", "The passkey request was aborted.");
+  }
+}
+
 /**
  * Requests a fresh WebAuthn assertion over the request digest (UV required,
  * session credential hint when remembered, otherwise discoverable) and posts
@@ -1025,11 +1098,7 @@ export async function approveReleaseRequestFlow(
 ): Promise<ReleaseRequest> {
   try {
     const assertion = await freshAssertionForDigest(request.digest, deps, rpId);
-    // A key can be touched just as the prompt is cancelled. Nothing may be
-    // awaited between this check and the POST.
-    if (deps.signal?.aborted) {
-      throw new WebAuthnError("cancelled", "The passkey request was aborted.");
-    }
+    stopIfAborted(deps.signal);
     deps.onSending?.();
     return await deps.client.post("/release-requests/{request_id}/approve", {
       params: { request_id: request.release_request_id },

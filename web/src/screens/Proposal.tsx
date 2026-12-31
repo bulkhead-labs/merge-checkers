@@ -110,7 +110,7 @@ export function proposalDelayNote(proposal: Proposal): string | null {
 
 /** Who rejected the change and when, or "An admin" while no login is known. */
 export function proposalRejectedSentence(
-  proposal: Proposal,
+  proposal: Pick<Proposal, "rejection">,
   names: Record<string, string> | null,
 ): string {
   const rejection = proposal.rejection;
@@ -1124,8 +1124,15 @@ function LoadedProposal({
                   <p>
                     {includesFirstKey
                       ? "This applied person proposal includes one first-key enrollment invite. The link works once and expires in 15 minutes. Create it when they are ready."
-                      : "This applied key enrollment proposal can authorize one enrollment invite. The link works once and expires in 15 minutes. Create it when they are ready."}
+                      : "If this approval hasn't been used yet, it gives one invite link. The link works once and expires in 15 minutes. Create it when they are ready."}
                   </p>
+                  {proposal.action.action === "key.enroll" &&
+                  proposal.action.person_id === session.person.person_id ? (
+                    <p>
+                      You can add the key on {inviteBusy ? "My keys" : <Link to="/keys">My keys</Link>} instead,
+                      without a link.
+                    </p>
+                  ) : null}
                   <p className="hint">
                     The invite is shown once and is never stored or logged. If the link was already
                     used or expired, a new key.enroll approval is needed. Start it with New invite link
@@ -1614,7 +1621,7 @@ export function ProposalPage({
         dispatchInvite({
           type: "failed",
           message: withReloadResult(
-            `No invite was created: an invite was already issued or used, the link expired, or this proposal is not applied. A new key.enroll approval is needed for a replacement link: start it with New invite link on People. ${message}`,
+            `No invite was created: an invite was already issued or used, a key may already have been added with this approval, the link expired, or this proposal is not applied. A new key.enroll approval is needed for a replacement link: start it with New invite link on People. ${message}`,
             reloaded,
           ),
         });

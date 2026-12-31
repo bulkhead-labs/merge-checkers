@@ -168,12 +168,22 @@
   margin: 1rem 0;
 }
 
-.invite-panel {
+.invite-panel,
+.add-key-request {
   margin: 1rem 0;
   padding: 16px 18px;
   border: 1px solid var(--color-divider);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
+}
+
+.add-key-request h3 {
+  margin: 0;
+}
+
+.add-key-request > p {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
 }
 
 .invite-panel .text-block {
