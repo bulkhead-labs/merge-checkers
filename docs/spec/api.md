@@ -1132,10 +1132,8 @@ specified in [`proposal-events.md`](proposal-events.md).
   rule's classes and `class_paths`; rule changes, omitted changes and values that resolve
   on neither side show both full policies; values with hidden or direction-changing
   characters carry a warning). Approve is never disabled because a change is
-  risky: it is disabled only while the text to approve is missing (the diff
-  failed to load, or a changed prompt or rule check, a shortened value, or any
-  change omitted by the 200-change/64 KiB diff cap needs the full policy text
-  and it has not loaded), with a Retry button, or when the action has something the page
+  risky: it is disabled only while the diff or these two documents have not loaded or
+  do not match the signed hashes, with a Retry button, or when the action has something the page
   doesn't know. The `/policy` proposals table
   adds an Effect column,
   and `formatChangeDelay(undefined)` stays "Default (0s / no delay)".

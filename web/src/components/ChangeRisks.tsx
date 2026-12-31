@@ -3,7 +3,6 @@ import { TEST_IDS } from "../testids";
 import { Callout } from "./Callout";
 
 const IDS: Partial<Record<ChangeRisk["id"], string>> = {
-  admin: TEST_IDS.proposalLooseningCallout,
   loosening: TEST_IDS.proposalLooseningCallout,
   egress: TEST_IDS.proposalEgressCallout,
   "last-key": TEST_IDS.proposalLastKeyWarning,

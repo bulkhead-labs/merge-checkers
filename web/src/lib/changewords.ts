@@ -113,7 +113,7 @@ export function changeWords(facts: ChangeFacts): ChangeWords {
   const risks: ChangeRisk[] = [];
   let checking: string | null = null;
   const words = (title: string, sentence: string): ChangeWords => {
-    if (effect.kind === "loosening" && !risks.some((risk) => risk.id === "admin")) {
+    if (effect.kind === "loosening") {
       risks.unshift({ id: "loosening", tone: "bad", title: "This may loosen the gate." });
     }
     if (effect.egress || proposal.policy_diff?.changes.some((change) => change.egress)) {

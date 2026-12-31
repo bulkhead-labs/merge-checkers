@@ -915,8 +915,8 @@ returns)
 - Warnings are on the page and in the key confirmation, never in a closed section:
   a loosening change, an added admin, code or keys sent to a new destination, hidden
   characters in the rules, and somebody's last key. None of them turns Approve off.
-- Approve is off only while the text to approve is missing (the list of changes failed
-  to load, or full text that it needs has not loaded, with Retry beside it), or when
+- Approve is off only while the text to approve is missing (for a rule change, the
+  list of changes or the two rules documents, with Retry beside it), or when
   the action has a field, a kind or a role that this page doesn't know. Then the page
   says "We can't put this change in plain words" and shows the whole signed action
   outside Technical details.

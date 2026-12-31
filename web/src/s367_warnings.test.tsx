@@ -57,7 +57,7 @@ const RISKS: Array<[name: string, shown: Case, says: string[], never?: string]> 
   ["any loosening", { kind: "policy.change" }, ["This may loosen the gate."]],
   ["a loosening whose summary didn't load", { kind: "policy.change", change: { policy_diff: undefined } }, ["This may loosen the gate."]],
   ["a loosening of a kind that has no words of its own", { kind: "key.enroll", change: { effect: LOOSENING } }, ["This may loosen the gate."]],
-  ["a new admin", { kind: "person.add", change: { action: addAdmin, effect: LOOSENING } }, ["This makes the gate easier to change.", "Admins can approve changes to the rules, people and keys."]],
+  ["a new admin", { kind: "person.add", change: { action: addAdmin, effect: LOOSENING } }, ["This may loosen the gate.", "This makes the gate easier to change.", "Admins can approve changes to the rules, people and keys."]],
   ["an admin that the rules don't list", { kind: "person.add", change: { action: addAdmin, effect: NEUTRAL } }, ["This alone doesn't let them approve changes: the rules list who can, and this doesn't add them."], "easier to change"],
   ["code or keys to a new place", { kind: "policy.change", change: { effect: { ...LOOSENING, egress: true } } }, ["Sends code or keys to a new destination.", "This may loosen the gate."]],
   ["code to a new place in one record only", { kind: "policy.change", change: { policy_diff: { ...diff, changes: [{ ...diff.changes[0]!, egress: true }] } } }, ["Sends code or keys to a new destination."]],
