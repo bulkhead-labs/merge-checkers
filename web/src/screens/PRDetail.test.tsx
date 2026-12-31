@@ -577,10 +577,17 @@ describe("S-258-4 decision box states", () => {
     },
     {
       name: "invalid",
-      detail: detail({ decision: decision({ complete: false }) }),
+      detail: detail({ decision: decision({ complete: false, valid: false }) }),
       explain: explain(),
       state: "invalid",
-      text: "This can't be released\nThe decision is incomplete.",
+      text: "This can't be released\nThe gate couldn't work out a result for it.",
+    },
+    {
+      name: "waiting",
+      detail: detail({ decision: decision({ complete: false }) }),
+      explain: null,
+      state: "waiting",
+      text: "Waiting for the other checks\nStill waiting for at least one check.\nA release has to wait until every check finishes.",
     },
     {
       name: "can_sign",

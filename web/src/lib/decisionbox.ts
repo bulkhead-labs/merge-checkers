@@ -8,6 +8,7 @@ import {
   currentHint,
   decisionDenyState,
   hasSignedPage,
+  isBehind,
   isCurrent,
   isDenied,
   isPast,
@@ -17,6 +18,7 @@ import {
   readerHint,
   showsReleased,
   startWasRefused,
+  waitingFor,
   type DenyItem,
   type Known,
 } from "./releasefacts";
@@ -51,8 +53,12 @@ export type DecisionStateName =
   | "undone"
   | "approved"
   | "deciding"
+  /** There is a newer result than getPR's, and a check still has no verdict. */
+  | "behind"
   /** The checks have finished, but getPR is from before that. */
   | "finished"
+  /** One check already holds it and another has no verdict yet, so nobody can release it. */
+  | "waiting"
   | "stale"
   | "invalid"
   | "can_sign"
@@ -103,7 +109,7 @@ export function decisionState(known: Known): DecisionState {
   }
   const checks = checksState(known);
   if (checks !== "recorded") {
-    return nothing(checks === "finished" ? "finished" : "deciding");
+    return nothing(checks === "checking" ? "deciding" : checks);
   }
   if (!decision.complete || !decision.valid) {
     return nothing("invalid");
@@ -129,6 +135,7 @@ export function decisionState(known: Known): DecisionState {
 }
 
 const NEEDS_RELEASE: ReadonlySet<DecisionStateName> = new Set([
+  "waiting",
   "can_sign",
   "already_signed",
   "key_waiting",
@@ -191,6 +198,7 @@ const BEFORE: Partial<Record<DecisionStateName, [title: string, text: string]>> 
     "There's a newer commit, base or set of rules. Wait for the new checks.",
   ],
   undone: ["Denied", "Someone denied this, so the release doesn't count. Use Refresh to read the deny."],
+  behind: ["There's a newer result", "This page was read before it. Use Refresh to see it."],
   finished: ["The checks have finished", "The checks have finished. Use Refresh to see the result."],
   deciding: ["Checking now", "Usually takes a minute. There's nothing to decide yet."],
 };
@@ -291,11 +299,11 @@ function stateBox(
   const before = BEFORE[state];
   if (before) {
     const waits = denied && (state === "none" || state === "deciding" || state === "stale");
-    const reload = state === "changed" || state === "finished" || state === "undone";
+    const reload = state === "changed" || state === "behind" || state === "finished" || state === "undone";
     return {
       state,
       title: denied ? "Denied" : before[0],
-      text: [[before[1]], ...(waits ? [[WAIT_FOR_CHECKS]] : [])],
+      text: [[before[1]], ...(state === "behind" ? stillWaiting(known) : []), ...(waits ? [[WAIT_FOR_CHECKS]] : [])],
       button: !reload ? null : state === "changed" ? { ...REFRESH, label: "Show the new version", variant: "primary" } : REFRESH,
     };
   }
@@ -303,7 +311,8 @@ function stateBox(
     return { state, title: "Passed", text: [["The gate lets it merge."]], button: null };
   }
   if (state === "released") {
-    const pending = decision?.settlement?.conclusion !== "success";
+    // An older getPR can't tell what GitHub shows by now.
+    const pending = decision?.settlement?.conclusion !== "success" && !isBehind(known);
     return {
       state,
       title: "Released",
@@ -312,7 +321,15 @@ function stateBox(
     };
   }
   if (state === "invalid") {
-    return { state, title: "This can't be released", text: [["The decision is incomplete."]], button: null };
+    return { state, title: "This can't be released", text: [["The gate couldn't work out a result for it."]], button: null };
+  }
+  if (state === "waiting") {
+    return {
+      state,
+      title: denied ? "Denied" : "Waiting for the other checks",
+      text: stillWaiting(known),
+      button: null,
+    };
   }
   const button: BoxButton | null =
     opens === null
@@ -343,6 +360,20 @@ function stateBox(
   return hint
     ? { state, title: "Needs a person", text: [["A person with a key can release it."]], button }
     : { state, title: "Couldn't check who can release it", text: [["Use Refresh."]], button };
+}
+
+/** What a release waits for. Names the checks without a verdict, when an answer named them. */
+function stillWaiting(known: Known): Sentence[] {
+  const names = waitingFor(known).map((check) => `\`${check}\``);
+  const last = names.pop();
+  return [
+    [
+      last === undefined
+        ? "Still waiting for at least one check."
+        : `Still waiting for ${names.length > 0 ? `${names.join(", ")} and ` : ""}${last}.`,
+    ],
+    ["A release has to wait until every check finishes."],
+  ];
 }
 
 function peopleNeeded(hint: ExplainHold | null): number | null {

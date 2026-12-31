@@ -667,6 +667,30 @@ describe("random steps on the pull request page and the key confirmation", () =>
       "It can't be released until its checks finish.",
       { script: ["someone denies it, no event", "push, no event", "checks are running, no event", "getPR 1: now", "checks held it, no event", "explainHold 1: now", "getPRContent 1: now"] },
     ],
+    [
+      "#457 a check still runs, and only explainHold has the result",
+      "panel",
+      "The checks have finished",
+      { script: ["push, no event", "checks are running, no event", "getPR 1: now", "one check held it, no event", "explainHold 1: now", "getPRContent 1: now"] },
+    ],
+    [
+      "#457 a check still runs",
+      "panel",
+      "This can't be released",
+      { script: ["push, no event", "one check held it, no event", ...LOADED] },
+    ],
+    [
+      "#457 the last check finished",
+      "panel",
+      "Waiting for the other checks",
+      { script: ["push, no event", "one check held it, no event", "the next check finishes, no event", "getPR 1: now", "the next check finishes, no event", "explainHold 1: now", "getPRContent 1: now"] },
+    ],
+    [
+      "#457 only explainHold has the early hold",
+      "banner",
+      "Held",
+      { script: ["push, no event", "checks are running, no event", "getPR 1: now", "one check held it, no event", "explainHold 1: now", "getPRContent 1: now"] },
+    ],
   ];
 
   it.each(ONCE_WRONG)("no longer has %s: the %s says %s", async (_, place, said, options) => {
@@ -797,6 +821,10 @@ describe("random steps on the pull request page and the key confirmation", () =>
     ["panel", "This changed while you were reading", { script: [...LOADED, "an event", "getPR 2: now", "push, no event", "checks held it, no event", "explainHold 2: now"] }],
     ["panel", "There's a newer commit, base or policy, or the gate is checking this one again. Wait for the new result.", { script: ["getPR 1: now", "push, no event", "explainHold 1: now", "getPRContent 1: now"] }],
     ["panel", "The checks have finished. Use Refresh to see the result.", { script: ["push, no event", "checks are running, no event", "getPR 1: now", "checks held it, no event", "explainHold 1: now", "getPRContent 1: now"] }],
+    ["panel", "Waiting for the other checks\nStill waiting for first-check and license-check.", { script: ["push, no event", "one check held it, no event", ...LOADED] }],
+    ["panel", "Still waiting for at least one check.", { script: ["push, no event", "one check held it, no event", "getPR 1: now", "explainHold 1: 500", "getPRContent 1: now"] }],
+    ["panel", "Your decision", { script: ["push, no event", "one check held it, no event", ...LOADED, "the next check finishes, no event", "the next check finishes", "getPR 2: now", "explainHold 2: now", "getPRContent 2: now"] }],
+    ["panel", "There's a newer result\nThis page was read before it. Use Refresh to see it.\nStill waiting for license-check.", { script: ["push, no event", "one check held it, no event", "getPR 1: now", "the next check finishes, no event", "explainHold 1: now", "getPRContent 1: now"] }],
     ["panel", "Someone denied this, so the release doesn't count. Use Refresh to read the deny.", { signersNeeded: 1, script: UNDONE }],
     ["panel", "Your signature was recorded, but someone has denied this pull request since.", { script: [...DIALOG, ...SENT, "close", "someone denies it, no event", "getPR 2: now", "explainHold 2: now", "signature: the late answer"] }],
     ["panel", "Your signature was recorded, but someone has denied this pull request since.", { signersNeeded: 1, script: [...DIALOG, ...SENT, "close", "someone denies it, no event", "getPR 2: now", "explainHold 2: now", "signature: the late answer"] }],

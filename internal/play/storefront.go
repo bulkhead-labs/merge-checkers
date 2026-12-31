@@ -26,6 +26,9 @@ const (
 	ReadmeMatch = "You need Node 22 or newer."
 	DeployMatch = "0 3 * * *"
 
+	// DeployDelayMS is how long the AI check takes over PR #4.
+	DeployDelayMS = 2000
+
 	// The scripted summaries, one for each PR the AI check reads and one for
 	// any other change.
 	ReadmeSummary  = "Rewrites the README's setup steps and says which files hold the server, the cart and sign-in. No code changes."
@@ -391,6 +394,7 @@ type modelFinding struct {
 
 type modelResponse struct {
 	Kind     string         `json:"kind"`
+	DelayMS  int64          `json:"delay_ms,omitempty"`
 	Verdict  string         `json:"verdict"`
 	Findings []modelFinding `json:"findings"`
 	Summary  string         `json:"summary"`
@@ -410,7 +414,9 @@ type modelScript struct {
 // ModelScript returns the scripted fakemodel-script-v1 document MC play
 // passes to the dev fake model: a default pass verdict, a match entry that
 // denies any request containing PR #3's password-check bypass with a finding on
-// its computed line, and a pass with its own summary for PR #2 and PR #4. It is
+// its computed line, and a pass with its own summary for PR #2 and PR #4. PR #4's
+// answer takes DeployDelayMS, so its page shows a hold that still waits for a
+// check before anyone can release it. It is
 // used only by the dev fake model, never by a production role.
 func ModelScript() string {
 	finding := LoginFinding()
@@ -431,7 +437,9 @@ func ModelScript() string {
 		}, {
 			Contains: ReadmeMatch, Response: pass(ReadmeSummary),
 		}, {
-			Contains: DeployMatch, Response: pass(DeploySummary),
+			Contains: DeployMatch, Response: modelResponse{
+				Kind: "delay", DelayMS: DeployDelayMS, Verdict: "pass", Findings: []modelFinding{}, Summary: DeploySummary,
+			},
 		}},
 	}
 	raw, err := json.Marshal(script)

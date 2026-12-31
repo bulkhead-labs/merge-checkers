@@ -198,15 +198,66 @@ describe("S-365-5 before anyone can decide", () => {
     });
   });
 
-  it("an incomplete or invalid decision", () => {
-    for (const change of [{ complete: false }, { valid: false }]) {
-      expect(box(page(NONE, change), hint("can_sign"))).toEqual({
+  it("a decision that isn't valid", () => {
+    for (const complete of [true, false]) {
+      expect(box(page(NONE, { complete, valid: false }), hint("can_sign"))).toEqual({
         state: "invalid",
-        says: ["This can't be released", "The decision is incomplete."],
+        says: ["This can't be released", "The gate couldn't work out a result for it."],
         notes: [],
         button: null,
       });
     }
+  });
+});
+
+describe("held before every check has a verdict", () => {
+  const EARLY: Partial<Decision> = { complete: false, verdicts: [verdict("ci-workflow-edits", "deny", "")] };
+  const RULE = "A release has to wait until every check finishes.";
+  /** What the gate answers while these checks still run. */
+  const waits = (pending: string[], denies: DenyView = NONE): ExplainHold => ({
+    ...hint(undefined, 1, denies),
+    requires_person: false,
+    release: { ...EXPLAIN.release, allowed: false },
+    reasons: [{ check_id: "ci-workflow-edits", verdict: "deny", weight: 1 }],
+    pending_checks: pending,
+  });
+
+  it.each<[string, string[], string]>([
+    ["one check", ["first-check"], "Still waiting for `first-check`."],
+    ["two checks", ["first-check", "slow"], "Still waiting for `first-check` and `slow`."],
+    ["three checks", ["a", "b", "c"], "Still waiting for `a`, `b` and `c`."],
+  ])("S-457-2 names what it waits for: %s", (_name, pending, waiting) => {
+    expect(box(page(NONE, EARLY), waits(pending))).toEqual({
+      state: "waiting",
+      says: ["Waiting for the other checks", waiting, RULE],
+      notes: [],
+      button: null,
+    });
+    expect(banners(page(NONE, EARLY), waits(pending))).toEqual([["held", "Held"]]);
+  });
+
+  it("S-457-2 says so without names when explainHold failed", () => {
+    expect(box(page(NONE, EARLY))).toMatchObject({
+      state: "waiting",
+      says: ["Waiting for the other checks", "Still waiting for at least one check.", RULE],
+      button: null,
+    });
+  });
+
+  it("S-457-2 a denied one is Denied first, and offers no overrule yet", () => {
+    expect(box(page(DENIED, EARLY), waits(["first-check"], DENIED))).toMatchObject({
+      says: ["Denied", "Still waiting for `first-check`.", RULE],
+      button: null,
+    });
+    expect(banners(page(DENIED, EARLY), waits(["first-check"], DENIED))[0]!.slice(0, 2)).toEqual(["denied", "Denied by ben"]);
+  });
+
+  it("S-457-1 offers the release once every check has a verdict", () => {
+    const verdicts = [...EARLY.verdicts!, verdict("first-check", "pass", "p")];
+    expect(box(page(NONE, { verdicts, complete: true }), hint("can_sign"))).toMatchObject({
+      state: "can_sign",
+      button: "Release (dialog)",
+    });
   });
 });
 

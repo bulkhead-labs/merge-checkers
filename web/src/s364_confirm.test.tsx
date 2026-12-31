@@ -1482,7 +1482,8 @@ describe("S-364-4 closing never makes the panel say something older", () => {
     },
     incomplete: {
       answers: { detail: decided({ complete: false }), viewer: "" },
-      text: "This can't be released\nThe decision is incomplete.",
+      // The column's explainHold is newer: it has no check left to wait for.
+      text: "The checks have finished\nThe checks have finished. Use Refresh to see the result.",
     },
     released: {
       answers: { detail: RELEASED_PR, viewer: "" },
@@ -1499,7 +1500,7 @@ describe("S-364-4 closing never makes the panel say something older", () => {
   const ENDED_BY: Record<string, string> = {
     "recorded, more to sign": "none live    live    any  any     any     any any",
     "signed, seen on closing": "none live    live    any  any     any     any any",
-    "recorded, complete": "    none live    live    live any     any     any any",
+    "recorded, complete": "    none live    live    live any     live    any any",
     stale: "                   none live    live    any  any     any     any any",
     sent: "                    none none    none    any  none    none    any any",
     unconfirmed: "             none Refresh Refresh any  Refresh Refresh any any",

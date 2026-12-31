@@ -1147,6 +1147,12 @@ export interface components {
              * @enum {string}
              */
             status: "deciding" | "held" | "pending" | "approved";
+            /**
+             * @description Every check in the decision's policy has a verdict now, also when the
+             *     last one came after the result was recorded. Nobody can release the
+             *     decision before that. False while `status` is `deciding` or `valid` is
+             *     false.
+             */
             complete: boolean;
             valid: boolean;
             /** Format: int64 */
@@ -1335,6 +1341,12 @@ export interface components {
              * @enum {string}
              */
             status: "deciding" | "held" | "pending" | "approved";
+            /**
+             * @description Every check in the decision's policy has a verdict now, also when the
+             *     last one came after the result was recorded. Nobody can release the
+             *     decision before that. False while `status` is `deciding` or `valid` is
+             *     false.
+             */
             complete: boolean;
             valid: boolean;
             /** Format: int64 */
