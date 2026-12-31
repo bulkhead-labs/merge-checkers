@@ -241,10 +241,9 @@ of daily work.
    title and sentence in its own words from `api/openapi.yaml` and the pull
    request list section of `docs/design/web-ui.md`, not from `lib/prlist.ts` or
    `lib/prwords.ts`, and its model picks the row it changes from its own facts.
-   Hand-made wrong versions of the page's row code are tried and reported on
-   each pull request. For the rest of
-   the page, closed sections too, `web/src/testing/wholePage.ts` lists the words about
-   the checks that an answer can make false. Other words there aren't checked.
+   For the rest of the page, closed sections too,
+   `web/src/testing/wholePage.ts` lists the words about the checks that an
+   answer can make false. Other words there aren't checked.
    `web/src/s367_random_steps.test.tsx` does the same for the whole approval page of a
    change, with its rows in `web/src/testing/changeModel.ts`.
    `web/src/testing/ruleChanges.json` has a rules change for every field a policy can have;
