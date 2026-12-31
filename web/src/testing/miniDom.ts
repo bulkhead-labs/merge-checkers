@@ -343,9 +343,10 @@ function isInline(element: MiniElement): boolean {
 /**
  * Text a person can see, one line per block. It leaves out the body of a
  * closed <details>, a closed <dialog> and hidden elements. Styles don't exist
- * here, so text hidden only by CSS still counts as visible.
+ * here, so text hidden only by CSS still counts as visible. `closed: true` also
+ * reads the closed <details>, for a check of everything that the page says.
  */
-export function visibleText(node: MiniNode, options: { buttons?: boolean } = {}): string {
+export function visibleText(node: MiniNode, options: { buttons?: boolean; closed?: boolean } = {}): string {
   const read = (from: MiniNode): string => {
     if (from.nodeType === 3) {
       return from.nodeValue ?? "";
@@ -359,7 +360,10 @@ export function visibleText(node: MiniNode, options: { buttons?: boolean } = {})
       }
     }
     const closed =
-      from instanceof MiniElement && from.tagName === "DETAILS" && !from.hasAttribute("open");
+      options.closed !== true &&
+      from instanceof MiniElement &&
+      from.tagName === "DETAILS" &&
+      !from.hasAttribute("open");
     const text = from.childNodes
       .filter((child) => !closed || (child instanceof MiniElement && child.tagName === "SUMMARY"))
       .map(read)
