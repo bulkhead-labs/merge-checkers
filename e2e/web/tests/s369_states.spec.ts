@@ -7,6 +7,7 @@ import { appOrigin, preflightUI } from "./support/ui";
 test.setTimeout(170_000);
 
 const ALICE = "per_" + "a".repeat(32);
+const ALICE_PERSON = { person_id: ALICE, github_login: "alice", github_id: 42, roles: ["admin"] };
 const REQUEST = "prp_" + "e".repeat(32);
 const OPEN_UNTIL = "2099-01-01T00:05:00Z";
 const PAST = "2026-12-20T12:00:00Z";
@@ -17,6 +18,7 @@ const SIZES = [
 
 type Status = "applied" | "pending" | "rejected";
 
+/** As begin gives it; only getProposal's answer also has `approvals`. */
 const proposal = (status: Status) => ({
   proposal_id: REQUEST,
   action: {
@@ -35,11 +37,13 @@ const proposal = (status: Status) => ({
   expires_at: "2099-01-01T00:00:00Z",
   created_at: PAST,
   status,
-  approvals: [],
   ...(status === "rejected"
     ? { rejection: { person_id: ALICE, credential_id: "K", signed_at: PAST, seq: 9 } }
     : {}),
-  quorum: { required_people: 1, approved_people: 0, satisfied: false },
+  quorum:
+    status === "applied"
+      ? { required_people: 1, approved_people: 1, satisfied: true }
+      : { required_people: 1, approved_people: 0, satisfied: false },
   approve_url: `/proposals/${REQUEST}`,
   effect: { kind: "neutral", egress: false, waits: false, delay_seconds: 0 },
 });
@@ -90,7 +94,7 @@ async function openKeys(page: Page, options: Options = {}): Promise<void> {
         case "/v1/session":
           return answer({
             org: "acme",
-            person: { person_id: ALICE, github_login: "alice", github_id: 42, roles: ["admin"] },
+            person: ALICE_PERSON,
             expires_at: "2099-01-01T00:00:00Z",
           });
         case "/v1/people":
@@ -149,9 +153,9 @@ async function openKeys(page: Page, options: Options = {}): Promise<void> {
               )
             : options.finish === "lost"
               ? answer(problem(500, "internal", "internal"), 500)
-              : answer({ credential: key("AQID", "2099-01-02T00:00:00Z") }, 201);
+              : answer({ person: ALICE_PERSON, credential: key("AQID", "2099-01-02T00:00:00Z") }, 201);
         case `/v1/proposals/${REQUEST}`:
-          return answer(proposal(options.request ?? "applied"));
+          return answer({ ...proposal(options.request ?? "applied"), approvals: [] });
         default:
           return answer(problem(404, "not_found", "none"), 404);
       }

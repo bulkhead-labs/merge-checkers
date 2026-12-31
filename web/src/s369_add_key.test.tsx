@@ -2,11 +2,12 @@
 import { byTestId, click, findAll, miniWindow, visibleText } from "./testing/miniDom";
 import { FakeGate, PERSON_ID } from "./testing/gate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PolicyView } from "./api/client";
+import type { AddKeyBeginResponse, PolicyView, Proposal, ProposalSummary } from "./api/client";
 import { TEST_IDS } from "./testids";
 import {
   at,
   beginAnswer,
+  finished,
   fullRequest,
   KEY,
   KEY_WAITS,
@@ -69,13 +70,17 @@ async function open(policy: PolicyView = rules({ enrollment_delay_seconds: 0 }))
   await gate.request("/keys").json({ items: [KEY] });
   await gate.request("/policy").json(policy);
 }
-async function add(answer: unknown = beginAnswer(), policy?: PolicyView): Promise<void> {
+async function add(answer: AddKeyBeginResponse = beginAnswer(), policy?: PolicyView): Promise<void> {
   await press(TEST_IDS.keysAddButton);
   for (const read of gate.waiting("/policy")) {
     await read.json(policy ?? rules({ enrollment_delay_seconds: 0 }));
   }
   await gate.request(BEGIN, "POST").json(answer);
 }
+/** begin's answer when someone else, or time, is still needed. */
+const waiting = (change: Partial<ProposalSummary> = {}): AddKeyBeginResponse => ({
+  proposal: request({ ...PENDING, ...change }),
+});
 async function toStep2(policy?: PolicyView): Promise<void> {
   await add(beginAnswer(), policy);
   await press(TEST_IDS.keyConfirmationConfirm);
@@ -125,7 +130,7 @@ describe("adding another key", () => {
     await gate.newKeyPrompts[0]!.touchKey();
     expect(step2()).toContain("Adding your new key…");
     expect(posts(FINISH)[0]!.body).toEqual({ attestation: { credential_id: "NewKey", made: "NewKeyChallenge" } });
-    await posts(FINISH)[0]!.json({ credential: NEW_KEY }, 201);
+    await posts(FINISH)[0]!.json(finished(NEW_KEY), 201);
 
     expect(step2()).toBeNull();
     expect(status()).toBe("Your new key was added.");
@@ -282,7 +287,7 @@ describe("adding another key", () => {
   const options = beginAnswer(PENDING).confirm!.options;
   it.each([
     ["another person", beginAnswer({ action: { ...enroll, person_id: BOB } as never }), OTHER],
-    ["another person, no dialog to show", { proposal: request({ ...PENDING, action: { ...enroll, person_id: BOB } as never }) }, OTHER],
+    ["another person, no dialog to show", waiting({ action: { ...enroll, person_id: BOB } as never }), OTHER],
     ["another org", beginAnswer({ action: { ...enroll, org: "other" } as never }), OTHER],
     ["another action", beginAnswer({ action: { ...enroll, action: "person.add" } as never }), MISMATCH],
     ["another digest", beginAnswer(PENDING, { options: { ...options, challenge: "Other" } }), MISMATCH],
@@ -361,7 +366,7 @@ describe("adding another key", () => {
         await gate.prompts[0]!.touchKey();
         await end(CONFIRM, "POST");
       } else if (call === "the request") {
-        await add({ proposal: request(PENDING) });
+        await add(waiting());
         await press(TEST_IDS.keysRefreshButton);
         await gate.request("/keys").json({ items: [KEY] });
         await end(REQUEST);
@@ -385,14 +390,14 @@ describe("adding another key", () => {
 
   it("S-369-3 waits for approval and time, then goes on; the new key's wait is shown", async () => {
     await open();
-    await add({ proposal: request({ ...PENDING, applies_at: at(60) }) });
+    await add(waiting({ applies_at: at(60) }));
     expect(step1()).toBeNull();
     expect(panel()).toContain("Your request needs approval first.");
     expect(panel()).toContain("0 of 1 admins have approved it. It runs out 2026-12-29 12:00 UTC.");
-    expect(panel()).toContain("If your rules let you approve changes, you can sign it there too.");
+    expect(panel()).toContain("If your rules let you approve changes and you haven't signed it yet, you can sign it there too.");
     expect(byId(TEST_IDS.addKeyRequestLink)!.getAttribute("href")).toBe(REQUEST);
 
-    const refresh = async (proposal: unknown) => {
+    const refresh = async (proposal: Proposal) => {
       await press(TEST_IDS.keysRefreshButton);
       await gate.request("/keys").json({ items: [KEY] });
       await gate.request("/policy").json(rules());
@@ -411,17 +416,41 @@ describe("adding another key", () => {
     expect(panel()).toBeNull();
     // The rules on the page said no wait; the gate's answer about this key counts.
     expect(gate.text).not.toContain(WAIT);
-    await gate.request(FINISH, "POST").json({ credential: { ...NEW_KEY, usable_after: at(24 * 60) } }, 201);
+    await gate.request(FINISH, "POST").json(finished({ ...NEW_KEY, usable_after: at(24 * 60) }), 201);
     expect(status()).toBe(
       "Your new key was added. It can't release or approve before 2026-12-29 12:00 UTC, because your rules make new keys wait.",
     );
     expect(gate.text).toContain("Not yet usable until");
   });
 
+  it("S-369-3 begin's answer doesn't say who approved, so nobody is told that they can still sign", async () => {
+    const ONE_OF_TWO = { quorum: { required_people: 2, approved_people: 1, satisfied: false } };
+    const answer = waiting(ONE_OF_TWO);
+    expect(answer.proposal).not.toHaveProperty("approvals");
+    const said =
+      "Your request needs approval first. 1 of 2 admins have approved it. It runs out 2026-12-29 12:00 UTC. " +
+      "Once it is approved, choose Add another key here to go on. " +
+      "If your rules let you approve changes and you haven't signed it yet, you can sign it there too. Open the request";
+    const shown = () => panel()!.replace(/\s+/g, " ").trim();
+    await open();
+    // Alice, an admin, asked and signed. She comes back and asks again.
+    await add(answer);
+    expect(shown()).toBe(said);
+    // A Refresh does say who approved. The sentence was true and stays, whoever it was.
+    for (const approver of [PERSON_ID, BOB]) {
+      await press(TEST_IDS.keysRefreshButton);
+      await gate.request("/keys").json({ items: [KEY] });
+      await gate.request("/policy").json(rules());
+      expect(shown()).toBe(`${said} Checking your request…`);
+      await gate.request(REQUEST).json(fullRequest({ ...PENDING, ...ONE_OF_TWO }, [approver]));
+      expect(shown()).toBe(said);
+    }
+  });
+
   it("S-369-3 the panel after a failed Refresh, a rejection and an expiry", async () => {
     gate.holdPeople = true;
     await open();
-    await add({ proposal: request(PENDING) });
+    await add(waiting());
     const read = async () => {
       await press(TEST_IDS.keysRefreshButton);
       await gate.request("/keys").json({ items: [KEY] });
@@ -515,7 +544,7 @@ describe("adding another key", () => {
       expect(step2()).not.toContain("No key was added");
       await gate.newKeyPrompts.at(-1)!.touchKey("Fourth");
       expect(gate.request(FINISH, "POST").body).toMatchObject({ attestation: { credential_id: "Fourth" } });
-      await gate.request(FINISH, "POST").json({ credential: { ...NEW_KEY, credential_id: "Fourth" } }, 201);
+      await gate.request(FINISH, "POST").json(finished({ ...NEW_KEY, credential_id: "Fourth" }), 201);
       expect(status()).toBe("Your new key was added.");
     } else {
       expect(step2()).toBeNull();
@@ -531,7 +560,7 @@ describe("adding another key", () => {
       gate = new FakeGate();
       await open();
       await toFinish();
-      await gate.request(FINISH, "POST").json({ credential }, 201);
+      await gate.request(FINISH, "POST").json(finished(credential), 201);
       expect(step2()).toContain(CHECKING);
       await gate.request("/keys").json({ items: [KEY] });
       expect(status()).toContain("We couldn't confirm that your new key was added.");
@@ -543,7 +572,7 @@ describe("adding another key", () => {
     await press(TEST_IDS.keysRefreshButton);
     const old = gate.request("/keys");
     await toFinish();
-    await gate.request(FINISH, "POST").json({ credential: NEW_KEY }, 201);
+    await gate.request(FINISH, "POST").json(finished(NEW_KEY), 201);
     expect(status()).toBe("Your new key was added.");
     const rows = () => findAll(byId(TEST_IDS.keysTable)!, (el) => el.tagName === "TR").length;
     const withNew = rows();
@@ -642,7 +671,7 @@ describe("adding another key", () => {
     // Settled: the next try starts without it.
     await toFinish(undefined, "Later");
     expect(status()).toBe("");
-    await gate.request(FINISH, "POST").json({ credential: LATER }, 201);
+    await gate.request(FINISH, "POST").json(finished(LATER), 201);
     expect(status()).toBe("Your new key was added.");
   });
 
@@ -652,7 +681,7 @@ describe("adding another key", () => {
     await gate.request(FINISH, "POST").problem(403, "forbidden", SYNCED_REFUSED);
     await gate.request("/keys").drop();
     await toFinish();
-    await gate.request(FINISH, "POST").json({ credential: NEW_KEY }, 201);
+    await gate.request(FINISH, "POST").json(finished(NEW_KEY), 201);
     expect(status()).toContain("About an earlier try: We couldn't check whether your new key was added.");
     await gate.request("/keys").json({ items: [KEY, NEW_KEY] });
     expect(status()).toMatch(/^About an earlier try: No key was added then\.\s*Your new key was added\.$/);
@@ -665,7 +694,7 @@ describe("adding another key", () => {
     expect(step2()).toBeNull();
     expect(status()).toBe("Adding your new key…");
     expect(addIsOff()).toBe(true);
-    await gate.request(FINISH, "POST").json({ credential: NEW_KEY }, 201);
+    await gate.request(FINISH, "POST").json(finished(NEW_KEY), 201);
     expect(status()).toBe("Your new key was added.");
     expect(addIsOff()).toBe(false);
 
@@ -698,7 +727,7 @@ describe("adding another key", () => {
     expect(gate.text).not.toMatch(/Usable now|at least two keys/);
     await press(TEST_IDS.addKeyCreate);
     await gate.newKeyPrompts[0]!.touchKey();
-    await gate.request(FINISH, "POST").json({ credential: NEW_KEY }, 201);
+    await gate.request(FINISH, "POST").json(finished(NEW_KEY), 201);
     expect(status()).toBe("Your new key was added.");
     // One key isn't the list: the page reads it instead of showing a table with only that key.
     expect(byId(TEST_IDS.keysTable)).toBeNull();

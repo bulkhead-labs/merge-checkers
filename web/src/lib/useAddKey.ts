@@ -26,7 +26,6 @@ import {
   isChainInvalid,
   ranOut,
   type AddKeyAttempt,
-  type KeyRequest,
 } from "./addkey";
 import { LIVE_REQUEST_TIMEOUT_MS } from "./useEvents";
 import type { KeyList } from "./useKeyList";
@@ -88,7 +87,7 @@ export function useAddKey({
   const [attempt, setAttempt] = useState<AddKeyAttempt | null>(null);
   /** Keys from earlier tries that the gate may have added, or may still add. */
   const [earlier, setEarlier] = useState<AddKeyAttempt[]>([]);
-  const [request, setRequest] = useState<KeyRequest | null>(null);
+  const [request, setRequest] = useState<ProposalSummary | null>(null);
   const [requestRead, setRequestRead] = useState<"ok" | "checking" | "failed" | "chain_invalid">("ok");
   // Clicks and late answers go by these, never by what was last rendered.
   const runRef = useRef<Run | null>(null);
@@ -135,7 +134,7 @@ export function useAddKey({
     };
   }, []);
 
-  const showRequest = (next: KeyRequest | null) => {
+  const showRequest = (next: ProposalSummary | null) => {
     requestSeq.current += 1;
     setRequest(next);
     setRequestRead("ok");

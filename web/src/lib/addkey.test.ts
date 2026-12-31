@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Proposal } from "../api/client";
 import { FlowError } from "../auth/flows";
-import { PERSON_ID, SESSION } from "../testing/gate";
+import { PERSON_ID } from "../testing/gate";
 import {
   at,
   fullRequest,
@@ -143,11 +143,11 @@ describe("what My keys says about a new key", () => {
 });
 
 describe("why a key can't be added yet", () => {
-  const admin = { session: SESSION, isAdmin: true, names: { [BOB]: "ben" } };
+  const admin = { isAdmin: true, names: { [BOB]: "ben" } };
   const member = { ...admin, isAdmin: false, names: null };
   const AHEAD = { applies_at: at(60) };
   const LEAD = "0 of 1 admins have approved it. It runs out 2026-12-29 12:00 UTC. Once it is approved, choose Add another key here to go on.";
-  const SIGN = "If your rules let you approve changes, you can sign it there too.";
+  const SIGN = "If your rules let you approve changes and you haven't signed it yet, you can sign it there too.";
   const NOT_BEFORE = "It can't take effect before 2026-12-28 13:00 UTC.";
   const NEEDS = "Your request needs approval first.";
   const EFFECT = "Approved, but not in effect yet.";
@@ -159,7 +159,7 @@ describe("why a key can't be added yet", () => {
     ["pending, admin", request(PENDING), admin, NEEDS, [LEAD, SIGN], true],
     ["pending, member", request(PENDING), member, NEEDS, [LEAD], true],
     ["pending, with a wait", request({ ...PENDING, ...AHEAD }), member, NEEDS, [LEAD, NOT_BEFORE], true],
-    ["pending, already signed by the reader", fullRequest(PENDING, [PERSON_ID]), admin, NEEDS, [LEAD], true],
+    ["pending, already signed by the reader", fullRequest(PENDING, [PERSON_ID]), admin, NEEDS, [LEAD, SIGN], true],
     ["pending, signed by another admin", fullRequest(PENDING, [BOB]), admin, NEEDS, [LEAD, SIGN], true],
     ["approved, ahead", request({ status: "approved", ...AHEAD }), member, EFFECT, ["It takes effect after 2026-12-28 13:00 UTC. Then choose Add another key here to go on."], false],
     ["approved, time passed", request({ status: "approved" }), member, EFFECT, ["The gate checks about once a minute. Then choose Add another key here to go on."], false],

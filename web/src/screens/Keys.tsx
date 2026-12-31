@@ -434,7 +434,6 @@ export function KeysPage({
         addStatus={
           <AddKeyStatus
             add={add}
-            session={session}
             isAdmin={isAdminSession(session)}
             people={people}
             now={now()}

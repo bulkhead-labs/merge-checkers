@@ -11,6 +11,7 @@ import type { CredentialSummary } from "./api/client";
 import { TEST_IDS } from "./testids";
 import {
   beginAnswer,
+  finished,
   fullRequest,
   KEY,
   MODEL_REFUSED,
@@ -123,7 +124,7 @@ class GateModel {
     this.added += 1;
     const credential = { ...NEW_KEY, credential_id: attestation.credential_id };
     this.keys = [...this.keys, credential];
-    return { status: 201, body: { credential } };
+    return { status: 201, body: finished(credential) };
   }
 
   handle({ method, path, body }: PendingRequest): Answer {

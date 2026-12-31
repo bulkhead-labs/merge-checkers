@@ -1,4 +1,4 @@
-import type { PersonEntry, Session } from "../api/client";
+import type { PersonEntry } from "../api/client";
 import { proposalStartPath } from "../auth/flows";
 import { earlierText, requestPanel } from "../lib/addkey";
 import type { AddKey } from "../lib/useAddKey";
@@ -11,7 +11,6 @@ import { StaleNote } from "./StaleNote";
 
 export interface AddKeyStatusProps {
   add: AddKey;
-  session: Session;
   isAdmin: boolean;
   /** Null while they aren't known; then an approver has no name. */
   people: PersonEntry[] | null;
@@ -19,13 +18,13 @@ export interface AddKeyStatusProps {
 }
 
 /** How adding a key is going, on the page: the last result, and a request that waits. */
-export function AddKeyStatus({ add, session, isAdmin, people, now }: AddKeyStatusProps) {
+export function AddKeyStatus({ add, isAdmin, people, now }: AddKeyStatusProps) {
   const { notice, request, requestRead } = add;
   // The dialog says it while it is open.
   const result = add.step ? null : add.result;
   const names =
     people && Object.fromEntries(people.map((person) => [person.person_id, person.github_login]));
-  const panel = request && requestPanel(request, { session, isAdmin, names }, now);
+  const panel = request && requestPanel(request, { isAdmin, names }, now);
   return (
     <>
       <div role="status" data-testid={TEST_IDS.addKeyStatus}>

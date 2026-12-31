@@ -2,7 +2,6 @@ import type {
   AddKeyBeginResponse,
   CredentialSummary,
   PolicyDocument,
-  Proposal,
   ProposalSummary,
   Session,
 } from "../api/client";
@@ -228,9 +227,6 @@ export function addKeyResult(attempt: AddKeyAttempt, keys: KeyRead): AddKeyResul
 export const earlierText = ({ text }: AddKeyResult) =>
   `About an earlier try: ${text.startsWith(NOT_THIS_TIME) ? "No key was added then." : text}`;
 
-/** The person's own request to add a key; only getProposal's answer has the approvals. */
-export type KeyRequest = ProposalSummary | Proposal;
-
 export interface RequestPanel {
   title: string;
   lines: string[];
@@ -238,31 +234,30 @@ export interface RequestPanel {
   open: boolean;
 }
 
-/** Why the key can't be added yet, as of the last answer about the request. */
+/**
+ * Why the key can't be added yet, as of the last answer about the request.
+ * begin's answer doesn't say who approved it, so no sentence may depend on that.
+ */
 export function requestPanel(
-  request: KeyRequest,
-  reader: { session: Session; isAdmin: boolean; names: Record<string, string> | null },
+  request: ProposalSummary,
+  reader: { isAdmin: boolean; names: Record<string, string> | null },
   now: number,
 ): RequestPanel {
   const { quorum, applies_at: appliesAt, expires_at: expiresAt } = request;
   const ahead = Date.parse(appliesAt) > now;
   switch (request.status) {
-    case "pending": {
-      const signed =
-        "approvals" in request &&
-        request.approvals.some((approval) => approval.person_id === reader.session.person.person_id);
+    case "pending":
       return {
         title: "Your request needs approval first.",
         lines: [
           `${quorum.approved_people} of ${quorum.required_people} admins have approved it. It runs out ${formatWhen(expiresAt)}. Once it is approved, choose Add another key here to go on.`,
           ...(ahead ? [`It can't take effect before ${formatWhen(appliesAt)}.`] : []),
-          ...(reader.isAdmin && !signed
-            ? ["If your rules let you approve changes, you can sign it there too."]
+          ...(reader.isAdmin
+            ? ["If your rules let you approve changes and you haven't signed it yet, you can sign it there too."]
             : []),
         ],
         open: true,
       };
-    }
     case "approved":
       return {
         title: "Approved, but not in effect yet.",

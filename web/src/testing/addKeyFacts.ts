@@ -3,6 +3,7 @@ import type {
   AddKeyBeginResponse,
   AddKeyConfirmResponse,
   CredentialSummary,
+  EnrollRegisterResponse,
   PolicyDocument,
   PolicyView,
   Proposal,
@@ -49,6 +50,7 @@ export function rules(
   };
 }
 
+/** The request as begin gives it: without `approvals`, which only getProposal has. */
 export function request(change: Partial<ProposalSummary> = {}): ProposalSummary {
   return {
     proposal_id: REQUEST_ID,
@@ -137,6 +139,12 @@ export const WINDOW: AddKeyConfirmResponse = {
     exclude_credential_ids: ["KeyOne"],
   },
 };
+
+/** finish's answer when it added the key. */
+export const finished = (credential: CredentialSummary): EnrollRegisterResponse => ({
+  person: SESSION.person,
+  credential,
+});
 
 /** The gate's own texts (internal/api/httpapi/addkey.go and enroll.go). */
 export const RESTART =

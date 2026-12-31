@@ -881,7 +881,9 @@ returns)
   forgets it, and the list shows the keys the account has by then. So a try that failed
   only says "No key was added this time", never that the account has no new key.
 - When the request still needs approval or time, a panel says so, with the count,
-  the times and a link. Refresh rereads it. It isn't kept over a reload; Add
+  the times and a link. It never says who has approved, because the answer that
+  opens it doesn't: an admin reads that they can sign "if you haven't signed it
+  yet". Refresh rereads the request. The panel isn't kept over a reload; Add
   another key shows it again without a second request.
 - `web/src/s369_random_steps.test.tsx` takes the flow through random steps, with
   lost and late answers, a second tab and gate restarts. It fails when the page and the

@@ -1129,8 +1129,8 @@ function LoadedProposal({
                   {proposal.action.action === "key.enroll" &&
                   proposal.action.person_id === session.person.person_id ? (
                     <p>
-                      You can add the key on {inviteBusy ? "My keys" : <Link to="/keys">My keys</Link>} instead,
-                      without a link.
+                      If it hasn&apos;t been used, you can add the key on{" "}
+                      {inviteBusy ? "My keys" : <Link to="/keys">My keys</Link>} instead, without a link.
                     </p>
                   ) : null}
                   <p className="hint">
