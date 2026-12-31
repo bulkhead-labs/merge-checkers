@@ -236,9 +236,14 @@ of daily work.
    `withExtraSeeds`, or whose titles don't end with the seed, is named by `make
    check`. `make pr-ready` walks new
    sequences derived from the head commit (and the test path) when a PR changes
-   `web/`; the same head always gets the same sequences. For the rest of
-   the page, closed sections too, `web/src/testing/wholePage.ts` lists the words about
-   the checks that an answer can make false. Other words there aren't checked.
+   `web/`; the same head always gets the same sequences. The pull request list's
+   walk (`web/src/s366_random_steps.test.tsx`) works out each row's part, badge,
+   title and sentence in its own words from `api/openapi.yaml` and the pull
+   request list section of `docs/design/web-ui.md`, not from `lib/prlist.ts` or
+   `lib/prwords.ts`, and its model picks the row it changes from its own facts.
+   For the rest of the page, closed sections too,
+   `web/src/testing/wholePage.ts` lists the words about the checks that an
+   answer can make false. Other words there aren't checked.
    `web/src/s367_random_steps.test.tsx` does the same for the whole approval page of a
    change, with its rows in `web/src/testing/changeModel.ts`.
    `web/src/testing/ruleChanges.json` has a rules change for every field a policy can have;

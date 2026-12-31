@@ -467,7 +467,8 @@ claim too.
   - Denied: one deny with a reason shows "Denied by alice: “reason.”"; two or
     more show "Denied by alice and bob."; a reason with hidden characters
     shows "Denied by alice. Open it to read the reason.".
-  - Any row with `deny_state` `below` adds "1 of 2 denies, by bob.".
+  - Any row other than rows 1 and 10 with `deny_state` `below` adds "1 of 2
+    denies, by bob.".
   - Review is a link button on Needs a decision rows, named "Review app #1",
     grey when an AI check found a problem or Home's hint says the reader can't
     sign. No other row has a button; a denied one can still be overruled on
@@ -1118,7 +1119,8 @@ returns)
   omitted governance/release fields, proposals list with an Effect column and cursor Load more
   linking to `/proposals/{id}`, loading/empty/error states, stable testids).
   Admins and approvers show by name: only a count while no names have loaded,
-  and "Unknown person (per_aaaa…)" for an id that isn't among the loaded names.
+  and "Unknown person (per_aaaa…)" (the first 8 characters of the id and "…")
+  for an id that isn't among the loaded names.
   Allowed key models show as "Any" or a count. Technical details after the release
   rules has the fingerprint, the version, the exact admin and approver ids and
   the AAGUID allowlist.
