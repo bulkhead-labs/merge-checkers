@@ -1,26 +1,19 @@
 import type { Ref } from "react";
-import type { ExplainHold, PRDetail } from "../api/client";
-import { currentHint, pageDenies } from "../lib/denywords";
 import { releasedLine, releasePanelState } from "../lib/prwords";
+import { currentHint, pageDenies, type Known } from "../lib/releasefacts";
+import type { ReleaseLine } from "../lib/releasewords";
 import { TEST_IDS } from "../testids";
 import { Link } from "./Link";
 import { ProblemBanner } from "./ProblemBanner";
 
-/** Why there is nothing to sign now, when the page hasn't read that back yet. */
-export interface ReleaseSigned {
-  state: "recorded" | "sent" | "stale";
-  text: string;
-}
-
 export interface ReleasePanelProps {
-  detail: PRDetail;
-  explain: ExplainHold | null;
+  known: Known;
   names?: Record<string, string> | null;
   busy?: boolean;
   error?: string | null;
   notice?: string | null;
   /** Takes the place of the state and the button, so nobody signs twice. */
-  signed?: ReleaseSigned | null;
+  signed?: Pick<ReleaseLine, "state" | "text"> | null;
   panelRef?: Ref<HTMLElement>;
   buttonRef?: Ref<HTMLButtonElement>;
   onStartRelease?: () => void;
@@ -28,8 +21,7 @@ export interface ReleasePanelProps {
 
 /** The release panel on the PR page: state in words, then the one action. */
 export function ReleasePanel({
-  detail,
-  explain,
+  known,
   names = null,
   busy = false,
   error = null,
@@ -39,7 +31,7 @@ export function ReleasePanel({
   buttonRef,
   onStartRelease,
 }: ReleasePanelProps) {
-  const state = releasePanelState(detail, explain);
+  const state = releasePanelState(known);
   const released = state.state === "released";
   return (
     <aside
@@ -48,7 +40,7 @@ export function ReleasePanel({
       className="release-panel"
       data-testid={TEST_IDS.releasePanel}
       data-state={signed ? signed.state : state.state}
-      data-deny={pageDenies(detail).state}
+      data-deny={pageDenies(known).state}
       aria-label="Release"
     >
       <h3 className="release-panel-title">Release</h3>
@@ -66,7 +58,7 @@ export function ReleasePanel({
       )}
       {released && !signed ? (
         <p className="release-panel-released">
-          {releasedLine(currentHint(detail, explain)?.summary, names)}
+          {releasedLine(currentHint(known)?.summary, names)}
         </p>
       ) : null}
       {notice ? (

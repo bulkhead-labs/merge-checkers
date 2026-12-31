@@ -86,8 +86,27 @@ const CONTENT: PRContent = {
   runs: [],
 };
 
-const explain = (viewer: string): ExplainHold =>
-  ({ repo: "app", number: 7, decision_id: DECISION, held: true, summary: "Held.", viewer }) as unknown as ExplainHold;
+/** An empty `viewer` is an answer without a hint. */
+const explain = (viewer: string, request = REQUEST): ExplainHold => ({
+  denies: { state: "none", needed: 0, people: 0, items: [] },
+  repo: "app",
+  number: 7,
+  decision_id: DECISION,
+  outcome: "held",
+  held: true,
+  passes: false,
+  reasons: [],
+  pending_checks: [],
+  requires_person: true,
+  release: {
+    allowed: true,
+    required_approvals: 1,
+    initiator_rule: "initiators_excluded",
+    approve_url: request,
+  },
+  ...(viewer ? { viewer: viewer as ExplainHold["viewer"] } : {}),
+  summary: "Held.",
+});
 
 const OPEN: ReleaseRequest = {
   overrules: [],
@@ -189,11 +208,11 @@ const visit = (to: string) =>
   });
 
 async function answerPage(
-  { detail = DETAIL, content = CONTENT, viewer = "can_sign" as string | null } = {},
+  { detail = DETAIL, content = CONTENT, viewer = "can_sign" as string | null, open = REQUEST } = {},
 ): Promise<void> {
   await gate.request(PR).json(detail);
   await (viewer !== null
-    ? gate.request(`${PR}/explain`).json(explain(viewer))
+    ? gate.request(`${PR}/explain`).json(explain(viewer, open))
     : gate.request(`${PR}/explain`).problem(500, "internal"));
   for (const read of gate.waiting(`${PR}/content`)) {
     await read.json(content);
@@ -797,7 +816,8 @@ describe("S-364-5 warnings about what can't be read show without opening anythin
     await openPage(withDiff(patch(lines)));
     for (const all of [false, true]) {
       if (all) {
-        await clickId(TEST_IDS.keyConfirmationClose);
+        await close();
+        await answerPage(withDiff(patch(lines)));
         await gate.act(() => click(buttonNamed(gate.page, "Show all")));
       }
       await clickId(TEST_IDS.releaseStartButton);
@@ -807,8 +827,9 @@ describe("S-364-5 warnings about what can't be read show without opening anythin
       expect(said().some((line) => /^Showing 2,000 of [\d,]+ lines of the diff on this page\.$/.test(line))).toBe(!all);
     }
     // A Refresh draws the first lines again, so it says so again.
-    await clickId(TEST_IDS.keyConfirmationClose);
-    await gate.act(() => click(buttonNamed(gate.page, "Refresh")));
+    await close();
+    await answerPage(withDiff(patch(lines)));
+    await refresh();
     await answerPage(withDiff(patch(lines)));
     expect(buttonNamed(gate.page, "Show all")).not.toBeNull();
   });
@@ -1026,8 +1047,9 @@ describe("S-364-T2, T6 and T10 a live reread that fails", () => {
     await answerReread(OPEN, { viewer: null });
     expect(said()).toContain(LIVE_UNHEALTHY_MESSAGE);
     // The same through an explicit Refresh.
-    await clickId(TEST_IDS.keyConfirmationClose);
-    await gate.act(() => click(buttonNamed(gate.page, "Refresh")));
+    await close();
+    await answerPage({ viewer: null });
+    await refresh();
     await answerPage({ viewer: null });
     await clickId(TEST_IDS.releaseStartButton);
     await gate.request("/release-requests", "POST").json(OPEN, 201);
@@ -1395,7 +1417,7 @@ describe("S-364-4 closing never makes the panel say something older", () => {
     await learn(OPEN);
     await close();
     expect(panel()).toBe(`Release\n${NOT_CHECKED}`);
-    await event();
+    // Closing reads the page again.
     await answerPage();
     expect(panel()).toBe(`Release\n${CAN_SIGN}`);
   });
@@ -1405,7 +1427,8 @@ describe("S-364-4 closing never makes the panel say something older", () => {
     "no hint": { answers: { viewer: "" }, text: "A person with a key can release it." },
     "can sign": { answers: { viewer: "can_sign" }, text: CAN_SIGN },
     "can't sign": { answers: { viewer: "not_on_release_list" }, text: "You're not on the list of people who can release." },
-    "has signed": { answers: { viewer: "already_signed" }, text: SIGNED },
+    // On a request that replaced the one of the line, which can have run out.
+    "has signed": { answers: { viewer: "already_signed", open: `/release-requests/rrq_${"9".repeat(32)}` }, text: SIGNED },
     stale: {
       answers: { detail: { ...DETAIL, current: false }, viewer: "" },
       text: "There's a newer commit, base or policy. Wait for the new checks.",
@@ -1590,6 +1613,7 @@ describe("S-364-4 closing never makes the panel say something older", () => {
     }
     await close();
     expect(panel()).toContain(LIVE_UNHEALTHY_MESSAGE);
+    await failPage();
     await refresh();
     await answerPage({ viewer: null });
     expect(panel()).toContain(LIVE_UNHEALTHY_MESSAGE);

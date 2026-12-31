@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CredentialSummary, PRContent, PRDetail, PRSummary, Proposal, ReleaseRequest } from "./api/client";
 import { LIVE_REQUEST_TIMEOUT_MS } from "./lib/useEvents";
 import { TEST_IDS } from "./testids";
+import { EXPLAIN } from "./testing/readFactRows";
 
 let gate: FakeGate;
 
@@ -599,8 +600,12 @@ describe("S-258-2 the pull request page shows only the pull request in the URL",
     await event("release.recorded");
     await gate.request(api(1)).json(released);
     await gate.request(`${api(1)}/explain`).json({
+      ...EXPLAIN,
       decision_id: "1".repeat(64),
-      status: "released",
+      passes: true,
+      requires_person: false,
+      release: { ...EXPLAIN.release, allowed: false },
+      viewer: undefined,
       summary: `Released by ${PERSON_ID}.`,
     });
     expect(textOf(TEST_IDS.releasePanel)).toContain("Released with a key.");
@@ -660,9 +665,29 @@ describe("S-258-2 the pull request page shows only the pull request in the URL",
     await clickId(TEST_IDS.releaseStartButton);
     await gate.request("/release-requests", "POST").problem(409, "invalid_state");
     expect(gate.text).not.toContain("the state was refreshed");
-    await answer(1, "First one");
+    const released = prDetail(1);
+    Object.assign(released.decision!, { passes: true });
+    await gate.request(api(1)).json(released);
+    await gate.request(`${api(1)}/explain`).problem(500, "internal");
+    await gate.request(`${api(1)}/content`).json(prContent(1, "First one"));
     expect(gate.text).toContain("This decision is no longer releasable; the state was refreshed.");
+  });
 
+  it("says that the release couldn't start while nothing shows why", async () => {
+    await gate.open(api(1));
+    await answer(1, "First one");
+    await clickId(TEST_IDS.releaseStartButton);
+    await gate.request("/release-requests", "POST").problem(409, "invalid_state");
+    await answer(1, "First one");
+    expect(gate.text).toContain("The release couldn't start. Read what changed, then try again.");
+    // explainHold failed, so nothing says that the gate would start one now.
+    expect(textOf(TEST_IDS.releaseStartButton)).toBeNull();
+    expect(gate.text).not.toContain("the state was refreshed");
+  });
+
+  it("says only what went wrong when the reload after a 409 fails", async () => {
+    await gate.open(api(1));
+    await answer(1, "First one");
     await clickId(TEST_IDS.releaseStartButton);
     await gate.request("/release-requests", "POST").problem(409, "invalid_state");
     for (const request of [...gate.pending]) {
@@ -929,7 +954,9 @@ describe("S-258-3 evidence is only shown for the decision it belongs to", () => 
     await gate.request(`${api}/content`).json(oldContent());
     // Read just before the release was recorded.
     await gate.request(`${api}/explain`).json({
+      ...EXPLAIN,
       decision_id: "1".repeat(64),
+      viewer: undefined,
       summary: "Held: the change does not pass the gate.",
     });
     expect(textOf(TEST_IDS.releasePanel)).toContain("Released with a key.");

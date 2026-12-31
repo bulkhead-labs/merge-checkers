@@ -156,9 +156,22 @@ function answerTo(path: string, gate: Gate): unknown {
         repo: "app",
         number: 7,
         decision_id: DECISION,
+        outcome: "held",
         held: true,
+        passes: false,
+        reasons: [],
+        pending_checks: [],
+        requires_person: true,
         summary: "Held.",
-        release: { allowed: true, required_approvals: 1, initiator_rule: "initiators_excluded" },
+        release: {
+          allowed: true,
+          required_approvals: 1,
+          initiator_rule: "initiators_excluded",
+          // Only the open request, which lists every deny.
+          ...(gate.denies.length > gate.requested.length
+            ? {}
+            : { approve_url: `/release-requests/${REQUEST}` }),
+        },
         viewer: "can_sign",
         denies,
       };

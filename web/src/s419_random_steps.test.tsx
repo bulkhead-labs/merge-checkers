@@ -1,14 +1,13 @@
 /**
  * S-419-3 to S-419-5: random walks over the pull request page and its key
  * confirmation. After every step each sentence on either must hold by its row in
- * testing/releaseLines.ts, which says what newer answer makes it false; only the known
- * faults there may break that. testing/releaseWalk.tsx says how the walks work. A failure
- * prints the seed and its steps.
+ * testing/releaseLines.ts, which says what newer answer makes it false.
+ * testing/releaseWalk.tsx says how the walks work. A failure prints the seed and its steps.
  */
 import { describe, expect, it } from "vitest";
 import { TEST_IDS } from "./testids";
 import { byTestId, miniDocument, type MiniElement } from "./testing/miniDom";
-import { KNOWN_FAULTS, SENTENCES, type Fixed, type KnownFault } from "./testing/releaseLines";
+import { SENTENCES, type Context } from "./testing/releaseLines";
 import { runWalk, SEEDS, type Coverage, type ReleaseWalk, type WalkOptions } from "./testing/releaseWalk";
 
 const coverage: Coverage = { sentences: new Set(), steps: new Set() };
@@ -24,6 +23,17 @@ const LOST = [...SENT, "signature: the late answer is lost", "getReleaseRequest 
 const REFUSED = [...DIALOG, "sign", "touch the key", "signature: 403"];
 const RELEASED = [...DIALOG, "someone else signs, no event", "the gate records the result", "getPR 2: now", "explainHold 2: now"];
 const DENIED_DIALOG = ["someone denies it, no event", ...DIALOG];
+/** A deny undoes the release, and only the request shows it. */
+const UNDONE = [
+  ...DIALOG,
+  "someone else signs",
+  "the gate records the result",
+  "getPR 2: now",
+  "explainHold 2: now",
+  "someone denies it, no event",
+  "getReleaseRequest 1: now",
+  "close",
+];
 /** Closes the dialog before the page has read any of it. */
 const releasedThenPushed = (read: number) => [
   "someone else signs, no event",
@@ -121,8 +131,8 @@ describe("random steps on the pull request page and the key confirmation", () =>
     expect((await runWalk(1, nowhere(), { signersNeeded: 2, deniesNeeded: 1, ...options })).problem).toBeNull();
   });
 
-  /** One list of steps for each sentence or case of a known fault. */
-  const STILL_THERE: Array<[KnownFault, Fixed["place"], string, WalkOptions & { script: string[] }]> = [
+  /** The steps that led to each fault of #406 and #432, and the sentence that was false after them. */
+  const ONCE_WRONG: Array<[string, Context["place"], string, WalkOptions & { script: string[] }]> = [
     [
       "#406 request ended",
       "panel",
@@ -334,8 +344,8 @@ describe("random steps on the pull request page and the key confirmation", () =>
     ],
     [
       "#432 fault 8",
-      "panel",
-      "Your signature was sent. Waiting for the gate's answer.",
+      "dialog",
+      "Release with your key",
       {
         script: [
           ...SIGNED_ELSEWHERE,
@@ -343,9 +353,6 @@ describe("random steps on the pull request page and the key confirmation", () =>
           "an event",
           "getPR 3: now",
           "explainHold 3: 500",
-          "sign",
-          "touch the key",
-          "close",
         ],
       },
     ],
@@ -588,7 +595,7 @@ describe("random steps on the pull request page and the key confirmation", () =>
     [
       "#432 fault 12",
       "dialog",
-      "Release complete: 1 of 1 people approved this exact action.",
+      "Release complete: 1 of 1 people approved this exact action.\nClose",
       { signersNeeded: 1, script: [...DIALOG, "someone else signs", "getReleaseRequest 1: now", "someone denies it, no event", "explainHold 2: now", "getPR 2: 500"] },
     ],
     [
@@ -625,7 +632,7 @@ describe("random steps on the pull request page and the key confirmation", () =>
       "#432 fault 17",
       "panel",
       "Released for this commit.",
-      { signersNeeded: 1, script: [...RELEASED, "getReleaseRequest 1: now", "close", "an event", "getPR 3: now", "push, no event", "checks held it, no event", "someone denies it, no event", "explainHold 3: now"] },
+      { signersNeeded: 1, script: [...RELEASED, "getReleaseRequest 1: now", "close", "getPR 3: now", "push, no event", "checks held it, no event", "someone denies it, no event", "explainHold 3: now"] },
     ],
     [
       "#432 fault 17",
@@ -645,26 +652,47 @@ describe("random steps on the pull request page and the key confirmation", () =>
       "Review and release",
       { signersNeeded: 1, script: [...LOADED, "someone else signs, no event", "start", "start: answered", "getPR 2: now", "explainHold 2: 500", "getPRContent 2: now"] },
     ],
+    [
+      "#432 case a",
+      "panel",
+      "Released for this commit.",
+      { signersNeeded: 1, script: UNDONE },
+    ],
+    [
+      "#432 fault 11",
+      "panel",
+      "It can't be released until its checks finish.",
+      { script: ["someone denies it, no event", "push, no event", "checks are running, no event", "getPR 1: now", "checks held it, no event", "explainHold 1: now", "getPRContent 1: now"] },
+    ],
   ];
 
-  it.each(STILL_THERE)("still has the known fault %s: the %s says %s", async (fault, place, said, options) => {
-    const walk = { signersNeeded: 2, deniesNeeded: 1, ...options };
-    expect((await runWalk(1, nowhere(), walk)).problem).toBeNull();
-    const { problem } = await runWalk(1, nowhere(), { ...walk, fixed: { fault, place, said } });
-    const says = `the ${place === "panel" ? "release panel" : "key confirmation"} says "${said}"`;
-    if (!problem?.includes(`step ${options.script.length + 1}: ${says}`)) {
-      throw new Error(
-        `${fault} is fixed: remove this exception and expect these steps to pass.\n${problem ?? "Nothing on screen is false."}`,
-      );
-    }
+  it.each(ONCE_WRONG)("no longer has %s: the %s says %s", async (_, place, said, options) => {
+    let screen: Record<string, string | null> = {};
+    const inspect = (walk: ReleaseWalk) => void (screen = JSON.parse(walk.screens.at(-1)!));
+    expect((await runWalk(1, coverage, { signersNeeded: 2, deniesNeeded: 1, ...options, inspect })).problem).toBeNull();
+    expect(screen[place] ?? "").not.toContain(said);
   });
 
-  it("has such steps for every known fault, in each place where it shows", () => {
-    const covered = new Set(STILL_THERE.map(([fault, place]) => `${fault}: ${place}`));
-    const known = Object.entries(KNOWN_FAULTS).flatMap(([fault, { in: places }]) =>
-      places.map((place) => `${fault}: ${place}`),
-    );
-    expect(known.filter((one) => !covered.has(one))).toEqual([]);
+  /** What the page says instead. Few random walks get to these. */
+  it.each<[Context["place"], string, WalkOptions & { script: string[] }]>([
+    ["panel", "There's a newer commit, base or policy. Use Refresh to see it.", { script: [...LOADED, "an event", "getPR 2: now", "push, no event", "checks held it, no event", "explainHold 2: now"] }],
+    ["panel", "There's a newer commit, base or policy, or the gate is checking this one again. Wait for the new result.", { script: ["getPR 1: now", "push, no event", "explainHold 1: now", "getPRContent 1: now"] }],
+    ["panel", "The checks have finished. Use Refresh to see the result.", { script: ["push, no event", "checks are running, no event", "getPR 1: now", "checks held it, no event", "explainHold 1: now", "getPRContent 1: now"] }],
+    ["panel", "Someone denied this, so the release doesn't count. Use Refresh to read the deny.", { signersNeeded: 1, script: UNDONE }],
+    ["panel", "Your signature was recorded, but someone has denied this pull request since.", { script: [...DIALOG, ...SENT, "close", "someone denies it, no event", "getPR 2: now", "explainHold 2: now", "signature: the late answer"] }],
+    ["panel", "Your signature was recorded, but someone has denied this pull request since.", { signersNeeded: 1, script: [...DIALOG, ...SENT, "close", "someone denies it, no event", "getPR 2: now", "explainHold 2: now", "signature: the late answer"] }],
+    ["panel", "The release couldn't start. Read what changed, then try again.", { signersNeeded: 1, script: [...LOADED, "someone else signs, no event", "start", "start: answered", "someone denies it, no event", "getPR 2: now", "explainHold 2: now", "getPRContent 2: now"] }],
+    ["panel", "This decision is no longer releasable; the state was refreshed.", { signersNeeded: 1, script: [...LOADED, "someone else signs, no event", "start", "start: answered", "getPR 2: now", "explainHold 2: now", "getPRContent 2: now"] }],
+    ["dialog", "This request ran out or was replaced, so it can't be signed any more. Close this and start again.", { script: [...SIGNED_ELSEWHERE, "getReleaseRequest 1: now", "the request expires", "getPR 3: now", "explainHold 3: now"] }],
+    ["panel", "This request ran out or was replaced, so it can't be signed any more.", { script: [...SIGNED_ELSEWHERE, "getReleaseRequest 1: now", "the request expires", "getPR 3: now", "explainHold 3: now", "getReleaseRequest 2: 500", "close"] }],
+    ["dialog", "The gate refused your signature, so this can't be signed any more. Close this and read what changed.", { script: [...DIALOG, "sign", "touch the key", "someone denies it, no event", "signature: answered", "getReleaseRequest 1: 500"] }],
+    ["dialog", "Release complete: 1 of 1 people approved this exact action. Someone has denied the pull request since.", { signersNeeded: 1, script: [...DIALOG, "someone else signs", "getReleaseRequest 1: now", "someone denies it, no event", "explainHold 2: now", "getPR 2: 500"] }],
+    ["panel", "Release complete: 1 of 1 people approved this exact action. The pull request has changed since.", { signersNeeded: 1, script: [...DIALOG, "someone else signs, no event", "push", "getReleaseRequest 1: now", "close"] }],
+  ])("the %s says %s", async (place, said, options) => {
+    let screen: Record<string, string | null> = {};
+    const inspect = (walk: ReleaseWalk) => void (screen = JSON.parse(walk.screens.at(-1)!));
+    expect((await runWalk(1, coverage, { signersNeeded: 2, deniesNeeded: 1, ...options, inspect })).problem).toBeNull();
+    expect(screen[place]).toContain(said);
   });
 
   // Last, because it is about all the walks above.

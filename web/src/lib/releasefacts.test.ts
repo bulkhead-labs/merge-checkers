@@ -1,0 +1,352 @@
+/**
+ * One case per rule of releasefacts.ts, in the order of section 1 of the addendum to
+ * the #365 plan. The random walks (s419_random_steps.test.tsx) check the same rules
+ * through the page.
+ */
+import { describe, expect, it } from "vitest";
+import type { DenyView, ExplainHold, PRDetail, ReleaseRequest } from "../api/client";
+import { PERSON_ID } from "../testing/gate";
+import { BOB, DECISION, DENY, DETAIL, EXPLAIN, RELEASE, RELEASE_REQUEST } from "../testing/readFactRows";
+import { matchContent } from "./prcontent";
+import { prBadgeStatus, prSummarySentence, releasePanelState } from "./prwords";
+import {
+  hasSignedPage,
+  isDenied,
+  isOver,
+  isReleased,
+  knownFrom,
+  learn,
+  nothingKnown,
+  pageDenies,
+  startOver,
+  type Answer,
+  type Known,
+} from "./releasefacts";
+import { releaseBlock } from "./releasewords";
+
+const NEWER = "e".repeat(64);
+const OTHER = "rrq_" + "9".repeat(32);
+const CAROL = "per_" + "c".repeat(32);
+const D1 = { ...DENY, person_id: BOB };
+const D2 = { ...DENY, deny_id: "f".repeat(64), person_id: CAROL };
+
+function view(state: DenyView["state"], ...denies: Array<typeof DENY>): DenyView {
+  return {
+    state,
+    needed: denies.length === 0 ? 0 : 1,
+    people: denies.length,
+    items: denies.map((deny) => ({ ...deny, overruled: state === "overruled" })),
+  };
+}
+const NONE = view("none");
+
+const page = (
+  denies: DenyView = NONE,
+  decision: Partial<NonNullable<PRDetail["decision"]>> = {},
+  detail: Partial<PRDetail> = {},
+): PRDetail => ({ ...DETAIL, denies, decision: { ...DETAIL.decision!, denies, ...decision }, ...detail });
+const hint = (change: Partial<ExplainHold> = {}, open: string | null = null): ExplainHold => ({
+  ...EXPLAIN,
+  ...change,
+  release: { ...EXPLAIN.release, ...change.release, ...(open ? { approve_url: `/release-requests/${open}` } : {}) },
+});
+const request = (
+  { id = RELEASE, lists = [], signers = [], needed = 1, satisfied = false, status = "open" }: {
+    id?: string;
+    lists?: Array<typeof DENY>;
+    signers?: string[];
+    needed?: number;
+    satisfied?: boolean;
+    status?: ReleaseRequest["status"];
+  } = {},
+): ReleaseRequest => ({
+  ...RELEASE_REQUEST,
+  release_request_id: id,
+  status,
+  action: { ...RELEASE_REQUEST.action, overrules: lists.map((deny) => deny.deny_id).join(",") },
+  overrules: lists,
+  approvals: signers.map((person_id) => ({ person_id, credential_id: "c", signed_at: "2026-12-27T12:00:00Z", seq: 1 })),
+  quorum: { required_people: needed, approved_people: signers.length, satisfied },
+});
+
+const NOTHING = nothingKnown(PERSON_ID);
+const RELEASED = page(NONE, { passes: true });
+const RELEASED_HINT = hint({ passes: true, requires_person: false, viewer: undefined, release: { ...EXPLAIN.release, allowed: false } });
+const NO_RELEASE = hint({ viewer: undefined, release: { ...EXPLAIN.release, allowed: false } });
+
+const read = (detail: PRDetail, explain: ExplainHold | null = null): Answer => ({ kind: "page", detail, explain });
+const alone = (explain: ExplainHold, reason = false): Answer => ({ kind: "explain", explain, reason });
+const about = (one: ReleaseRequest): Answer => ({ kind: "request", request: one });
+/** Learns each answer, asked for after the one before it had arrived. */
+const after = (known: Known, ...answers: Answer[]): Known =>
+  answers.reduce((all, answer) => learn(all, answer, all.time), known);
+/** Learns answers that were all asked for at the same moment, so none is surely newer. */
+const together = (known: Known, ...answers: Answer[]): Known =>
+  answers.reduce((all, answer) => learn(all, answer, known.time), known);
+
+const released = (known: Known) => isReleased(known, DECISION);
+const text = (known: Known) => releasePanelState(known).text;
+const block = (known: Known, one = request()) => releaseBlock(one, { changed: false, known });
+
+describe("what the pull request page knows about the release", () => {
+  it("rule 1: takes in an explainHold whose getPR failed, or that was read for a reason", () => {
+    for (const reason of [false, true]) {
+      const known = after(NOTHING, read(page(), hint()), alone(hint({ denies: view("stops", D1) }), reason));
+      expect(isDenied(known)).toBe(true);
+      expect(block(known)?.text).toContain("Someone denied this pull request");
+    }
+  });
+
+  it("rule 2: keeps the facts of the old decision", () => {
+    const known = after(NOTHING, read(RELEASED, RELEASED_HINT), read(page(NONE, { decision_id: NEWER })));
+    expect(released(known)).toBe(true);
+    expect(isReleased(known, NEWER)).toBe(false);
+  });
+
+  it("rule 3: joins the denies of every answer and counts the people", () => {
+    const stops = view("stops", D1);
+    const known = together(NOTHING, read(page(stops), hint({ denies: stops })), about(request({ lists: [D1, D2] })));
+    expect(pageDenies(known)).toMatchObject({ state: "stops", people: 2 });
+    expect(text(known)).toContain("Denied by 2 people.");
+    const twice = together(NOTHING, read(page(stops), hint({ denies: view("stops", { ...D2, person_id: BOB }) })));
+    expect(pageDenies(twice)).toMatchObject({ people: 1, items: [{}, {}] });
+  });
+
+  it.each([
+    ["it expired", [about(request({ status: "expired" }))]],
+    ["it was replaced", [about(request({ status: "superseded" }))]],
+    ["it misses a known deny", [about(request()), alone(hint({ denies: view("stops", D1) }))]],
+    ["the reader signed it and can sign again", [about(request({ signers: [PERSON_ID], needed: 2 })), alone(hint({}, RELEASE))]],
+    ["another one is open", [about(request()), alone(hint({}, OTHER))]],
+  ])("rule 4: a request is over when %s, and stays over", (_, answers) => {
+    const known = after(NOTHING, read(page(), hint()), ...answers);
+    expect(isOver(known, RELEASE)).toBe(true);
+    const later = after(known, about(request()), read(page(), hint({}, RELEASE)));
+    expect(isOver(later, RELEASE)).toBe(true);
+    expect(block(later)).not.toBeNull();
+    expect(isOver(startOver(later), RELEASE)).toBe(true);
+  });
+
+  it("rule 4: a complete request outlives a deny that is too few to stop it", () => {
+    const done = request({ signers: [BOB], satisfied: true, status: "released" });
+    const known = after(NOTHING, read(RELEASED, RELEASED_HINT), about(done), read(page({ ...view("below", D1), needed: 2 }, { passes: true })));
+    expect(isOver(known, RELEASE)).toBe(false);
+    expect(released(known)).toBe(true);
+  });
+
+  describe("rule 5: released", () => {
+    it.each<[string, Answer]>([
+      ["getPR", read(RELEASED)],
+      ["explainHold beside a getPR that is a moment too early", read(page(), RELEASED_HINT)],
+      ["an overruled deny", read(page(view("stops", D1)), hint({ denies: view("overruled", D1), passes: true }))],
+      ["a complete request", about(request({ signers: [BOB], satisfied: true, status: "released" }))],
+    ])("is learned from %s", (_, answer) => {
+      expect(released(after(NOTHING, answer))).toBe(true);
+    });
+
+    it("isn't undone by a getPR that still says that it doesn't pass", () => {
+      expect(released(after(NOTHING, read(page(), RELEASED_HINT), read(page())))).toBe(true);
+    });
+
+    it.each<[string, Answer]>([
+      ["a view that stops with a new deny", read(page(view("stops", D1)))],
+      ["an open request that lists a new deny", about(request({ lists: [D1] }))],
+      ["a request with enough people that doesn't count", about(request({ signers: [BOB], status: "superseded" }))],
+    ])("is undone by %s", (_, answer) => {
+      const known = after(NOTHING, read(RELEASED, RELEASED_HINT), answer);
+      expect(released(known)).toBe(false);
+      expect(isDenied(known)).toBe(true);
+      expect(prBadgeStatus(known)).toBe("denied");
+    });
+
+    it("isn't undone by the request that an overruling release has replaced", () => {
+      const known = together(
+        NOTHING,
+        read(page(view("overruled", D1), { passes: true })),
+        about(request({ signers: [BOB], status: "superseded" })),
+      );
+      expect(released(known)).toBe(true);
+    });
+
+    it("says so when nothing names the deny yet", () => {
+      const known = after(NOTHING, read(RELEASED, RELEASED_HINT), about(request({ signers: [BOB], status: "superseded" })));
+      expect(text(known)).toBe("Someone denied this, so the release doesn't count. Use Refresh to read the deny.");
+    });
+  });
+
+  it("rule 6: finished checks never go back, and offer no release", () => {
+    const running = page(NONE, { status: "deciding", recorded_seq: null, passes: null, complete: false });
+    const known = after(NOTHING, read(running, hint()), read(running, hint({ outcome: "deciding", viewer: undefined })));
+    expect(releasePanelState(known)).toMatchObject({
+      text: "The checks have finished. Use Refresh to see the result.",
+      button: null,
+    });
+    expect(prBadgeStatus(known)).toBe("finished");
+  });
+
+  it("rule 7: a decision that only explainHold names is newer, unless it is in the history", () => {
+    const later = hint({ decision_id: NEWER });
+    const known = after(NOTHING, read(page(), later));
+    expect(releasePanelState(known)).toMatchObject({ state: "changed", button: null });
+    expect(block(known)?.text).toBe("This pull request changed, so this can't be signed any more.");
+    const row = { ...DETAIL.decision!, decision_id: NEWER, deny_state: "none" as const };
+    expect(releasePanelState(after(NOTHING, read(page(NONE, {}, { history: [row] }), later))).state).toBe("unknown");
+    // getPR has caught up.
+    expect(releasePanelState(after(known, read(page(NONE, { decision_id: NEWER }), later))).state).toBe("can_sign");
+  });
+
+  it("rule 8: no release now holds until a later explainHold, or a getPR that passes", () => {
+    const known = after(NOTHING, read(page(), NO_RELEASE));
+    expect(releasePanelState(known)).toMatchObject({ state: "blocked", button: null });
+    expect(releasePanelState(after(known, read(page()))).state).toBe("blocked");
+    expect(releasePanelState(after(known, read(page(), hint()))).state).toBe("can_sign");
+    expect(releasePanelState(after(known, read(RELEASED))).state).toBe("released");
+  });
+
+  it("rule 9: no missing hint erases a signature, and it belongs to one request", () => {
+    const signed = after(NOTHING, read(page(), hint({ viewer: "already_signed" }, RELEASE)));
+    for (const known of [after(signed, read(page())), after(signed, read(page(), hint({ viewer: undefined })))]) {
+      expect(hasSignedPage(known)).toBe(true);
+      expect(block(known)?.text).toBe("You've signed. Waiting for someone else.");
+    }
+    const next = after(signed, about(request({ id: OTHER })));
+    expect(hasSignedPage(next)).toBe(false);
+    expect(block(next, request({ id: OTHER }))).toBeNull();
+  });
+
+  it("rule 10: who can sign is only as good as the latest explainHold", () => {
+    const known = after(NOTHING, read(page(), hint()));
+    expect(text(known)).toBe("You can release it.");
+    expect(text(after(known, read(page())))).toBe("Couldn't check who can release it. Use Refresh.");
+    expect(text(after(known, read(page(), hint({ viewer: undefined }))))).toBe("A person with a key can release it.");
+    expect(text(after(known, { kind: "doubt" }))).toBe("Couldn't check who can release it. Use Refresh.");
+  });
+
+  it("rule 12: a Refresh keeps only signatures and ended requests", () => {
+    const known = after(
+      NOTHING,
+      read(RELEASED, RELEASED_HINT),
+      about(request({ id: OTHER, status: "expired" })),
+      about(request({ signers: [PERSON_ID], needed: 2 })),
+    );
+    const fresh = startOver(known);
+    expect(released(fresh)).toBe(false);
+    expect(isOver(fresh, OTHER)).toBe(true);
+    expect(hasSignedPage(after(fresh, read(page())))).toBe(true);
+  });
+
+  it("S-432-3: a request whose signature the gate refused is never offered again", () => {
+    const refused = after(NOTHING, read(page(), hint({}, RELEASE)), { kind: "signature refused", request: request() });
+    for (const known of [refused, after(refused, about(request()), read(page(), hint({}, RELEASE)))]) {
+      expect(block(known)?.text).toBe("The gate refused your signature, so this can't be signed any more.");
+    }
+    expect(block(refused, request({ id: OTHER }))).toBeNull();
+  });
+
+  it("offers no start after a refused one until an answer says that a release can start", () => {
+    const refused = after(NOTHING, read(page()), { kind: "start refused", decision: DECISION });
+    expect(releasePanelState(refused).button).toBeNull();
+    expect(releasePanelState(after(refused, read(page()))).button).toBeNull();
+    expect(releasePanelState(after(refused, read(page(), hint()))).button).not.toBeNull();
+  });
+});
+
+describe("facts-pair: getPR and explainHold of one read disagree, each way round", () => {
+  const stops = view("stops", D1);
+  const running = page(NONE, { status: "deciding", recorded_seq: null, passes: null, complete: false });
+  it.each<[string, PRDetail, ExplainHold, string]>([
+    ["the release, explainHold first", page(), RELEASED_HINT, "released"],
+    ["the release, getPR first", RELEASED, hint({ viewer: undefined }), "released"],
+    ["a newer commit, explainHold first", page(), NO_RELEASE, "blocked"],
+    ["a newer commit, getPR first", page(NONE, {}, { current: false }), hint(), "stale"],
+    ["finished checks, explainHold first", running, hint(), "finished"],
+    ["finished checks, getPR first", page(), hint({ outcome: "deciding", viewer: undefined }), "unknown"],
+  ])("about %s", (_, detail, explain, state) => {
+    expect(releasePanelState(together(NOTHING, read(detail, explain))).state).toBe(state);
+  });
+  it.each<[string, PRDetail, ExplainHold]>([
+    ["explainHold", page(), hint({ denies: stops })],
+    ["getPR", page(stops), hint()],
+  ])("about a deny that only %s knows", (_, detail, explain) => {
+    const known = together(NOTHING, read(detail, explain));
+    expect(prBadgeStatus(known)).toBe("denied");
+    expect(text(known)).toContain("Denied by a person.");
+    expect(prSummarySentence(known, matchContent(detail, null))).toContain("Denied by a person.");
+    expect(pageDenies(known).items).toHaveLength(1);
+    expect(block(known)?.text).toContain("Someone denied this pull request");
+  });
+});
+
+describe("facts-order: the same answers in any order offer the same", () => {
+  const orders = <T,>(all: T[]): T[][] =>
+    all.length < 2 ? [all] : all.flatMap((one, i) => orders(all.filter((_, j) => j !== i)).map((rest) => [one, ...rest]));
+  it.each<[string, Answer[], string]>([
+    ["a release and older answers", [read(page(), RELEASED_HINT), alone(hint({ viewer: undefined })), about(request())], "released"],
+    [
+      "a release, then a deny",
+      [read(page(view("stops", D1)), hint({ denies: view("stops", D1) })), about(request({ signers: [BOB], satisfied: true, status: "released" }))],
+      "can_sign",
+    ],
+    [
+      "a deny, then a release that overrules it",
+      [read(page(view("stops", D1)), hint({ denies: view("stops", D1) })), alone(hint({ denies: view("overruled", D1), passes: true, viewer: undefined }))],
+      "released",
+    ],
+  ])("%s", (_, answers, state) => {
+    for (const order of orders(answers)) {
+      const known = together(NOTHING, ...order);
+      expect(releasePanelState(known).state).toBe(state);
+      expect(isDenied(known)).toBe(state !== "released");
+    }
+  });
+});
+
+it("facts-ended: nothing that arrives later brings a key button back for a request that is over", () => {
+  const later: Answer[] = [
+    about(request()),
+    read(page(), hint({}, RELEASE)),
+    read(page(), null),
+    alone(hint({}, RELEASE)),
+    { kind: "doubt" },
+  ];
+  const ends: Answer[] = [
+    about(request({ status: "expired" })),
+    about(request({ status: "superseded" })),
+    { kind: "signature refused", request: request() },
+    alone(hint({}, OTHER)),
+  ];
+  for (const end of ends) {
+    let known = after(NOTHING, read(page(), hint({}, RELEASE)), about(request()));
+    expect(block(known)).toBeNull();
+    known = after(known, end);
+    for (const answer of later) {
+      known = after(known, answer);
+      expect(block(known)).not.toBeNull();
+      expect(block(after(startOver(known), read(page(), hint({}, RELEASE))))).not.toBeNull();
+    }
+  }
+});
+
+it("facts-deny: a deny blocks a request that doesn't list it, whichever answer names it", () => {
+  const stops = view("stops", D1);
+  const start = after(NOTHING, read(page(), hint({}, RELEASE)), about(request()));
+  for (const answer of [
+    read(page(stops)),
+    read(page(NONE, {}, { denies: stops })),
+    read(page(), hint({ denies: stops })),
+    alone(hint({ denies: stops })),
+    alone(hint({ denies: stops }), true),
+    about(request({ id: OTHER, lists: [D1] })),
+  ]) {
+    const known = learn(start, answer, 0);
+    expect(block(known)?.text).toContain("Someone denied this pull request");
+    // An answer from before the deny doesn't take it back.
+    expect(block(learn(known, read(page(), hint({}, RELEASE)), 0))).not.toBeNull();
+  }
+  // The one that lists it can be signed.
+  expect(block(after(start, read(page(stops), hint({ denies: stops })), about(request({ id: OTHER, lists: [D1] }))), request({ id: OTHER, lists: [D1] }))).toBeNull();
+});
+
+it("one read on its own says the same without a reader", () => {
+  expect(releasePanelState(knownFrom(page(), hint())).state).toBe("can_sign");
+});
