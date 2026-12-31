@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
+	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/proposals"
 	"github.com/bulkhead-labs/merge-checkers/internal/queue"
@@ -50,11 +52,29 @@ func s455ApplyPolicy(t *testing.T, env *s58Env, svc *api.Service, p engine.Polic
 
 func s455SeedDecision(t *testing.T, env *s58Env, p engine.Policy, hash, head string) string {
 	t.Helper()
+	return s455SeedDecisionAt(t, env, p, hash, head, strings.Repeat("b", 40))
+}
+
+func s455SeedDecisionAt(t *testing.T, env *s58Env, p engine.Policy, hash, head, base string) string {
+	t.Helper()
 	id, _, _, _ := seedDecision(t, env.ctx, env.appPool, nil, decisionSeed{
-		Org: "acme", Repo: "app", PR: 7, Head: head, Base: strings.Repeat("b", 40),
+		Org: "acme", Repo: "app", PR: 7, Head: head, Base: base,
 		Policy: p, PolicyHash: hash, Outcome: engine.OutcomeHeld, VerdictKind: engine.VerdictDeny,
 	})
 	return id
+}
+
+func s455Snapshot(t *testing.T, env *s58Env, pr int64, head, base, baseRef string) {
+	t.Helper()
+	appendAPIApp(t, env.ctx, env.appPool, "acme", events.Draft{
+		Type: facts.TypePRSnapshot, Actor: "ingest", Subject: fmt.Sprintf("app#%d", pr),
+		Payload: facts.PRSnapshot{
+			Repo: "app", PR: pr, Head: head, Base: base, BaseRef: baseRef,
+			Entries: []facts.SnapshotEntry{{Status: "modified", Path: "docs/readme.md"}},
+			Links:   []facts.SnapshotLink{}, Complete: true,
+			Initiators: []int64{101}, InitiatorsComplete: true,
+		},
+	})
 }
 
 // TestS_455_3_SupersededRequestCanBeOpenAgain proves scenario 3 on the real
@@ -155,6 +175,59 @@ func TestS_455_3_SupersededRequestCanBeOpenAgain(t *testing.T) {
 		}
 		if got := env.countEvents(); got != before {
 			t.Errorf("refused approval appended %d events", got-before)
+		}
+	})
+
+	t.Run("base commit change supersedes and rollback restores", func(t *testing.T) {
+		env, svc := s455PolicyEnv(t)
+		policyA, hashA := env.policy, env.baseHash
+		head := strings.Repeat("a", 40)
+		base1, base2 := strings.Repeat("b", 40), strings.Repeat("c", 40)
+		decisionA := s455SeedDecisionAt(t, env, policyA, hashA, head, base1)
+		req, created, err := svc.CreateReleaseRequest(env.ctx, env.proposeP, decisionA, "")
+		if err != nil || !created || req.Status != apigen.ReleaseRequestStatusOpen {
+			t.Fatalf("CreateReleaseRequest A = %+v created=%v err=%v", req, created, err)
+		}
+		s455Snapshot(t, env, 7, head, base2, "main")
+		if got, err := svc.GetReleaseRequest(env.ctx, env.readP, req.ReleaseRequestId); err != nil || got.Status != apigen.ReleaseRequestStatusSuperseded {
+			t.Fatalf("request under a new base commit = %+v err=%v, want superseded", got, err)
+		}
+		s455Snapshot(t, env, 7, head, base1, "main")
+		if got, err := svc.GetReleaseRequest(env.ctx, env.readP, req.ReleaseRequestId); err != nil || got.Status != apigen.ReleaseRequestStatusOpen {
+			t.Fatalf("request after the base commit rolled back = %+v err=%v, want open again", got, err)
+		}
+		released, err := svc.ApproveReleaseRequest(env.ctx, env.sessionP, req.ReleaseRequestId, s58SignWire(t, env.admin, req.Digest, webauthntest.Mutate{}), "")
+		if err != nil || released.Status != apigen.ReleaseRequestStatusReleased {
+			t.Fatalf("ApproveReleaseRequest = %+v err=%v, want released", released, err)
+		}
+		s455Snapshot(t, env, 7, head, base2, "main")
+		if got, err := svc.GetReleaseRequest(env.ctx, env.readP, req.ReleaseRequestId); err != nil || got.Status != apigen.ReleaseRequestStatusSuperseded {
+			t.Fatalf("released request under a new base commit = %+v err=%v, want superseded", got, err)
+		}
+		s455Snapshot(t, env, 7, head, base1, "main")
+		if got, err := svc.GetReleaseRequest(env.ctx, env.readP, req.ReleaseRequestId); err != nil || got.Status != apigen.ReleaseRequestStatusReleased {
+			t.Fatalf("released request after the base commit rolled back = %+v err=%v, want released again", got, err)
+		}
+	})
+
+	t.Run("base commit change and rollback after expiry", func(t *testing.T) {
+		env, svc := s455PolicyEnv(t)
+		policyA, hashA := env.policy, env.baseHash
+		head := strings.Repeat("a", 40)
+		base1, base2 := strings.Repeat("b", 40), strings.Repeat("c", 40)
+		decisionA := s455SeedDecisionAt(t, env, policyA, hashA, head, base1)
+		req, created, err := svc.CreateReleaseRequest(env.ctx, env.proposeP, decisionA, "")
+		if err != nil || !created || req.Status != apigen.ReleaseRequestStatusOpen {
+			t.Fatalf("CreateReleaseRequest A = %+v created=%v err=%v", req, created, err)
+		}
+		env.clock.Advance(2 * time.Minute)
+		s455Snapshot(t, env, 7, head, base2, "main")
+		if got, err := svc.GetReleaseRequest(env.ctx, env.readP, req.ReleaseRequestId); err != nil || got.Status != apigen.ReleaseRequestStatusSuperseded {
+			t.Fatalf("expired request under a new base commit = %+v err=%v, want superseded", got, err)
+		}
+		s455Snapshot(t, env, 7, head, base1, "main")
+		if got, err := svc.GetReleaseRequest(env.ctx, env.readP, req.ReleaseRequestId); err != nil || got.Status != apigen.ReleaseRequestStatusExpired {
+			t.Fatalf("expired request after the base commit rolled back = %+v err=%v, want expired", got, err)
 		}
 	})
 }
@@ -349,6 +422,12 @@ func TestS455_ProposalStatusesAndTransitions(t *testing.T) {
 		if v := e.approve(e.sessionP, e.admin, change.ProposalId); v.Status != apigen.ProposalStatusApproved {
 			t.Fatalf("policy change approval = %s, want approved and waiting", v.Status)
 		}
+		// An approved proposal refuses new approvals.
+		before := e.state()
+		if _, err := e.svc.ApproveProposal(e.ctx, e.bobP, change.ProposalId, s58SignWire(t, e.bob, change.Digest, webauthntest.Mutate{}), ""); !errors.Is(err, api.ErrInvalidState) {
+			t.Errorf("approve an already approved proposal = %v, want ErrInvalidState", err)
+		}
+		e.wantState("refused approval while approved", before)
 		waiting := e.addPerson()
 		if v := e.approve(e.sessionP, e.admin, waiting.ProposalId); v.Status != apigen.ProposalStatusApproved {
 			t.Fatalf("person.add approval = %s, want approved and waiting", v.Status)
@@ -362,6 +441,9 @@ func TestS455_ProposalStatusesAndTransitions(t *testing.T) {
 		// The policy change was created first, so the sweep applies it first
 		// and it supersedes the waiting person.add whose base is now old.
 		e.clock.Advance(48*time.Hour + time.Second)
+		if got := e.get(change.ProposalId); got.Status != apigen.ProposalStatusApproved {
+			t.Fatalf("approved proposal at applies_at before the sweep = %s, want approved", got.Status)
+		}
 		e.sweep()
 		if got := e.get(change.ProposalId); got.Status != apigen.ProposalStatusApplied {
 			t.Fatalf("policy change after its delay = %s, want applied", got.Status)
@@ -438,4 +520,54 @@ func s455ApplyPolicy256(t *testing.T, e *s256Env, p engine.Policy) {
 	if err != nil || v.Status != apigen.ProposalStatusApplied {
 		t.Fatalf("policy.change after approvals = %+v err=%v, want applied", v, err)
 	}
+}
+
+// TestS455_ReleaseRequestKeyRevocationAndExpiry pins what a release request
+// reads after its signer's key is revoked or after expires_at, as the derived
+// status description says: a counted release stays released after expires_at;
+// after a signer's key is revoked it stays released only when the commit has
+// a deny and the decision's pass was recorded before the revocation, and
+// otherwise the read fails closed with chain_invalid.
+func TestS455_ReleaseRequestKeyRevocationAndExpiry(t *testing.T) {
+	t.Run("no deny, expiry only stays released", func(t *testing.T) {
+		e := newS386Env(t, 0, nil)
+		id := e.seed(1, decisionSeed{InitiatorsComplete: true})
+		req := e.request(id)
+		if _, err := e.approve(e.aliceP, e.alice, req); err != nil {
+			t.Fatal(err)
+		}
+		e.combine(id)
+		e.clock.Advance(2 * time.Hour)
+		if got := e.get(req.ReleaseRequestId).Status; got != apigen.ReleaseRequestStatusReleased {
+			t.Errorf("released no-deny request after expiry = %s, want released", got)
+		}
+	})
+
+	t.Run("no deny, key revoked reads chain_invalid", func(t *testing.T) {
+		e := newS386Env(t, 0, nil)
+		id := e.seed(1, decisionSeed{InitiatorsComplete: true})
+		req := e.request(id)
+		if _, err := e.approve(e.aliceP, e.alice, req); err != nil {
+			t.Fatal(err)
+		}
+		e.combine(id)
+		e.revoke(e.alice.credentialID)
+		if _, err := e.svc.GetReleaseRequest(e.ctx, e.readP, req.ReleaseRequestId); !errors.Is(err, api.ErrChainInvalid) {
+			t.Errorf("no-deny released request after its key was revoked = %v, want ErrChainInvalid", err)
+		}
+	})
+
+	t.Run("deny without a recorded pass, key revoked reads chain_invalid", func(t *testing.T) {
+		e := newS386Env(t, 0, nil)
+		id := e.seed(1, decisionSeed{InitiatorsComplete: true})
+		e.deny(e.alice, id, s386Deny{})
+		req := e.request(id)
+		if _, err := e.approve(e.session(e.bob), e.bob, req); err != nil {
+			t.Fatal(err)
+		}
+		e.revoke(e.bob.credentialID)
+		if _, err := e.svc.GetReleaseRequest(e.ctx, e.readP, req.ReleaseRequestId); !errors.Is(err, api.ErrChainInvalid) {
+			t.Errorf("denied released request without a recorded pass after its key was revoked = %v, want ErrChainInvalid", err)
+		}
+	})
 }

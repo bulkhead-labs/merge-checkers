@@ -749,7 +749,9 @@ base64url) are `400 invalid_parameter`.
   can sign now (`usable_after` may be later and the current policy can still
   refuse it); `revoked` is final (revoking the key again is refused and a
   credential id cannot be enrolled twice) and does not undo a deny or reject
-  the key made or a release it already counted. Every projection
+  the key made. A release it signed keeps counting only when the commit has a
+  deny and the decision's pass was recorded before the revocation; other reads
+  that verify that signature fail closed with `500 chain_invalid`. Every projection
   row is cross-checked against verified `credential.enrolled`,
   `credential.revoked` and person facts (and the org's `credential.enrolled`
   subjects) in one `REPEATABLE READ, READ ONLY` transaction; any missing,
@@ -908,20 +910,24 @@ for that exact action.
   verification, is `500 chain_invalid`. `status` is derived on every read and
   not stored: `superseded` when the latest verified policy hash, latest snapshot
   head/base/base_ref, or latest decision for `(repo, pr)` differs from the
-  action (including its `base_ref`), or when a deny on the commit isn't in
-  `overrules` and the engine counts no release for the action; otherwise
+  action (including its `base_ref`), or when the request counts no release and
+  a deny on the commit isn't in `overrules`; otherwise
   `released` when the engine counts a release for the exact action; otherwise
   `expired` when `now > expires` (at `expires` it is still `open`); otherwise
   `open`. A `superseded` request reads `open` again (or `released`, when a
   release for it is counted, as on an A -> B -> A policy rollback that makes
-  the old decision latest again) if the same policy, commit, base branch and
-  decision are current again and it has not expired; after `expires` it reads
-  `expired` instead. A request whose `overrules` misses a deny on the commit
-  stays `superseded`, because denies are only added. A counted release keeps
-  counting after `expires` and after its signer's key is revoked until a later
-  stopping deny or a policy, commit, base branch or decision change makes it
-  read `superseded`; approvals already made stay listed, and approving a
-  superseded or expired request is `409 invalid_state`. `approvals` lists
+  the old decision latest again) if the same policy, commit, base commit, base
+  branch and decision are current again and it has not expired; after `expires`
+  it reads `expired` instead. A request that counts no release and whose
+  `overrules` misses a deny on the commit stays `superseded`, because denies
+  are only added; a `released` request that misses a later deny which does not
+  stop the commit keeps reading `released`. A counted release keeps counting
+  after `expires`. After its signer's key is revoked it keeps counting only
+  when the commit has a deny and the decision's pass was recorded before the
+  revocation; otherwise reading the request is `500 chain_invalid` (#287). A
+  later stopping deny or a policy, commit, base commit, base branch or
+  decision change makes it read `superseded`; approvals already made stay
+  listed, and approving a superseded or expired request is `409 invalid_state`. `approvals` lists
   verified `release.recorded` records whose action equals the request action,
   ordered by `seq`. For superseded requests quorum is computed with the policy
   version at `action.policy_hash` and the decision's snapshot_seq so historical
@@ -1118,14 +1124,17 @@ specified in [`proposal-events.md`](proposal-events.md).
   event, or a base policy hash that is no longer the latest policy; only the
   derived stale-base reading can return to `pending`, `approved` or `expired`
   if that base hash becomes the latest again before a superseded event is
-  recorded), `approved` (quorum met and waiting for `applies_at`; it does not
-  expire while waiting and can still be rejected until it applies), `expired`
+  recorded), `approved` (quorum met and waiting to be applied: it waits for
+  `applies_at` and a sweep, refuses new approvals, does not expire while
+  waiting and can still be rejected until it applies), `expired`
   (quorum unmet, base current, no closed event, `now > expires_at`; derived
   from the clock and never stored) or `pending` (quorum unmet, base current,
-  `now <= expires_at`). A pending proposal becomes `applied` directly when an
-  approval meets quorum at or after `applies_at`; an `expired` proposal cannot
-  be approved, rejected or applied and becomes `superseded` if its base policy
-  is replaced or a newer proposal replaces it. `ProposalSummary` items from
+  `now <= expires_at`; creating the same change again while it is open and
+  unexpired returns it). A pending proposal becomes `applied` directly when an
+  approval meets quorum at or after `applies_at` (or `superseded` if applying
+  fails a precondition); an `expired` proposal cannot be approved, rejected or
+  applied and becomes `superseded` if its base policy is replaced or a newer
+  proposal replaces it. `ProposalSummary` items from
   `listProposals` carry the same derived `status`, including derived `expired`.
   `display` is recomputed from the stored action as defensive plain
   text (quoted, control characters escaped, `<`/`>`/`&` escaped, capped,
@@ -1288,9 +1297,11 @@ paths.
   pass weight below the pass threshold), or `approved` (all checks reported,
   no error, required deny weight below hold and required pass weight at or
   above the pass threshold). `approved` does not mean every check passed:
-  advisory checks carry no weight, so an advisory check may have objected
-  (denied). A person's deny and a release change `passes` and `deny_state`,
-  not `status`; a new commit, base branch or policy is a new decision. On a
+  advisory checks carry no weight and required checks that object may weigh
+  less than the hold threshold, so a check may have objected (denied). A
+  person's deny and a release change `passes` and `deny_state`,
+  not `status`; a new commit, base commit, base branch or policy is a new
+  decision. On a
   commit that a deny has stopped, `decision.combine` records the result before
   the checks finish and records it again as they report, so a `pending` record
   can become `approved` or `held`. `getPR`'s `decision` and `getDecision` use
