@@ -19,6 +19,7 @@
 import { byTestId, buttonNamed, click, typeInto, visibleText, type MiniElement } from "./miniDom";
 import { vi } from "vitest";
 import type { DenyBeginResponse, ExplainHold, PRContent, PRDetail, ReleaseRequest } from "../api/client";
+import { decodeBase64Url } from "../lib/base64url";
 import { TEST_IDS } from "../testids";
 import { FakeGate, PERSON_ID, type PendingRequest } from "./gate";
 import { ROWS_NOW } from "./readFactRows";
@@ -552,7 +553,7 @@ export class ReleaseWalk {
         }
       };
     }
-    const id = this.denyAttempt!.id;
+    const id = this.denyIdOf(request);
     const refused = this.truth.finishDeny(this.signedDeny(request));
     const recordedAt = new Date().toISOString();
     return async () => {
@@ -579,6 +580,11 @@ export class ReleaseWalk {
     return (body as { assertion: { signed: string } }).assertion.signed;
   }
 
+  /** The deny that a finishDeny request is for: its signed challenge is the deny id. */
+  private denyIdOf(request: PendingRequest): string {
+    return Array.from(decodeBase64Url(this.signedDeny(request)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+
   private setDeny(id: string, state: DenyAttempt["state"]): void {
     if (this.denyAttempt?.id === id) {
       this.denyAttempt.state = state;
@@ -593,7 +599,7 @@ export class ReleaseWalk {
     };
     const lose = async (how: "500" | "no connection") => {
       if (name === "deny signature") {
-        this.setDeny(this.denyAttempt!.id, "lost");
+        this.setDeny(this.denyIdOf(request), "lost");
       }
       await (how === "500" ? request.problem(500, "internal") : request.drop());
     };
@@ -616,7 +622,7 @@ export class ReleaseWalk {
       };
       const refused = async () => {
         this.truth.dropDeny();
-        this.setDeny(this.denyAttempt!.id, "refused");
+        this.setDeny(this.denyIdOf(request), "refused");
         await request.problem(403, "forbidden", "caller is not allowed to perform this operation");
       };
       options.push([`${name}: lost`, 1, lost], [`${name}: 403`, 0.5, refused]);

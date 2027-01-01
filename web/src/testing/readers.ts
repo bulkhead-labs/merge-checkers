@@ -80,9 +80,8 @@ const CLAIMS: Record<ReaderPage, readonly Claim[]> = {
   ],
   pullRequest: [
     { words: /\byou can still deny it\b/i, needs: "deny" },
-    // The button, alone or beside the state's own button (side by side, one line), and the dialog's title.
+    // The button, alone or beside the state's own button (side by side, one line).
     { words: /Deny$/, needs: "deny" },
-    { words: /^Deny\b/, needs: "deny" },
     { words: /\byou (?:can|may)\b(?!'t)/i, needs: "release" },
     { words: /^Your decision$/, needs: "release" },
     { words: /\byou can be one of them\b/i, needs: "release" },
