@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -243,18 +244,21 @@ func TestS_36_1_ExpiredTokenEndsOpenSSEAndJSONIs401(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	issued, err := admin.Issue(ctx, "acme", api.ScopeRead, "expiry-test", 1500*time.Millisecond)
+	issued, err := admin.Issue(ctx, "acme", api.ScopeRead, "expiry-test", time.Hour)
 	if err != nil {
 		t.Fatalf("Issue: %v", err)
 	}
+	// The server's clock passes the expiry only once the stream is open, however long that takes.
+	var ahead atomic.Int64
 	srv := httptest.NewServer(httpapi.NewServer(appPool, httpapi.Options{
 		PollInterval:      20 * time.Millisecond,
 		KeepAliveInterval: time.Second,
 		WriteTimeout:      2 * time.Second,
+		Now:               func() time.Time { return time.Now().Add(time.Duration(ahead.Load())) },
 	}).Handler())
 	t.Cleanup(srv.Close)
 
-	streamCtx, streamCancel := context.WithTimeout(ctx, 5*time.Second)
+	streamCtx, streamCancel := context.WithCancel(ctx)
 	defer streamCancel()
 	req, err := http.NewRequestWithContext(streamCtx, http.MethodGet, srv.URL+"/v1/events", nil)
 	if err != nil {
@@ -270,6 +274,7 @@ func TestS_36_1_ExpiredTokenEndsOpenSSEAndJSONIs401(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("stream status = %d", resp.StatusCode)
 	}
+	ahead.Store(int64(2 * time.Hour))
 	problem := readTerminalSSEProblem(t, bufio.NewReader(resp.Body))
 	if problem.Code != apigen.ProblemCodeUnauthenticated {
 		t.Errorf("terminal problem = %+v, want unauthenticated", problem)
