@@ -1,48 +1,155 @@
+<p align="center">
+  <a href="https://bulkheadlabs.com">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/brand/bulkhead-lockup-dark.svg">
+      <img src="docs/brand/bulkhead-lockup-light.svg" alt="Bulkhead Labs" width="280">
+    </picture>
+  </a>
+</p>
+
 # Merge Checkers
 
-**Warning:** Merge Checkers is **not production ready** and must not be relied
-on to protect real repositories yet. It has never run against real GitHub and
-has no supported deployment.
+**Exit Checkers for code**, from [Bulkhead Labs](https://bulkheadlabs.com).
 
-Exit Checkers for code: a required GitHub check that only your own gate can
-pass. Rules, signals and LLM checks on models you pick judge every PR; a PR
-they hold is released only with passkeys or hardware keys, in the gate, never
-in GitHub. Self-hosted, with your own models.
+> [!WARNING]
+> Merge Checkers is **not production ready** and must not be relied on to protect real repositories yet. It has never run against real GitHub and has no supported deployment.
 
-**Status:** v0.1, open source under Apache-2.0; it runs locally only. v0.1 is
-the complete product running locally on the fake GitHub; it does not gate real
-repositories yet. Real GitHub and deployment are planned for v0.2.
+Merge Checkers is a required GitHub check that only your team's own gate can
+pass. Rules and LLM checks on models you pick judge every pull request. A pull
+request they hold is released only with passkeys or hardware keys, in the gate,
+never in GitHub. It is self-hosted and open source.
+
+It applies [Exit Checkers](https://bulkheadlabs.com/writing/exit-checkers/),
+Bulkhead Labs' design for guarding every path by which value leaves custody,
+to the paths by which code reaches production.
 
 ![A held pull request with its release panel and the reason it is held](docs/images/held-pull-request.png)
 
-![The release confirmation page before signing with a key](docs/images/release-signing.png)
+## The problem
 
-![The AI check's finding on the added line in a login pull request](docs/images/ai-finding.png)
+An approval from a GitHub account is the last thing between a change and
+production. Two attackers get past it the same way:
 
-## Quick start
+1. **A stolen employee session.** An attacker takes a laptop or a GitHub
+   session, opens or approves a malicious pull request, and merges it.
+2. **A coding agent off its leash.** An agent with repo access opens pull
+   requests that do damage, by mistake or because something it read told it to.
 
-From a Linux checkout with Go, system `git` 2.40 or newer and Node 26.15.1 /
-npm (as in `.nvmrc`; needed once to build the UI):
+With Merge Checkers, approvals from GitHub accounts are not enough to merge.
+The gate's own check must pass, and getting past a hold takes a key the stolen
+session doesn't have.
+
+## How it works
+
+1. **One required check.** A GitHub ruleset requires the check
+   `merge-checkers/<branch>` on each protected branch, pinned to the gate's own
+   GitHub App. Only the gate's signer can post it.
+2. **Every pull request is judged.** Rules use no model: by default an edit to
+   a CI workflow is held. LLM checks run a prompt on a model you pick,
+   including your own inference through an OpenAI-compatible endpoint. Signals,
+   such as an approval seconds after a push, are planned for v0.2.
+3. **The team sets the thresholds.** Each check has a weight. A pull request
+   passes, is held, or needs a person. By default one deny holds, and an error
+   is never a pass.
+4. **People release with keys.** A hold never ends on its own. A held pull
+   request is released in the gate, never in GitHub, with a passkey or a
+   hardware key, by as many people as the team set. The signature covers one
+   commit, so a new push is judged again. By default nobody who authored,
+   pushed to or approved the pull request can release it.
+5. **Everything is on the record.** Decisions, releases and rule changes go
+   into an append-only, hash-chained event log that `mc audit verify` checks.
+   The signer posts only decisions it can recompute from that log.
+
+Changing the rules works the same way: a change is a proposal that people sign
+with their keys before it applies.
+
+## What it does not stop
+
+Merge Checkers raises the cost of an attack and leaves a trail. It is not
+bulletproof:
+
+- An attacker who controls the gate's own admin (key enrollment, the policy,
+  the App's private key) goes around it.
+- Anyone who compromises the gate's host or database can approve a pull request.
+- A patient attacker can keep pushing commits until a model lets one through.
+- An org owner can delete the ruleset. The gate is designed to alert on that;
+  it can't prevent it.
+
+The full list is in [`docs/product.md`](docs/product.md#the-threat), and what
+v0.1 leaves out is in the
+[release notes](docs/release-notes/v0.1.0.md#known-limits).
+
+## Status
+
+**v0.1, open source under Apache-2.0; it runs locally only.** v0.1 is the
+complete product running locally on the fake GitHub; it does not gate real
+repositories yet.
+
+| | |
+| --- | --- |
+| Works today | Setup, real passkey and security key enrollment, rules and LLM checks, releases with keys, signed rule changes, the event log, the CLI, MCP and evals, all on a local fake GitHub (`ghfake`) |
+| Not yet | Real GitHub, a supported deployment, Slack alerts. These are planned for v0.2 |
+
+Changes are in [`CHANGELOG.md`](CHANGELOG.md), with
+[v0.1.0 release notes](docs/release-notes/v0.1.0.md).
+
+## Get started
+
+`make play` runs the whole product on your machine: the real gate, web UI and
+event log, with a fake GitHub and a scripted model standing in. You enroll a
+real passkey, watch a pull request be held, and release it with your key.
+
+You need:
+
+- Linux (x86-64 or arm64) with Go as listed in `go.mod` and GNU Make
+- system `git` 2.40 or newer
+- Node 26.15.1 and npm, as pinned in `.nvmrc` (needed once, to build the UI)
+- two browser profiles, each with a passkey or security key, or Chromium
+  DevTools' virtual authenticator
+
+No Docker and no GitHub account are needed. The first build needs the network
+once, for the pinned npm packages and about 15 MB of Postgres.
 
 ```sh
+git clone https://github.com/bulkhead-labs/merge-checkers.git
+cd merge-checkers
 make play
 ```
 
-The 12-step demo guide is [`docs/demo.md`](docs/demo.md). Changes are in
-[`CHANGELOG.md`](CHANGELOG.md), with
-[v0.1.0 release notes](docs/release-notes/v0.1.0.md).
+Open the Setup link it prints, then follow the 12 steps in
+[`docs/demo.md`](docs/demo.md). Press Ctrl-C to stop; `make play` again resumes.
 
+To work on the code:
+
+```sh
+make build    # builds the UI, then writes bin/mc
+make check    # formatting, vet, generated-code drift, UI checks and tests
+```
+
+## Learn more
+
+- [Exit Checkers](https://bulkheadlabs.com/writing/exit-checkers/): the white paper this design comes from
 - [`docs/product.md`](docs/product.md): what it does and why
 - [`docs/design/README.md`](docs/design/README.md): how it is built, and progress
-- [`docs/process.md`](docs/process.md): how work gets done here
+- [`docs/demo.md`](docs/demo.md): the 12-step demo guide
+- [`docs/design/build-and-ci.md`](docs/design/build-and-ci.md): the build pipeline and CI
+- [`evals/README.md`](evals/README.md): how to add cases, replay repos and case sets, and run and tune evals
 - [`docs/spec/eval-report.md`](docs/spec/eval-report.md): eval corpus, replay, config, baseline and report schemas
-- [`docs/runbooks/event-log-mirror.md`](docs/runbooks/event-log-mirror.md): optional off-host event-log mirror deployment, bucket/IAM init, SOPS+age, egress, ClickHouse loading and the local `make e2e-mirror` pipeline
-- [`docs/runbooks/github-app-permissions.md`](docs/runbooks/github-app-permissions.md): GitHub App permissions, including granting the Organization permissions → Rulesets (`organization_rulesets: read`) permission to existing installations
-- [`evals/README.md`](evals/README.md): how to add cases, replay repos and case sets, and run/tune evals
-- [`SECURITY.md`](SECURITY.md): how to report a vulnerability privately
+- [`docs/runbooks/event-log-mirror.md`](docs/runbooks/event-log-mirror.md): the optional off-host event-log mirror
+- [`docs/runbooks/github-app-permissions.md`](docs/runbooks/github-app-permissions.md): GitHub App permissions
+- [`docs/process.md`](docs/process.md): how work gets done here
 - [`AGENTS.md`](AGENTS.md): rules for agents (and people)
+- [`SECURITY.md`](SECURITY.md): how to report a vulnerability privately
+
+## Reference
+
+The sections below are the working detail for contributors. Each one is folded;
+open the one you need.
 
 ## Build
+
+<details>
+<summary>Build, checks, e2e tests and the dev stack</summary>
 
 Requires Go as listed in `go.mod` and GNU Make. Building the UI or running
 `make check` also needs Node 26.15.1 and npm as pinned in `.nvmrc` and
@@ -153,7 +260,12 @@ Fields for roles that don't run are left out. Tests read `stack.json` and
 never assume a port. Stop the stack with `./bin/mc dev stop` (add `--name NAME`
 for another stack); add `--remove` to delete its state directory.
 
+</details>
+
 ## Evals
+
+<details>
+<summary>Running the seeded and replay evals</summary>
 
 `./bin/mc eval --set seeded --config evals/configs/seeded-offline.json` runs the
 seeded malicious-PR corpus through the real rule check, an offline fixture
@@ -174,7 +286,12 @@ reports are validated against the 12-case seeded corpus hash and the
 production prompt hash. See [`evals/README.md`](evals/README.md) and
 [`docs/spec/eval-report.md`](docs/spec/eval-report.md).
 
+</details>
+
 ## Model providers
+
+<details>
+<summary>Probing a model endpoint</summary>
 
 `./bin/mc models probe` builds a strict deterministic `model-profile-v1` capability
 profile for an OpenAI-compatible or Anthropic endpoint (tier support,
@@ -188,7 +305,12 @@ never prints keys, headers or raw provider bodies. See
 [`evals/README.md`](evals/README.md) for the probe runbook, adapter/tier and
 fake-server contracts.
 
+</details>
+
 ## Try it: `mc play`
+
+<details>
+<summary>What <code>mc play</code> seeds, passkey options, resume and reset</summary>
 
 From a Linux checkout with Go, system `git` 2.40 or newer and Node 26.15.1 /
 npm (as in `.nvmrc`, needed only to build the UI):
@@ -356,7 +478,12 @@ rules as `mc dev`/`mc demo`). From a checkout, run it as `./bin/mc play ...`.
 - There is no `--keep` (play is always interactive), no browser auto-launch and
   no skip/insecure/auth-bypass flag.
 
+</details>
+
 ## Try it: `mc demo`
+
+<details>
+<summary>The short scripted demo</summary>
 
 From a Linux checkout with Go and system `git` 2.40 or newer:
 
@@ -380,7 +507,12 @@ it. Press Ctrl-C (or run `./bin/mc dev stop --name demo`) to stop it while
 keeping its state, and add `--remove` to delete `.mc/demo/`. `--name NAME`
 names the stack (default `demo`).
 
+</details>
+
 ## Secrets
+
+<details>
+<summary>How service secrets are stored</summary>
 
 Each service gets one standard SOPS YAML file (`signer.sops.yaml`,
 `worker.sops.yaml`, `app.sops.yaml`) encrypted to age recipients; the `sops`
@@ -388,6 +520,8 @@ CLI can read and edit them with an age key file. In dev and tests, use
 `sopsagetest` or the `Sealer` with a fresh age identity per test (mode 0600).
 Never put a key in env, argv, stdin or a plaintext file; `SOPS_AGE_KEY` is
 ignored by design.
+
+</details>
 
 ## Licence
 
@@ -406,3 +540,8 @@ Bundled third-party material keeps its own licence:
   Public License 2.0 ([`db/migrations/LICENSE-River.txt`](db/migrations/LICENSE-River.txt)).
 
 Security issues: see [`SECURITY.md`](SECURITY.md).
+
+---
+
+Merge Checkers is maintained by [Bulkhead Labs](https://bulkheadlabs.com) and
+licensed under [Apache-2.0](LICENSE).
