@@ -1,6 +1,7 @@
 import type { Proposal } from "../api/client";
 import { lookup } from "./activity";
 import { formatTimestamp, formatWhen } from "./keystate";
+import { canBeRejected } from "./rejectwords";
 
 /** How a change stands: the box, the button and the confirmation all say this and nothing else. */
 export interface ChangeState {
@@ -8,6 +9,8 @@ export interface ChangeState {
   text: string[];
   /** It still takes an approval, and the reader hasn't given theirs. */
   open: boolean;
+  /** A reject can still close it: until it takes effect. */
+  rejectable: boolean;
   /** The reader's own approval is on it. */
   signed: boolean;
 }
@@ -30,7 +33,8 @@ export function signedBy(proposal: Pick<Proposal, "approvals">, personId: string
 /**
  * The state of a change in words, from one answer of the gate. What each status
  * means, and what it doesn't, is in api/openapi.yaml. No answer says whether the reader
- * may approve, and an Admin whom the rules don't list may not, so nothing here says who may.
+ * may approve or reject, and an Admin whom the rules don't list may not, so nothing here says
+ * who may.
  */
 export function changeState(
   proposal: Proposal,
@@ -43,7 +47,8 @@ export function changeState(
   const appliesAt = formatWhen(proposal.applies_at);
   const expiresAt = formatWhen(proposal.expires_at);
   const signed = signedBy(proposal, readerId);
-  const closed = (title: string, ...text: string[]) => ({ title, text, open: false, signed });
+  const rejectable = canBeRejected(status);
+  const closed = (title: string, ...text: string[]) => ({ title, text, open: false, rejectable, signed });
   switch (status) {
     case "pending": {
       const missing = Math.max(1, quorum.required_people - quorum.approved_people);
@@ -59,6 +64,7 @@ export function changeState(
             : `It was due to run out ${expiresAt}.`,
         ],
         open: !signed,
+        rejectable,
         signed,
       };
     }

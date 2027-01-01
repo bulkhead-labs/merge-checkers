@@ -25,6 +25,7 @@ import {
   type Proposal,
   type ProposalPolicy,
   type ProposalSummary,
+  type RejectBeginResponse,
   type ReleaseRequest,
   type Session,
   type WebAuthnAssertion,
@@ -1306,5 +1307,79 @@ export async function approveProposalFlow(
     });
   } catch (error) {
     throw toFlowError(error, "Proposal approval failed. Try again.");
+  }
+}
+
+/** A FlowError code: the answer to a started reject isn't for what was asked. */
+export const REJECT_WRONG_ANSWER_CODE = "reject_wrong_answer";
+
+/**
+ * True when an answer rejects this change, and the key would not sign the change itself:
+ * that signature approves it. The challenge isn't worked out again here, as with a deny.
+ */
+export function answersReject(answer: RejectBeginResponse, proposal: Proposal): boolean {
+  try {
+    const { action, options } = answer;
+    return (
+      action.action === "proposal.reject" &&
+      action.org === proposal.action.org &&
+      action.proposal_id === proposal.proposal_id &&
+      action.proposal_digest === proposal.digest &&
+      typeof answer.display === "string" &&
+      decodeBase64Url(options.challenge).length === 32 &&
+      // Each digest has one spelling only: any other one doesn't decode.
+      options.challenge !== proposal.digest &&
+      (options.allow_credential_ids?.length ?? 0) > 0
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Starts a reject. It writes nothing, and no key prompt may open unless this returns. */
+export async function beginRejectFlow(client: ApiClient, proposal: Proposal): Promise<RejectBeginResponse> {
+  let answer: RejectBeginResponse;
+  try {
+    answer = await client.post("/proposals/{proposal_id}/reject/begin", {
+      params: { proposal_id: proposal.proposal_id },
+    });
+  } catch (error) {
+    throw toFlowError(error, "Could not start the reject.");
+  }
+  if (!answersReject(answer, proposal)) {
+    throw new FlowError("The gate answered for something else.", undefined, REJECT_WRONG_ANSWER_CODE);
+  }
+  return answer;
+}
+
+/**
+ * Signs the reject on screen with one of the keys that the gate named, and sends it. Call it
+ * from the click handler: the browser wants a click for the prompt.
+ */
+export async function finishRejectFlow(
+  { action, options }: RejectBeginResponse,
+  deps: Omit<ReleaseApprovalDeps, "storage">,
+): Promise<Proposal> {
+  try {
+    const assertion = await deps.webauthn.freshAssertion({
+      digest: options.challenge,
+      rpId: options.rp_id,
+      credentialIds: options.allow_credential_ids,
+      timeoutMs: options.timeout_ms,
+      signal: deps.signal,
+    });
+    stopIfAborted(deps.signal);
+    deps.onSending?.();
+    const answer = await deps.client.post("/proposals/{proposal_id}/reject/finish", {
+      params: { proposal_id: action.proposal_id },
+      body: { assertion },
+    });
+    if (answer.proposal_id !== action.proposal_id || answer.status !== "rejected") {
+      // Without a status it counts as a lost answer.
+      throw new FlowError("The gate answered for something else.");
+    }
+    return answer;
+  } catch (error) {
+    throw toFlowError(error, "Could not sign the reject.");
   }
 }

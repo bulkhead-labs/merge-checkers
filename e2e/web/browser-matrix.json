@@ -28,6 +28,7 @@
       "s369_add_key.spec.ts": ["S-369-1"],
       "s369_approval.spec.ts": ["S-369-3"],
       "s369_states.spec.ts": ["S-369-2"],
+      "s379_reject.spec.ts": ["S-379-1"],
       "s386_denied.spec.ts": ["S-386-9"],
       "s386_deny.spec.ts": ["S-386-11"],
       "s436_deny.spec.ts": ["S-436-1"],
@@ -57,6 +58,7 @@
       "s367_states.spec.ts": ["S-367-2"],
       "s369_add_key.spec.ts": ["S-369-1"],
       "s369_states.spec.ts": ["S-369-2"],
+      "s379_reject.spec.ts": ["S-379-1"],
       "s436_deny.spec.ts": ["S-436-1"]
     },
     "brave": {
@@ -87,6 +89,7 @@
       "s369_add_key.spec.ts": ["S-369-1"],
       "s369_approval.spec.ts": ["S-369-3"],
       "s369_states.spec.ts": ["S-369-2"],
+      "s379_reject.spec.ts": ["S-379-1"],
       "s386_denied.spec.ts": ["S-386-9"],
       "s386_deny.spec.ts": ["S-386-11"],
       "s436_deny.spec.ts": ["S-436-1"],
@@ -143,6 +146,7 @@
       "TestS_369_1_AddAnotherKey": ["s369_add_key.spec.ts"],
       "TestS_369_2_AddKeyStates": ["s369_states.spec.ts"],
       "TestS_369_3_AddKeyAfterApproval": ["s369_approval.spec.ts"],
+      "TestS_379_1_RejectFromThePage": ["s379_reject.spec.ts"],
       "TestS_386_11_DenyThenOverrule": ["s386_deny.spec.ts"],
       "TestS_386_9_DeniedScreens": ["s386_denied.spec.ts"],
       "TestS_436_1_DenyFromThePage": ["s436_deny.spec.ts"],

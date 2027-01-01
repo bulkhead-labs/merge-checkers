@@ -23,6 +23,10 @@ export interface ChangeBoxProps {
   personId: string;
   /** Why it can't be approved here now, beside the button. */
   block: string | null;
+  /** Loads again what is missing for that. */
+  onRetry?: () => void;
+  /** Why the reader can't reject it. */
+  rejectBlock: string | null;
   /** A read found that the change would sign something else. */
   changed: boolean;
   error: string | null;
@@ -39,6 +43,8 @@ export function ChangeBox({
   names,
   personId,
   block,
+  onRetry,
+  rejectBlock,
   changed,
   error,
   buttons,
@@ -80,8 +86,25 @@ export function ChangeBox({
       ) : null}
       <ProblemBanner message={error} />
       {state.open && block ? (
-        <p className="warning-banner" role="status" data-testid={TEST_IDS.proposalApproveBlocked}>
-          {block}
+        <div className="warning-banner">
+          <span role="status" data-testid={TEST_IDS.proposalApproveBlocked}>
+            {block}
+          </span>{" "}
+          {onRetry ? (
+            <button
+              type="button"
+              className="link-button"
+              data-testid={TEST_IDS.proposalRetryButton}
+              onClick={onRetry}
+            >
+              Retry
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {rejectBlock ? (
+        <p className="hint" data-testid={TEST_IDS.proposalRejectBlocked}>
+          {rejectBlock}
         </p>
       ) : null}
       {buttons.length > 0 ? (
@@ -95,9 +118,11 @@ export function ChangeBox({
       ) : null}
       {state.open ? (
         <p className="hint">
-          Only admins can approve. The gate checks when you sign, and it must be the key you signed in
-          with.
+          Only admins can approve or reject. The gate checks when you sign. To approve, it must be the
+          key you signed in with.
         </p>
+      ) : state.rejectable ? (
+        <p className="hint">Only admins can reject. The gate checks that first.</p>
       ) : null}
       {state.open && onSwitchKey ? (
         <p className="hint">

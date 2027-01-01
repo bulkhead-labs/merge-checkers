@@ -242,6 +242,12 @@ const PENDING_CHANGE: ProposalSummary = proposal({
   policy_hash: "b".repeat(64),
 });
 
+const REJECTED_CHANGE: ProposalSummary = {
+  ...proposal({ action: "key.enroll", person_id: BOB }),
+  status: "rejected",
+  rejection: { person_id: ALICE.person_id, credential_id: "KeyOne", signed_at: "2026-12-21T12:05:00Z", seq: 9 },
+};
+
 /** Protects workflows by a named rule, so approving needs the full text. */
 const NEW_RULE = policyView((policy) => ({
   ...policy,
@@ -486,6 +492,9 @@ const RULES_TEXT = ["Workflow edits are held.", "No model endpoints configured."
 const NO_RULES = "No rules have been recorded for this organization yet";
 const NO_STATUS = "so there is no status to show";
 const NO_CHANGES = "No proposals recorded yet.";
+/** When a rejected change was rejected, after the name of who did. */
+const REJECTED_AT = "2026-12-21 12:05 UTC";
+const OWN_KEY = "This removes your own key, and nobody can reject the removal of their own key.";
 /** Three events' rows. Event 1 starts the log whatever comes later. */
 const EVENT_ROWS = [
   ...[3, 2, 1].flatMap((seq) => [
@@ -988,19 +997,19 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
           },
           "/keys": {
             answer: list(key("KeyOne", ALICE)),
-            needs: [LAST_KEY, "Remove your last key", ...WHOSE_KEY],
+            needs: [LAST_KEY, "Remove your last key", OWN_KEY, ...WHOSE_KEY],
             stands: CHANGE_STATE,
           },
           "/policy": {
             answer: policyView(),
             needs: [LAST_KEY],
             // It is their only key whatever the rules are; what that means needs them.
-            stands: [...CHANGE_STATE, "Remove your last key", ...WHOSE_KEY],
+            stands: [...CHANGE_STATE, "Remove your last key", OWN_KEY, ...WHOSE_KEY],
           },
           "/people": {
             answer: list(ALICE),
             needs: ["Not enough other admins have a usable key"],
-            stands: [...CHANGE_STATE, LAST_KEY, "Remove your last key", ...WHOSE_KEY],
+            stands: [...CHANGE_STATE, LAST_KEY, "Remove your last key", OWN_KEY, ...WHOSE_KEY],
           },
           "/events": feed,
         },
@@ -1123,8 +1132,13 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
           "/policy": {
             answer: new ProblemAnswer(404, "not_found"),
             needs: [NO_RULES],
+            stands: [REJECTED_AT],
           },
-          "/proposals": { answer: list(PENDING_CHANGE), needs: [], stands: [NO_RULES] },
+          "/proposals": {
+            answer: list(PENDING_CHANGE, REJECTED_CHANGE),
+            needs: [REJECTED_AT],
+            stands: [NO_RULES],
+          },
           "/people": names,
         },
       },

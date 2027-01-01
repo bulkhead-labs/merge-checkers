@@ -123,7 +123,7 @@ Policy, people and keys should change only through a proposal that admins read i
 
 ### Rejecting a change
 
-- **Two calls, no button yet:** `beginRejectProposal` checks the person, their
+- **Two calls:** the Reject button on the change's page makes them. `beginRejectProposal` checks the person, their
   keys and the change, and returns the text and digest to sign. It writes nothing.
   `finishRejectProposal` takes only the signature, checks everything again under
   the org head lock, and writes `credential.asserted` and `proposal.rejected` in
@@ -263,7 +263,6 @@ Policy, people and keys should change only through a proposal that admins read i
 
 ## Not built yet
 
-- The button that rejects a change (#379). Today a reject takes the two API calls.
 - An optional waiting period for changes that loosen the gate, and cancelling a proposal (#240).
 - Telling every admin about a proposal (#168).
 - Price, limits and capability of added or removed model endpoints in the diff, and warnings for the remaining invisible characters (#254).

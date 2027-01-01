@@ -3,7 +3,7 @@
  * what can happen to it, and when each sentence on the page is true. It is written from
  * api/openapi.yaml and never asks the page's own code.
  */
-import type { CredentialSummary, PolicyDocument, Proposal, ProposalPolicy } from "../api/client";
+import type { CredentialSummary, PolicyDocument, Proposal, ProposalPolicy, RejectBeginResponse } from "../api/client";
 import { PERSON_ID } from "./gate";
 
 export const NOW = Date.UTC(2026, 11, 27);
@@ -151,6 +151,29 @@ export const keyOf = (id: string, active = true, person_id = BOB): CredentialSum
   revoked_at: null,
 });
 
+/** What the gate answers when somebody starts to reject the change. */
+export const REJECT_CHALLENGE = "AgIC".repeat(10) + "AgI";
+export const rejectOf = (change: Proposal): RejectBeginResponse => ({
+  action: {
+    action: "proposal.reject", org: "acme", proposal_id: change.proposal_id, proposal_digest: change.digest,
+    nonce: "r".repeat(43), expires: NOW / 1000 + 300,
+  },
+  display: "signed text of a reject",
+  expires_at: at(300),
+  options: {
+    challenge: REJECT_CHALLENGE, rp_id: "gate.example.com", timeout_ms: 60_000,
+    user_verification: "required", allow_credential_ids: ["cred-alice", "cred-alice-2"],
+  },
+});
+export const rejectionBy = (person_id: string, seconds = 30): NonNullable<Proposal["rejection"]> => ({
+  person_id, credential_id: "cred-reject", signed_at: at(seconds), seq: 5000,
+});
+/** The rules leave the reader off the list of admins, and change a prompt and a price. */
+export const OFF_THE_LIST: { diff: NonNullable<Proposal["policy_diff"]>; full: ProposalPolicy } = {
+  diff: PROMPT_ONLY,
+  full: { ...FULL, proposed: { ...FULL.proposed, governance: { ...FULL.proposed.governance, admins: [BOB] } } as PolicyDocument },
+};
+
 /** One answer of the gate about the change, and how new it is. */
 export interface Told {
   version: number;
@@ -172,7 +195,9 @@ export class ChangeModel {
   link: "not made" | "made" | "used" = "not made";
   /** The rules now ask for a second approval for a new person's first key. */
   twoRounds = false;
-  readonly rules: (typeof RULE_CHANGES)[string];
+  rules: (typeof RULE_CHANGES)[string];
+  /** What the change takes from the reader, if anything. They can't reject it then (CheckRejecter). */
+  takes: "nothing" | "key" | "place" = "nothing";
   constructor(readonly kind: Kind, required: number, readonly waits: boolean, runsOut: boolean, rules = "a prompt", action: object = {}) {
     this.rules = RULE_CHANGES[rules]!;
     this.change = changeOf(kind, {
@@ -219,6 +244,16 @@ export class ChangeModel {
     return true;
   }
 
+  /** What beginRejectProposal and finishRejectProposal check; 200 when the reader may reject it now. */
+  rejecting(): 200 | 403 | 409 {
+    if (!this.open && this.change.status !== "approved") return 409;
+    return this.reader !== "listed admin" || this.takes !== "nothing" ? 403 : 200;
+  }
+
+  reject(person: string): void {
+    this.put({ status: "rejected", rejection: rejectionBy(person, Math.round((Date.now() - NOW) / 1000)) });
+  }
+
   get givesLink(): boolean {
     return this.kind === "key.enroll" || firstKey(this.change);
   }
@@ -252,7 +287,7 @@ export class ChangeModel {
       ...(status === "pending" && !this.open ? { "it runs out": () => this.put({ status: "expired" }) } : {}),
       ...(live ? { "it is superseded": () => this.put({ status: "superseded" }) } : {}),
       ...(live
-        ? { "bob rejects it": () => this.put({ status: "rejected", rejection: { person_id: BOB, credential_id: "cred-reject", signed_at: at(30), seq: 5000 } }) }
+        ? { ...(this.rejecting() === 200 ? { "the reader rejects it in another tab": () => this.reject(PERSON_ID) } : {}), "bob rejects it": () => this.put({ status: "rejected", rejection: { person_id: BOB, credential_id: "cred-reject", signed_at: at(30), seq: 5000 } }) }
         : {}),
       ...(status === "applied" && this.givesLink && this.link === "not made" ? { "somebody else makes the link": () => void (this.link = "made") } : {}),
       ...(status === "applied" && this.givesLink && this.link !== "used" ? { "the approval is used for a key": () => void (this.link = "used") } : {}),
@@ -270,7 +305,7 @@ const firstKey = ({ action }: Proposal) => action.action === "person.add" && act
 export interface Known {
   reader: Reader;
   /** What is so on the gate, though no answer says it: no sentence may be false because of it. */
-  gate: Pick<ChangeModel, "link" | "twoRounds" | "givesLink">;
+  gate: Pick<ChangeModel, "link" | "twoRounds" | "givesLink" | "takes">;
   /** How the reader's last try to make the link stands. */
   invite: "none" | "busy" | "shown" | "refused" | "409" | "failed";
   change: Proposal;
@@ -278,7 +313,11 @@ export interface Known {
   full: "loading" | "failed" | "loaded";
   now: number;
   /** How the reader's last try ended. */
-  attempt: "none" | "prompt" | "sent" | "cancelled" | "key error" | "refused" | "conflict" | "invalid_state" | "lost";
+  attempt: "none" | "prompt" | "sent" | "cancelled" | "key error" | "refused" | "conflict" | "invalid_state" | "lost"
+    // Only when rejecting.
+    | "starting" | "not let" | "own removal" | "was closed" | "no answer" | "wrong answer" | "too late" | "restarted";
+  /** What that try was for. */
+  trying?: "approve" | "reject";
   /** How the newest read of the change ended; null while one is running. */
   read: "ok" | "failed" | null;
   /** The text that stands under Technical details, for lines that send the reader there. */
@@ -291,6 +330,11 @@ const mine = ({ change }: Known) => change.approvals.some((approval) => approval
 const pending = ({ change }: Known) => change.status === "pending";
 /** It still takes the reader's approval. */
 const open = (known: Known) => pending(known) && !mine(known);
+/** A reject can still close it. */
+const live = ({ change }: Known) => change.status === "pending" || change.status === "approved";
+const rejecting = ({ trying }: Known) => trying === "reject";
+/** The reader's last try to reject ended like this, and the change is still open. */
+const rejectEnded = (how: Known["attempt"]) => (known: Known) => live(known) && rejecting(known) && known.attempt === how;
 const is = (status: Proposal["status"]) => (known: Known) => known.change.status === status;
 /** The page looks at the clock again a second after a time has passed. */
 const ahead = (iso: string, now: number) => Date.parse(iso) > now - 1000;
@@ -324,6 +368,12 @@ const CLAIMS: Array<[claim: RegExp, isTrue: (known: Known) => boolean]> = [
   [/\ban admin can (?:create|make) (?:it|one|the link)/i, ({ reader, gate }) => reader === "listed admin" && gate.link === "not made" && !gate.twoRounds],
   [/\b(?:includes|gives) one (?:first-key )?(?:enrollment )?invite\b(?!.*\b(?:only if|hasn't been used))|comes with it/i, ({ gate }) => gate.link === "not made" && !gate.twoRounds],
   [/\bwith New invite link on People/i, hasButton],
+  // Whose key it is, and who can reject the change.
+  [/\bbob's (?:last|only|other)\b|\bkey of bob\b/, ({ gate }) => gate.takes !== "key"],
+  [/\byour (?:last|only active|other) keys?\b|\bone of your keys\b|^This removes your own key\b/, ({ gate }) => gate.takes === "key"],
+  [/\bleaves you off\b/, ({ gate }) => gate.takes === "place"],
+  [/^bob rejected this change/, ({ change }) => change.rejection?.person_id === BOB],
+  [/\b(?:another|an|any|every|bob|carol)(?: other)? (?:admin )?can reject/i, () => false],
 ];
 
 /** Each sentence about the change's state, the keys, a try or a read, and when it is true. */
@@ -352,7 +402,7 @@ export const SENTENCES: Row[] = [
   [/^(alice \(You\)|bob|carol), (\d.+ UTC)$/, ({ change }, name, time) =>
     change.approvals.some((approval) => approval.person_id === by(name!) && when(approval.signed_at) === time)],
   [/^(cred-(?:alice|bob|carol))$/, ({ change }, id) => change.approvals.some((approval) => approval.credential_id === id)],
-  [/^Only admins can approve\. The gate checks when you sign, and it must be the key you signed in with\.$/, open],
+  [/^Only admins can approve or reject\. The gate checks when you sign\. To approve, it must be the key you signed in with\.$/, open],
   [/^(?:Not your key\?|Sign out and sign in with a different key)$/, open],
   [/^Approve$/, open],
   // The rules in full.
@@ -422,13 +472,45 @@ export const SENTENCES: Row[] = [
   [/^Sending your signature…$/, ({ attempt }) => attempt === "sent"],
   [/^Checking the latest state…$/, ({ read }) => read !== "ok"],
   // The last try, and the last read.
-  [/^Nothing was signed\. .*$/, (known) => !mine(known) && (known.attempt === "cancelled" || known.attempt === "key error")],
+  [/^Nothing was signed\. .*$/, (known) => (rejecting(known) ? live(known) : !mine(known)) && (known.attempt === "cancelled" || known.attempt === "key error")],
   [/^.*Your account or key is not allowed to approve this proposal\. .*$/, (known) => !mine(known) && known.attempt === "refused"],
   [/^We couldn't confirm that your signature arrived\.(.*)$/, ({ attempt, read }, end) => attempt === "lost" && endIsTrue(end!, read)],
   [/^This approval was already submitted \(replay refused\)\. problem conflict(.*)$/, ({ attempt, read }, end) => attempt === "conflict" && endIsTrue(end!, read)],
   [/^This proposal changed or is no longer open\. problem invalid_state(.*)$/, ({ attempt, read }, end) => attempt === "invalid_state" && endIsTrue(end!, read)],
   [/^Couldn't refresh\. This may be out of date\. Use Refresh\.$/, ({ read }) => read !== "ok"],
   [/^Couldn't check for changes\. The gate checks again when you sign\.$/, ({ read }) => read !== "ok"],
+  // Rejecting it (#379). Who may: loadRejectable and rejectKeys in internal/api/reject.go.
+  [/^Reject$/, (known) => live(known) && known.reader !== "member"],
+  [/^Starting…$/, rejectEnded("starting")],
+  [/^Only admins can reject\. The gate checks that first\.$/, (known) => live(known) && !open(known)],
+  [/^This removes your own key, and nobody can reject the removal of their own key\.$/, (known) => live(known) && known.reader !== "member"],
+  [/^This change leaves you off the admin list, and nobody can reject a change that takes them off it\.$/, (known) =>
+    live(known) && known.reader !== "member" && known.full === "loaded"],
+  [/^alice rejected this change on .+\. It was not applied\.$/, ({ change }) => change.rejection?.person_id === PERSON_ID],
+  // The dialog, which stops once the change is closed.
+  [/^Your key rejects this change\. It doesn't approve it\.$/, rejecting],
+  [/^One admin's reject is enough\. After it, the change can't be approved or applied\.$/, (known) => rejecting(known) && live(known)],
+  [/^Rejecting changes no rules, people or keys\.$/, (known) => rejecting(known) && live(known)],
+  [/^Rejecting doesn't stop anyone from suggesting it again\.$/, (known) => rejecting(known) && live(known)],
+  [/^If the gate accepts your signature, it is recorded as alice\.$/, (known) => rejecting(known) && live(known)],
+  [/^Reject with your key$/, (known) => rejecting(known) && live(known)],
+  // The last try to reject it.
+  [/^The gate didn't let you reject this change\. Only admins can, with a key that the rules accept\.$/, rejectEnded("not let")],
+  [/^This change removes your own key or your place on the admin list, so another admin has to reject it\.$/, (known) =>
+    rejectEnded("own removal")(known) && known.gate.takes !== "nothing"],
+  [/^The change was no longer open\.(.*)$/, ({ attempt, read }, end) => attempt === "was closed" && endIsTrue(end!, read)],
+  [/^The gate gave no usable answer, so nothing was signed\. Try again\.$/, rejectEnded("no answer")],
+  [/^The gate's answer isn't for what you asked, so nothing was signed\.$/, rejectEnded("wrong answer")],
+  [/^This took longer than 5 minutes\. Start again\.$/, rejectEnded("too late")],
+  [/^The gate had no open reject of this change from this sign-in\. It may have run out, been used or replaced, or the gate may have restarted\. Start again\.(.*)$/, (known, end) =>
+    rejectEnded("restarted")(known) && endIsTrue(end!, known.read)],
+  [/^The gate refused your signature\. Start again\.(.*)$/, (known, end) => rejectEnded("refused")(known) && endIsTrue(end!, known.read)],
+  // The reader's own key.
+  [/^Remove (?:one of your keys|your last key)\??$/, (known) => typeof known.keys.other === "boolean" && known.gate.takes === "key"],
+  [/^This is your last usable key\. .*$/, (known) => lastKey(known) && known.keys.rules],
+  [/^This is your only active key\. .*$/, (known) => lastKey(known) && !known.keys.rules],
+  [/^This page doesn't have the release rules, so it can't tell whether your other keys .*$/, (known) =>
+    pending(known) && known.keys.other === true && !known.keys.rules],
 ];
 
 /** What a failure line says about the read after it; null while another one runs. */
@@ -465,10 +547,13 @@ export function valuesOf({ change, rules: { full } }: ChangeModel): { signed: Se
       ...Object.entries(change.action).flatMap(([field, value]) => [field, typeof value === "object" ? JSON.stringify(value) : String(value)]),
       stamp(change.action.applies_at), stamp(change.action.expires), change.display, change.digest, change.proposal_id,
       ...(change.policy_diff?.changes ?? []).flatMap(({ summary, path }) => [summary, path]),
+      // What a reject of it signs.
+      ...Object.entries(rejectOf(change).action).flatMap(([field, value]) => [field, String(value)]),
+      stamp(rejectOf(change).action.expires), rejectOf(change).display, REJECT_CHALLENGE,
     ]),
     full: new Set([
       ...linesOf(full.base), ...linesOf(full.proposed), "Look for mistakes.", "Pass everything.",
-      "models.main.price.input_micros_per_mtok", "checks.first-check.llm.prompt",
+      "models.main.price.input_micros_per_mtok", "checks.first-check.llm.prompt", "governance.admins",
     ]),
   };
 }
@@ -480,7 +565,9 @@ export function valuesOf({ change, rules: { full } }: ChangeModel): { signed: Se
 export function falseLine(lines: readonly string[], known: Known, values: ReturnType<typeof valuesOf>, met: Set<string>): string | null {
   for (const line of lines) {
     // "Rejected. bob rejected this change…": why the confirmation has stopped.
-    const stopped = /^(You approved this|Approved, not in effect yet|Applied|This ran out|Out of date|Rejected)\. (.+)$/.exec(line);
+    // The dialog's title has the change's own in it.
+    const asked = /^Reject “(.+)”\?$/.exec(line);
+    const stopped = asked ?? /^(You approved this|Approved, not in effect yet|Applied|This ran out|Out of date|Rejected)\. (.+)$/.exec(line);
     for (const part of stopped ? stopped.slice(1) : [line]) {
       if (known.reader !== "listed admin" && READER_MAY.test(part)) {
         return `"${part}" isn't true for ${known.reader === "member" ? "a Member" : "an Admin whom the rules don't list"}`;

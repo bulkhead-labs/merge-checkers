@@ -1,7 +1,7 @@
 /**
  * What the screens say about a rejected change (#377): the real App against a
- * hand-played gate. Nobody can reject from a page yet, so there is no button to
- * test, only words, and what each page says while its answer is missing or old.
+ * hand-played gate: what each page says while its answer is missing or old. The
+ * Reject button is in s379_reject.test.tsx.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EventRecord, Proposal, ProposalSummary } from "./api/client";

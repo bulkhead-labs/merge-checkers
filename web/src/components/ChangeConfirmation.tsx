@@ -6,13 +6,32 @@ import type { SigningFailureLine } from "../lib/signing";
 import type { LiveFeedStatus } from "../lib/useEvents";
 import type { SigningStage } from "../lib/useReleaseSigning";
 import { ChangeRisks } from "./ChangeRisks";
-import { KeyConfirmation } from "./KeyConfirmation";
+import { KeyConfirmation, type KeyWarning } from "./KeyConfirmation";
 import { LIVE_UNHEALTHY_MESSAGE } from "./LiveStatus";
 
 const GATE_CHECKS = "The gate checks again when you sign.";
 
 /** How the last reread of the change went. */
 export type Reread = "ok" | "failed" | "chain_invalid";
+
+/** The event log's own warning, for a dialog about a change. */
+export function eventLogWarnings(live: LiveFeedStatus, reread: Reread): KeyWarning[] {
+  return live === "unhealthy" || reread === "chain_invalid"
+    ? [{ id: "event-log", tone: "bad", content: LIVE_UNHEALTHY_MESSAGE }]
+    : [];
+}
+
+/** Says when the page may not have heard of the newest state. */
+export function MayBeOld({ live, reread }: { live: LiveFeedStatus; reread: Reread }) {
+  return (
+    <>
+      {live === "off" ? (
+        <p className="hint">Live updates are off, so this page may not notice a change. {GATE_CHECKS}</p>
+      ) : null}
+      {reread === "failed" ? <p className="hint">Couldn&apos;t check for changes. {GATE_CHECKS}</p> : null}
+    </>
+  );
+}
 
 export interface ChangeConfirmationProps {
   proposal: Proposal;
@@ -62,11 +81,7 @@ export function ChangeConfirmation({
     <KeyConfirmation
       title={<bdi>{words.question}</bdi>}
       sentence={words.sentence}
-      warnings={
-        live === "unhealthy" || reread === "chain_invalid"
-          ? [{ id: "event-log", tone: "bad", content: LIVE_UNHEALTHY_MESSAGE }]
-          : []
-      }
+      warnings={eventLogWarnings(live, reread)}
       points={
         stopped
           ? []
@@ -94,16 +109,7 @@ export function ChangeConfirmation({
         stopped ? (
           <p className="key-confirmation-block">{stopped}</p>
         ) : (
-          <>
-            {live === "off" ? (
-              <p className="hint">
-                Live updates are off, so this page may not notice a change. {GATE_CHECKS}
-              </p>
-            ) : null}
-            {reread === "failed" && failure?.reloaded !== "failed" ? (
-              <p className="hint">Couldn&apos;t check for changes. {GATE_CHECKS}</p>
-            ) : null}
-          </>
+          <MayBeOld live={live} reread={failure?.reloaded === "failed" ? "ok" : reread} />
         )
       }
       phase={stopped ? "blocked" : (stage ?? (unconfirmed ? "blocked" : "ready"))}

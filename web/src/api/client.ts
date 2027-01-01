@@ -39,6 +39,7 @@ export type Reason = components["schemas"]["Reason"];
 export type ReleaseRequest = components["schemas"]["ReleaseRequest"];
 export type DenyAction = components["schemas"]["DenyAction"];
 export type DenyBeginResponse = components["schemas"]["DenyBeginResponse"];
+export type RejectBeginResponse = components["schemas"]["RejectBeginResponse"];
 export type DenyFinishResponse = components["schemas"]["DenyFinishResponse"];
 export type DenyView = components["schemas"]["DenyView"];
 export type OverruledDeny = components["schemas"]["OverruledDeny"];

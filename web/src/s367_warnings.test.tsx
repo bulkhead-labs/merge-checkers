@@ -153,7 +153,7 @@ describe("S-367-3 what the page can't show or vouch for", () => {
     ["names that aren't signed", { kind: "key.enroll" }, ["Names come from the People list and are not part of what a key signs. The person's id is. You'll find it under Technical details."], true],
     ["a key's owner, who isn't signed", { kind: "key.revoke" }, ["Whose key this is comes from the key list and is not part of what a key signs. The key's id is. You'll find it under Technical details."], true],
     ["names on a changed list", { kind: "policy.change", change: { policy_diff: approvers }, full: "loading" }, ["bob, added to the release list " + BOB, "Names come from the People list and are not part of what a key signs. The ids beside them are."], false],
-    ["whose key and account count", { kind: "person.add" }, ["Only admins can approve. The gate checks when you sign, and it must be the key you signed in with.", "Sign out and sign in with a different key"], true],
+    ["whose key and account count", { kind: "person.add" }, ["Only admins can approve or reject. The gate checks when you sign. To approve, it must be the key you signed in with.", "Sign out and sign in with a different key"], true],
   ])("is said in view: %s", async (_, shown, says, approvable) => {
     await open(shown);
     const page = visibleText(gate.page);

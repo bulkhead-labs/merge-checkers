@@ -1,7 +1,7 @@
 import { expect, test } from "playwright/test";
 
 import { createProposal, getBootstrapInvite } from "./support/control";
-import { rejectProposal } from "./support/reject";
+import { rejectOnScreen } from "./support/reject";
 import {
   appOrigin,
   approveProposal,
@@ -27,13 +27,7 @@ test("S-377-1 a rejected change closes and can be suggested again", async ({ bro
     await page.goto(appOrigin() + first.approve_url, { waitUntil: "domcontentloaded" });
     await expect(page.getByTestId("proposal-approve-button")).toBeVisible({ timeout: 15_000 });
 
-    // The open page shows it without a reload.
-    await rejectProposal(alice, first.proposal_id);
-    await expect(page.getByText("alice rejected this change on")).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByTestId("proposal")).toContainText(
-      "It was not applied.",
-    );
-    await expect(page.getByTestId("proposal-approve-button")).toHaveCount(0);
+    await rejectOnScreen(alice, "alice");
 
     const second = await createProposal({ ...suggestion, roles: [...suggestion.roles] });
     expect(second.proposal_id).not.toBe(first.proposal_id);
