@@ -171,7 +171,12 @@ async function openChange(
     (url) => url.pathname.startsWith("/v1/"),
     async (route) => {
       const { pathname } = new URL(route.request().url());
-      const answer = (json: unknown, status = 200) => route.fulfill({ status, json });
+      const answer = (json: unknown, status = 200) =>
+        route.fulfill({
+          status,
+          contentType: status < 400 ? "application/json" : "application/problem+json",
+          body: JSON.stringify(json),
+        });
       const base = rules(2, "Look for mistakes.");
       switch (pathname) {
         case "/v1/session":
@@ -203,7 +208,16 @@ async function openChange(
           return answer(rejectBegin(digest));
         case `/v1${CHANGE}/reject/finish`:
         case `/v1${CHANGE}/approve`:
-          return answer({ type: "about:blank", title: "forbidden", status: 403, code: "forbidden" }, 403);
+          return answer(
+            {
+              type: "about:blank",
+              title: "Forbidden",
+              status: 403,
+              code: "forbidden",
+              detail: "caller is not allowed to perform this operation",
+            },
+            403,
+          );
         case `/v1${CHANGE}/policy`:
           if (trouble === "no full rules") {
             return answer({ type: "about:blank", title: "internal", status: 500, code: "internal" }, 500);
