@@ -209,10 +209,18 @@ func TestPluginExecByFD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("openPluginConnection: %v", err)
 	}
-	// Let the original script run and record its marker before close signals it.
+	// S-488-1: wait until the original script has finished writing its marker,
+	// a replacement has run, or the deadline passes. The marker file exists
+	// empty before the write, so check its content, then close.
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		if _, statErr := os.Stat(originalMarker); statErr == nil || time.Now().After(deadline) {
+		if data, readErr := os.ReadFile(originalMarker); readErr == nil && strings.TrimSpace(string(data)) == "original" {
+			break
+		}
+		if _, statErr := os.Stat(replacementMarker); statErr == nil {
+			break
+		}
+		if time.Now().After(deadline) {
 			break
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -221,6 +229,7 @@ func TestPluginExecByFD(t *testing.T) {
 	if data, err := os.ReadFile(originalMarker); err != nil || strings.TrimSpace(string(data)) != "original" {
 		t.Errorf("opened original plugin was not executed: marker=%q err=%v", data, err)
 	}
+	// S-488-2: the opened file must run, not the replacement swapped in at the path.
 	if _, err := os.Stat(replacementMarker); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("executed the replacement at the path instead of the opened file (marker err=%v)", err)
 	}
