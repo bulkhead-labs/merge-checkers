@@ -83,12 +83,12 @@ v0.1 leaves out is in the
 
 **v0.1, open source under Apache-2.0; it runs locally only.** v0.1 is the
 complete product running locally on the fake GitHub; it does not gate real
-repositories yet.
+repositories yet. Real GitHub and deployment are planned for v0.2.
 
 | | |
 | --- | --- |
 | Works today | Setup, real passkey and security key enrollment, rules and LLM checks, releases with keys, signed rule changes, the event log, the CLI, MCP and evals, all on a local fake GitHub (`ghfake`) |
-| Not yet | Real GitHub, a supported deployment, Slack alerts. These are planned for v0.2 |
+| Not yet | Real GitHub, a supported deployment, Slack alerts |
 
 Changes are in [`CHANGELOG.md`](CHANGELOG.md), with
 [v0.1.0 release notes](docs/release-notes/v0.1.0.md).
