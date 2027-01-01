@@ -519,6 +519,14 @@ describe("what the pull request page knows about the release", () => {
     expect(text(after(known, { kind: "doubt" }))).toBe("Use Refresh.");
   });
 
+  it("S-472-7 an explainHold that allows no release leaves noneOpen as it was", () => {
+    const first = after(NOTHING, read(page(), hint()));
+    const before = first.decisions[DECISION]!.noneOpen;
+    expect(before).not.toBeNull();
+    const later = after(first, read(page(), NO_RELEASE));
+    expect(later.decisions[DECISION]!.noneOpen).toEqual({ ids: before!.ids, at: before!.at });
+  });
+
   it("rule 12: a Refresh keeps only signatures and ended requests", () => {
     const known = after(
       NOTHING,

@@ -37,6 +37,7 @@ import {
   valuesOf,
 } from "./testing/changeModel";
 import { withExtraSeeds } from "./testing/randomSteps";
+import { CHANGE_READERS } from "./testing/readers";
 import { randomNumbers } from "./testing/releaseWalk";
 import { TEST_IDS } from "./testids";
 
@@ -113,7 +114,7 @@ async function walk(seed: number): Promise<string[]> {
   const own = kind === "key.enroll" && chance(0.5) ? { person_id: PERSON_ID } : {};
   const first = kind === "person.add" && chance(0.7) ? { first_key: true } : {};
   const model = new ChangeModel(kind, chance(0.35) ? 1 : 2, chance(0.5), chance(0.4), among(Object.keys(RULE_CHANGES)), { ...own, ...first });
-  const reader = toReject && seed % 8 !== 2 ? "listed admin" : (["member", "listed admin", "unlisted admin"] as const)[seed % 3]!;
+  const reader = toReject && seed % 8 !== 2 ? "listed admin" : CHANGE_READERS[seed % 3]!;
   model.reader = reader;
   // It can take the reader's own key, or their place among the admins.
   if (kind === "key.revoke" && chance(toReject ? 0.6 : 0.3)) model.takes = "key";

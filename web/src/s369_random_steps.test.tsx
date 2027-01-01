@@ -26,6 +26,8 @@ import {
 import { randomNumbers } from "./testing/releaseWalk";
 import { withExtraSeeds } from "./testing/randomSteps";
 
+// readers: one kind — the My keys page says nothing about who may release or deny
+
 const SEEDS = Array.from({ length: 150 }, (_, index) => index + 1);
 const STEPS = 60;
 const NOT_ADDED = /(?<!earlier try: )No key was added/;

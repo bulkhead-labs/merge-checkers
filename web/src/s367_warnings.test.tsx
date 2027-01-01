@@ -7,7 +7,8 @@ import { FakeGate, PERSON_ID, SESSION } from "./testing/gate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CredentialSummary, Proposal } from "./api/client";
 import { LIVE_UNHEALTHY_MESSAGE } from "./components/LiveStatus";
-import { BOB, CHANGE, changeOf, FULL, keyOf, type Kind, NOW, PEOPLE, READER_MAY, TODAY } from "./testing/changeModel";
+import { BOB, CHANGE, changeOf, FULL, keyOf, type Kind, NOW, PEOPLE, TODAY } from "./testing/changeModel";
+import { readerProblem } from "./testing/readers";
 import { TEST_IDS } from "./testids";
 
 let gate: FakeGate;
@@ -99,7 +100,10 @@ describe("S-367-3 what a change risks", () => {
 });
 
 describe("S-367-3 a Member, who can't approve or make invite links", () => {
-  const lines = () => visibleText(gate.page, { closed: true }).split("\n").filter((line) => READER_MAY.test(line));
+  const lines = () =>
+    visibleText(gate.page, { closed: true })
+      .split("\n")
+      .filter((line) => readerProblem(line, "member", "change") !== null);
   const applied = { status: "applied" } as const;
   const ofReader = { ...changeOf("key.enroll").action, person_id: PERSON_ID } as Proposal["action"];
   const withKey = { ...changeOf("person.add").action, first_key: true } as Proposal["action"];

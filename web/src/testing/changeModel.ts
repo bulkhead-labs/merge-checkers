@@ -5,6 +5,7 @@
  */
 import type { CredentialSummary, PolicyDocument, Proposal, ProposalPolicy, RejectBeginResponse } from "../api/client";
 import { PERSON_ID } from "./gate";
+import { readerProblem, type ReaderName } from "./readers";
 
 export const NOW = Date.UTC(2026, 11, 27);
 export const BOB = "per_" + "b".repeat(32);
@@ -190,7 +191,7 @@ export class ChangeModel {
   change: Proposal;
   otherKey = true;
   /** The gate takes approvals only from the admins that the rules count (CheckApprover). */
-  reader: Reader = "listed admin";
+  reader: ReaderName = "listed admin";
   /** The one invite link of this change. No answer that the page reads says how it stands. */
   link: "not made" | "made" | "used" = "not made";
   /** The rules now ask for a second approval for a new person's first key. */
@@ -297,13 +298,11 @@ export class ChangeModel {
   }
 }
 
-/** An Admin whom the rules leave off their list of admins may start changes, and not approve them. */
-export type Reader = "listed admin" | "unlisted admin" | "member";
 const firstKey = ({ action }: Proposal) => action.action === "person.add" && action.first_key === true;
 
 /** Everything the page has been told that a sentence can be about. */
 export interface Known {
-  reader: Reader;
+  reader: ReaderName;
   /** What is so on the gate, though no answer says it: no sentence may be false because of it. */
   gate: Pick<ChangeModel, "link" | "twoRounds" | "givesLink" | "takes">;
   /** How the reader's last try to make the link stands. */
@@ -354,10 +353,6 @@ const givesLink = (known: Known) => is("applied")(known) && known.gate.givesLink
 /** People has the button New invite link for them: they have no open link and no key that works. */
 const hasButton = ({ gate }: Known) => gate.link === "not made";
 const lastKey = (known: Known) => pending(known) && known.keys.other === false;
-
-/** Words that say that the reader may approve, start or create something: false for a Member, and for an Admin whom the rules don't list, whatever a row says. */
-export const READER_MAY =
-  /\byou (?:can|may)\b(?!'t)|\byour approval counts|(?<!an admin can )\b(?:create it when|start (?:it|one) with)|\buse New invite link/i;
 
 /**
  * What a sentence can claim in any words, and when that is so on the gate. These come before
@@ -521,17 +516,17 @@ function endIsTrue(end: string, read: Known["read"]): boolean {
   return end.includes("We couldn't load the latest state.") ? read !== "ok" : true;
 }
 
-/** Words that no answer can make false: headings, labels, and what the change itself signs. */
-const FIXED = [
-  /^(?:Connecting to live updates…|Live updates are (?:on\.|off\. Use Refresh\.))$/,
-  /^Live updates are off, so this page may not notice a change\. The gate checks again when you sign\.$/,
-  /^(?:Rule change|Key removal|New key|New person)\. Suggested 2026-12-26 23:00 UTC$/,
-  /^(?:Refresh|Cancel|Close|Copy|Technical details|Exactly what your key signs|What (?:a key|you are|your key) sign.*|Exact signed action \(JSON\)|Digest|Proposal|Field|Value|Person|Credential ID|Signed at|Seq|(?:Created|Applies at|Expires at) \(UTC\))$/,
-  /^Signing uses a fresh WebAuthn assertion over the digest above with user verification required\.$/,
-  /^(?:Change the rules\??|This change is a new copy of the rules\.|This may loosen the gate\.|What changes|Full text|Before.*|After.*)$/,
-  /^This change is for one new key\.$/,
-  /^Add dave as a member\??$/,
-  /^(?:\d{4}|per_[abc]{32}|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)$/,
+/** Words that no answer can make false, each with why no answer can. */
+export const FIXED: Array<[words: RegExp, why: string]> = [
+  [/^(?:Connecting to live updates…|Live updates are (?:on\.|off\. Use Refresh\.))$/, "It is the status of the page's own live feed, not a fact about the change."],
+  [/^Live updates are off, so this page may not notice a change\. The gate checks again when you sign\.$/, "It is advice about the page's own live feed."],
+  [/^(?:Rule change|Key removal|New key|New person)\. Suggested 2026-12-26 23:00 UTC$/, "It is the change's own kind and creation time, which the proposal carries."],
+  [/^(?:Refresh|Cancel|Close|Copy|Technical details|Exactly what your key signs|What (?:a key|you are|your key) sign.*|Exact signed action \(JSON\)|Digest|Proposal|Field|Value|Person|Credential ID|Signed at|Seq|(?:Created|Applies at|Expires at) \(UTC\))$/, "They are headings, buttons and field names of fixed tables."],
+  [/^Signing uses a fresh WebAuthn assertion over the digest above with user verification required\.$/, "It describes how a signature is made, not a fact about the gate."],
+  [/^(?:Change the rules\??|This change is a new copy of the rules\.|This may loosen the gate\.|What changes|Full text|Before.*|After.*)$/, "They are headings and labels of the change's own tables."],
+  [/^This change is for one new key\.$/, "It names the change's kind, which its action carries."],
+  [/^Add dave as a member\??$/, "It is the title of the change's action, which never changes."],
+  [/^(?:\d{4}|per_[abc]{32}|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)$/, "They are values that the signed change itself carries."],
 ];
 
 function linesOf(value: unknown): string[] {
@@ -569,8 +564,9 @@ export function falseLine(lines: readonly string[], known: Known, values: Return
     const asked = /^Reject “(.+)”\?$/.exec(line);
     const stopped = asked ?? /^(You approved this|Approved, not in effect yet|Applied|This ran out|Out of date|Rejected)\. (.+)$/.exec(line);
     for (const part of stopped ? stopped.slice(1) : [line]) {
-      if (known.reader !== "listed admin" && READER_MAY.test(part)) {
-        return `"${part}" isn't true for ${known.reader === "member" ? "a Member" : "an Admin whom the rules don't list"}`;
+      const reader = readerProblem(part, known.reader, "change");
+      if (reader) {
+        return reader;
       }
       if (CLAIMS.some(([claim, isTrue]) => claim.test(part) && !isTrue(known))) {
         return `"${part}" isn't so on the gate: the link is ${known.gate.link}, the reader a ${known.reader}`;
@@ -581,7 +577,7 @@ export function falseLine(lines: readonly string[], known: Known, values: Return
         if (!row[1](known, ...row[0].exec(part)!.slice(1))) {
           return `"${part}" isn't true`;
         }
-      } else if (values.full.has(part) && !values.signed.has(part) ? known.full !== "loaded" : !values.signed.has(part) && !FIXED.some((words) => words.test(part))) {
+      } else if (values.full.has(part) && !values.signed.has(part) ? known.full !== "loaded" : !values.signed.has(part) && !FIXED.some(([words]) => words.test(part))) {
         return `"${part}" has no row, or the full rules haven't loaded`;
       }
     }

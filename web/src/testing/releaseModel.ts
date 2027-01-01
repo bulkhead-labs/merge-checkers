@@ -7,6 +7,7 @@ import type { DenyBeginResponse, DenyView, ExplainHold, PRContent, PRDetail, Rel
 import { encodeBase64Url } from "../lib/base64url";
 import { PERSON_ID } from "./gate";
 import { CONTENT, DETAIL, EXPLAIN, RELEASE_REQUEST } from "./readFactRows";
+import { MAY, type ReaderName } from "./readers";
 
 export const BOB = "per_" + "b".repeat(32);
 export const CAROL = "per_" + "c".repeat(32);
@@ -88,7 +89,14 @@ export class GateModel {
   constructor(
     readonly signersNeeded: number,
     readonly deniesNeeded: number,
-  ) {}
+    /** Who is reading: the server's answer for them (releaseViewer, loadDenyStanding). */
+    readonly reader: ReaderName = "on release list",
+  ) {
+    // Their own deny still stands for the latest commit (loadDenyStanding, ErrDenyRepeated).
+    if (reader === "already denied") {
+      this.deny(PERSON_ID);
+    }
+  }
 
   /** engine.overrulesDenies, and enough people. A deny made later can undo it. */
   private counts(request: Request): boolean {
@@ -128,10 +136,16 @@ export class GateModel {
     return !this.moved && this.decided && this.missing.length === 0 && !this.passes();
   }
 
-  /** ExplainHold's `viewer`: absent unless a signature would be accepted. */
-  viewer(): "can_sign" | "already_signed" | undefined {
+  /** ExplainHold's `viewer`: absent unless a signature would be accepted, or names why not. */
+  viewer(): "can_sign" | "already_signed" | "not_on_release_list" | "worked_on_pr" | undefined {
     if (!this.releasable()) {
       return undefined;
+    }
+    if (this.reader === "not on release list") {
+      return "not_on_release_list";
+    }
+    if (this.reader === "worked on it") {
+      return "worked_on_pr";
     }
     return this.open()?.signers.includes(PERSON_ID) ? "already_signed" : "can_sign";
   }
@@ -162,8 +176,11 @@ export class GateModel {
     return this.requests.find((request) => request.id === id)!;
   }
 
-  /** ApproveReleaseRequest: null when it counts, else the code of the 409. */
-  sign(request: Request, person: string): "conflict" | "invalid_state" | null {
+  /** ApproveReleaseRequest: null when it counts, else the code of the 409, or 403 when the reader may not release. */
+  sign(request: Request, person: string): "conflict" | "invalid_state" | "forbidden" | null {
+    if (person === PERSON_ID && !MAY[this.reader].release) {
+      return "forbidden";
+    }
     if (request.signers.includes(person)) {
       return "conflict";
     }
@@ -183,8 +200,12 @@ export class GateModel {
     this.denies.push({ id, person, at: new Date().toISOString(), n });
   }
 
-  /** `loadDenyStanding` for the reader, who is on the release list and has a key that works. */
-  viewerDeny(): "can_deny" | "already_denied" {
+  /** `loadDenyStanding` for the reader, who has a key that works. */
+  viewerDeny(): "can_deny" | "already_denied" | "not_on_release_list" {
+    // The list is checked before keys and own denies.
+    if (this.reader === "not on release list") {
+      return "not_on_release_list";
+    }
     const over = this.moved ? [] : (this.released()?.lists ?? []);
     return this.denies.some((deny) => deny.person === PERSON_ID && !over.includes(deny.id)) ? "already_denied" : "can_deny";
   }
@@ -501,6 +522,16 @@ export class GateModel {
         "1 of 2 people released this",
         "You've signed. One more person on the release list has to.",
         `Open the request${deny || ""}`,
+      );
+    }
+    if (this.viewer() === "not_on_release_list") {
+      return lines("You can't release yet", "Ask an admin to add you on People.", "Open a request for someone else");
+    }
+    if (this.viewer() === "worked_on_pr") {
+      return lines(
+        "You can't release your own work",
+        "You worked on this pull request. Someone else on the release list has to release it.",
+        `Open a request for someone else${deny || ""}`,
       );
     }
     const both = this.signersNeeded === 2;

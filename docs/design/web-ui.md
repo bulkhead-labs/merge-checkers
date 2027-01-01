@@ -796,10 +796,13 @@ claim too.
   so it finds only what they look for. It also fails when the answer to a deny was lost and
   the box doesn't say so. At the end it refreshes the page, and fails when the
   gate would take the reader's signature or deny and the page doesn't offer it. It doesn't notice a
-  sentence that is missing, its gate never goes back to a decision once it has made a
-  newer one, and its reader is always on the release list with a key that works, so the other hints about
-  who can sign or deny don't come up. `web/src/lib/decisionbox.test.ts` and
-  `web/src/s436_deny.test.tsx` have those.
+  sentence that is missing, and its gate never goes back to a decision once it has made a
+  newer one. Its reader is on the release list, off it, one who worked on it, or one whose
+  deny already stands (the seeds pick among them), and the walks also check the words that
+  claim the reader may release or deny. The other hints about who can sign or deny
+  (`key_waiting`, `key_type_refused`, `authors_unknown` and the other `viewer_deny`
+  states) don't come up; `web/src/lib/decisionbox.test.ts` and `web/src/s436_deny.test.tsx`
+  have those.
 
 **Diff** (`DiffView`, `pr-diff`)
 
@@ -1070,8 +1073,8 @@ returns)
   gate still has to catch up.
 - `web/src/s367_random_steps.test.tsx` takes the page through random steps, with lost,
   late and old answers, other admins and a reader who approves, rejects, makes the invite link, cancels
-  or fails. The reader is an admin that the rules list, an Admin that they don't, or a Member,
-  and sometimes the person the key is for. The change may have been applied before the page
+  or fails. The reader is an admin that the rules list, an Admin that they don't, or a Member
+  (the kinds in `web/src/testing/readers.ts`), and sometimes the person the key is for. The change may have been applied before the page
   opens, with its link not made, made or used. It fails when a sentence on the page or in the
   key confirmation is false for what the page has been told or for the link, or has no row in `web/src/testing/changeModel.ts`.
 
