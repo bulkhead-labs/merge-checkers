@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import { TEST_IDS } from "./testids";
 import { byTestId, descendants, miniDocument, type MiniElement } from "./testing/miniDom";
 import { PERSON_ID } from "./testing/gate";
+import { readerProblem, READER_LABEL, type ReaderName } from "./testing/readers";
 import { placesOf, SENTENCES, type Context, type Sentence } from "./testing/releaseLines";
 import type { HintFact, RequestFact } from "./testing/releaseModel";
 import { runWalk, SEEDS, type Coverage, type ReleaseWalk, type WalkOptions } from "./testing/releaseWalk";
@@ -57,8 +58,20 @@ const SIGNED_THEN_UNKNOWN = [
 ];
 
 describe("random steps on the pull request page and the key confirmation", () => {
+  const seedReader = (seed: number): ReaderName => {
+    switch (seed % 8) {
+      case 0:
+        return "not on release list";
+      case 1:
+        return "worked on it";
+      case 2:
+        return "already denied";
+      default:
+        return "on release list";
+    }
+  };
   it.each(withExtraSeeds(SEEDS))("S-419-5 says nothing that its row calls false: seed %i", async (seed) => {
-    const { problem } = await runWalk(seed, coverage);
+    const { problem } = await runWalk(seed, coverage, { reader: seedReader(seed) });
     if (problem) {
       throw new Error(problem);
     }
@@ -120,6 +133,130 @@ describe("random steps on the pull request page and the key confirmation", () =>
         (walk) => void byTestId(walk.confirmation!, TEST_IDS.keyConfirmationSigns)!.appendChild(paragraph()),
       );
       expect(problem).toBeNull();
+    });
+  });
+
+  describe("S-472-1 the walks check what the page says the reader may do", () => {
+    const CLAIM = "You can release it.";
+    const paragraph = (): MiniElement => {
+      const line = miniDocument.createElement("p");
+      line.textContent = CLAIM;
+      return line;
+    };
+    const checked = async (reader: ReaderName): Promise<string | null> => {
+      let found: string | null = null;
+      const inspect = (walk: ReleaseWalk) => {
+        expect(walk.check()).toBeNull();
+        walk.panel!.appendChild(paragraph());
+        found = walk.check();
+      };
+      expect((await runWalk(1, nowhere(), { reader, script: LOADED, inspect })).problem).toBeNull();
+      return found;
+    };
+
+    it("fails for a reader who isn't on the release list, naming the sentence and the kind of reader", async () => {
+      const problem = await checked("not on release list");
+      expect(problem).toContain(readerProblem(CLAIM, "not on release list", "pullRequest"));
+      expect(problem).toContain(READER_LABEL["not on release list"]);
+    });
+
+    it("is only an unknown line for a reader on the release list", async () => {
+      expect(readerProblem(CLAIM, "on release list", "pullRequest")).toBeNull();
+      expect(await checked("on release list")).toContain(
+        `Unknown line in the decision box: "${CLAIM}". Add it to web/src/testing/releaseLines.ts, with what makes it false.`,
+      );
+    });
+
+    const CANT_RELEASE = "You can't release yet\nAsk an admin to add you on People.\nOpen a request for someone else";
+    const OFF: WalkOptions = { reader: "not on release list" };
+    it.each<[string, WalkOptions & { script: string[] }]>([
+      ["one person has to release it", { ...OFF, signersNeeded: 1, script: LOADED }],
+      ["two people have to release it", { ...OFF, signersNeeded: 2, script: LOADED }],
+      ["it is denied", { ...OFF, script: ["someone denies it, no event", ...LOADED] }],
+    ])("off the release list, when %s, the box says the reader can't release yet", async (_, options) => {
+      let panel = "";
+      const inspect = (walk: ReleaseWalk) => void (panel = JSON.parse(walk.screens.at(-1)!).panel ?? "");
+      expect((await runWalk(1, coverage, { deniesNeeded: 1, ...options, inspect })).problem).toBeNull();
+      expect(panel).toContain(CANT_RELEASE);
+    });
+
+    const REFUSAL = "Nothing was released. You're not allowed to release this.";
+    const STARTED = [
+      "getPR 1: now",
+      "explainHold 1: 500",
+      "getPRContent 1: now",
+      "start",
+      "start: answered",
+      "sign",
+      "touch the key",
+      "signature: answered",
+    ];
+    const REASON = "You're not on the list of people who can release.";
+    it.each<[string, Context["place"], string, string[]]>([
+      ["with the reason read", "dialog", `${REFUSAL} ${REASON}`, [...STARTED, "explainHold, for the reason: now"]],
+      ["when the reason read fails", "dialog", REFUSAL, [...STARTED, "explainHold, for the reason: 500"]],
+      ["after closing", "panel", `${REFUSAL} ${REASON}`, [...STARTED, "explainHold, for the reason: now", "close"]],
+    ])("off the release list, a signature the gate refuses says so (%s)", async (_, place, said, script) => {
+      const { problem, walk } = await runWalk(1, coverage, { ...OFF, signersNeeded: 2, deniesNeeded: 1, script });
+      expect(problem).toBeNull();
+      expect(JSON.parse(walk.screens.at(-1)!)[place]).toContain(said);
+    });
+
+    const OWN_WORK = "You can't release your own work";
+    const WORKED_ON = "You worked on this pull request. Someone else on the release list has to release it.";
+    const WORKED: WalkOptions = { reader: "worked on it" };
+    it("a reader who worked on it can't release it and can deny it", async () => {
+      let panel = "";
+      const inspect = (walk: ReleaseWalk) => void (panel = JSON.parse(walk.screens.at(-1)!).panel ?? "");
+      expect((await runWalk(1, coverage, { ...WORKED, signersNeeded: 1, deniesNeeded: 1, script: LOADED, inspect })).problem).toBeNull();
+      expect(panel).toContain(`${OWN_WORK}\n${WORKED_ON}\nOpen a request for someone elseDeny`);
+      expect(readerProblem("Deny", "worked on it", "pullRequest")).toBeNull();
+      expect(readerProblem("You can still deny it.", "worked on it", "pullRequest")).toBeNull();
+    });
+    it("a reader who worked on it, once they have denied it, can't deny it again", async () => {
+      let panel = "";
+      const inspect = (walk: ReleaseWalk) => void (panel = JSON.parse(walk.screens.at(-1)!).panel ?? "");
+      const script = ["the reader denies it in another browser, no event", ...LOADED];
+      expect((await runWalk(1, coverage, { ...WORKED, deniesNeeded: 1, script, inspect })).problem).toBeNull();
+      expect(panel).toContain(`${OWN_WORK}\n${WORKED_ON}\nOpen a request for someone else`);
+      expect(panel).not.toContain("Deny");
+    });
+    it.each<[Context["place"], string[]]>([
+      ["dialog", [...STARTED, "explainHold, for the reason: now"]],
+      ["panel", [...STARTED, "explainHold, for the reason: now", "close"]],
+    ])("a reader who worked on it and signs a release is refused with the reason (%s)", async (place, script) => {
+      const reason = "You worked on this pull request, so someone else has to release it.";
+      const { problem, walk } = await runWalk(1, coverage, { ...WORKED, signersNeeded: 2, deniesNeeded: 1, script });
+      expect(problem).toBeNull();
+      expect(JSON.parse(walk.screens.at(-1)!)[place]).toContain(`${REFUSAL} ${reason}`);
+    });
+
+    const ALREADY: WalkOptions = { reader: "already denied" };
+    it.each<[string, WalkOptions, string]>([
+      ["it needs one release", { ...ALREADY, signersNeeded: 1, deniesNeeded: 1 }, "You can overrule the deny and release it.\nOverrule and release"],
+      ["it needs two releases", { ...ALREADY, signersNeeded: 2, deniesNeeded: 2 }, "Your decision\n2 people need to release it. You can be one of them.\nRelease"],
+    ])("a reader whose deny already stands can release it and can't deny it (%s)", async (_, options, said) => {
+      let panel = "";
+      const inspect = (walk: ReleaseWalk) => void (panel = JSON.parse(walk.screens.at(-1)!).panel ?? "");
+      expect((await runWalk(1, coverage, { ...options, script: LOADED, inspect })).problem).toBeNull();
+      expect(panel).toContain(said);
+      expect(panel).not.toContain("Deny");
+      expect(readerProblem("You can still deny it.", "already denied", "pullRequest")).toContain("already denied");
+    });
+    it("a reader whose deny has been overruled can deny again", async () => {
+      let panel = "";
+      const inspect = (walk: ReleaseWalk) => void (panel = JSON.parse(walk.screens.at(-1)!).panel ?? "");
+      const script = [
+        ...LOADED,
+        "someone else signs, no event",
+        "the gate records the result",
+        "getPR 2: now",
+        "explainHold 2: now",
+      ];
+      expect((await runWalk(1, coverage, { ...ALREADY, signersNeeded: 1, deniesNeeded: 1, script, inspect })).problem).toBeNull();
+      expect(panel).toContain("Released");
+      expect(panel).toContain("You can still deny it.");
+      expect(panel).toContain("Deny");
     });
   });
 
@@ -1077,6 +1214,15 @@ describe("random steps on the pull request page and the key confirmation", () =>
     "explainHold 3: now",
     "getPR 3: now",
   ];
+  it("S-472-6 a later read of the dialog's own request as expired makes \"We can't tell whether this request can still be signed.\" false", async () => {
+    const { row, context } = await lastCheck(CANT_TELL, SIGNED_AND_RAN_OUT);
+    const { facts, dialog } = context;
+    const mine = dialog!.request;
+    const now = Math.max(...facts.map((fact) => fact.read));
+    const expired: RequestFact = { ...mine, status: "expired", asked: now, asOf: now, read: now + 1 };
+    expect(row.falseWhen!({ ...context, facts: [...facts, expired] }, {})).toContain("the request ran out");
+  });
+
   it("a signature on another request doesn't say what became of this one, but one on this request does", async () => {
     const text = "We couldn't load the latest state. Close this and use Refresh before you try again.";
     const row = SENTENCES.find((sentence) => sentence.text === text)!;

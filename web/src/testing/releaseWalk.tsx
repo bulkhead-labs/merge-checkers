@@ -22,6 +22,7 @@ import type { DenyBeginResponse, ExplainHold, PRContent, PRDetail, ReleaseReques
 import { TEST_IDS } from "../testids";
 import { FakeGate, PERSON_ID, type PendingRequest } from "./gate";
 import { ROWS_NOW } from "./readFactRows";
+import { MAY, readerProblem, type ReaderName } from "./readers";
 import { readLine, type Attempt, type Context, type DenyAttempt, type PageRead } from "./releaseLines";
 import {
   BOB,
@@ -100,6 +101,8 @@ export interface WalkOptions {
   script?: string[];
   signersNeeded?: number;
   deniesNeeded?: number;
+  /** Who is reading the pull request page. Defaults to a reader on the release list. */
+  reader?: ReaderName;
   /** Runs after the last step, while the page is still open. */
   inspect?: (walk: ReleaseWalk) => void;
 }
@@ -120,6 +123,7 @@ export class ReleaseWalk {
   readonly screens: string[] = [];
   readonly gate = new FakeGate();
   readonly truth: GateModel;
+  readonly reader: ReaderName;
   private readonly random: () => number;
   private readonly facts: Fact[] = [];
   private readonly refusals: Refusal[] = [];
@@ -163,9 +167,11 @@ export class ReleaseWalk {
     options: WalkOptions = {},
   ) {
     this.random = randomNumbers(seed);
+    this.reader = options.reader ?? "on release list";
     this.truth = new GateModel(
       options.signersNeeded ?? (this.random() < 0.4 ? 1 : 2),
       options.deniesNeeded ?? (this.random() < 0.8 ? 1 : 2),
+      this.reader,
     );
     this.scripted = options.script !== undefined;
   }
@@ -452,6 +458,11 @@ export class ReleaseWalk {
     const asked = this.sent.get(request)!;
     const value = refused ? null : structuredClone(this.truth.view(wanted));
     return async () => {
+      if (refused === "forbidden") {
+        this.fail(false);
+        await request.problem(403, "forbidden");
+        return;
+      }
       if (value) {
         this.facts.push(requestFact(value, this.when(asOf, asked), true));
         await request.json(value);
@@ -789,11 +800,11 @@ export class ReleaseWalk {
       const signers = truth.open()?.signers ?? [];
       const other = [BOB, CAROL].find((person) => !signers.includes(person))!;
       add("someone else signs", 0.6, sign(other), "release.recorded");
-      if (!signers.includes(PERSON_ID)) {
+      if (MAY[this.reader].release && !signers.includes(PERSON_ID)) {
         add("the reader signs in another tab", 0.4, sign(PERSON_ID), "release.recorded");
       }
     }
-    const lost = this.underway[0];
+    const lost = MAY[this.reader].release ? this.underway[0] : undefined;
     if (lost) {
       const arrive = () => void truth.sign(truth.request(this.underway.shift()!), PERSON_ID);
       add("the lost signature arrives after all", 0.6, arrive, "release.recorded");
@@ -997,6 +1008,7 @@ export class ReleaseWalk {
       return this.failure("the answer to the reader's deny was lost and nothing says what became of it, but the decision box doesn't say so");
     }
     const request = this.dialog && this.latestRequest(this.dialog.id);
+    const reader = this.readerNow();
     const context: Omit<Context, "place" | "whole"> = {
       facts: this.facts,
       refusals: this.refusals,
@@ -1017,6 +1029,7 @@ export class ReleaseWalk {
         denyStart: this.gate.waiting(`${PR}/deny/begin`, "POST").length > 0,
         denySignature: this.gate.waiting(`${PR}/deny/finish`, "POST").length > 0,
       },
+      reader,
     };
     for (const [place, where] of [
       ["banner", "state banner"],
@@ -1025,6 +1038,10 @@ export class ReleaseWalk {
       ["deny", "deny dialog"],
     ] as const) {
       for (const line of texts[place]?.split("\n") ?? []) {
+        const claim = readerProblem(line, reader, "pullRequest");
+        if (claim) {
+          return this.failure(`the ${where}: ${claim}.`);
+        }
         const { found, unknown } = readLine(line, place);
         if (unknown) {
           return this.failure(
@@ -1041,6 +1058,15 @@ export class ReleaseWalk {
       }
     }
     return null;
+  }
+
+  /**
+   * What the page has been told the reader may do. Once its getPR says that the reader
+   * can deny again (their own deny was overruled), they are no longer a reader whose deny
+   * already stands.
+   */
+  private readerNow(): ReaderName {
+    return this.reader === "already denied" && this.page?.pr.viewerDeny === "can_deny" ? "on release list" : this.reader;
   }
 
   private latestRequest(id: string) {

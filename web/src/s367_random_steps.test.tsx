@@ -32,6 +32,7 @@ import {
   valuesOf,
 } from "./testing/changeModel";
 import { withExtraSeeds } from "./testing/randomSteps";
+import { CHANGE_READERS } from "./testing/readers";
 import { randomNumbers } from "./testing/releaseWalk";
 import { TEST_IDS } from "./testids";
 
@@ -89,7 +90,7 @@ async function walk(seed: number): Promise<string[]> {
   const own = kind === "key.enroll" && chance(0.5) ? { person_id: PERSON_ID } : {};
   const first = kind === "person.add" && chance(0.7) ? { first_key: true } : {};
   const model = new ChangeModel(kind, chance(0.35) ? 1 : 2, chance(0.5), chance(0.4), among(Object.keys(RULE_CHANGES)), { ...own, ...first });
-  const reader = (["member", "listed admin", "unlisted admin"] as const)[seed % 3]!;
+  const reader = CHANGE_READERS[seed % 3]!;
   model.reader = reader;
   // The page is shown for good, so it can also be opened long after the change was applied.
   if ((kind === "key.enroll" || kind === "person.add") && chance(0.5)) {
