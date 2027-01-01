@@ -217,13 +217,27 @@ of daily work.
    as fact while the read behind it failed or hasn't answered; a new screen adds
    a row with its path, its good answers, the sentences that need each read and
    what may stay on the page without it.
-   They also take the state banner, the decision box and the key confirmation of the
-   pull request page through fixed sequences of random steps (`web/src/testing/releaseWalk.tsx`),
-   with answers that come late, old or not at all. `web/src/testing/releaseLines.ts`
-   has a row for each sentence with the newer answers that make it false. They fail
-   when one of the three says something that its row calls false, or shows a
-   sentence without a row; a new sentence adds one. The rows are written by hand, so
-   an answer that a row doesn't look at isn't noticed. Every random-step test
+   They also take the state banner, the decision box, the key confirmation and the deny
+   dialog of the pull request page through fixed sequences of random steps
+   (`web/src/testing/releaseWalk.tsx`), with answers that come late, old or not at all.
+   `web/src/testing/releaseLines.ts` has a row for each sentence with the newer answers
+   that make it false. They fail when one of them says something that its row calls false,
+   or shows a sentence without a row; a new sentence adds one. The rows are written by
+   hand, so an answer that a row doesn't look at isn't noticed. The walks take a reader on
+   the release list, off it, one who worked on it, or one whose deny already stands (the
+   seeds pick among them), and `web/src/testing/releaseWalk.tsx` fails any line that
+   claims the reader may release or deny when the reader may not. Words that no answer can
+   make false carry a reason beside them (`stands` in `releaseLines.ts`, the second item of `FIXED` in
+   `changeModel.ts`); `web/src/testing/rows.test.ts` fails in `web-check`, naming the
+   file and row, when a row has neither a `falseWhen` nor a `stands` reason of at least
+   10 non-space characters, when a `FIXED` entry has no reason of that length, or when a
+   row has both. `web/src/testing/readers.ts` holds the kinds of reader each walk covers,
+   what the server lets each do, and the words that claim the reader may approve, start,
+   release or deny. Every random-step test imports it and uses one of its exports, or
+   has one line comment `// readers: one kind — <reason>` (at least 20 non-space
+   characters) saying why its page has one kind of reader; an `internal/repotest` test
+   in `make check` fails naming any discovered random-step test without one, and fails
+   if `readers.ts` gains any import. Every random-step test
    (`web/src/**/*_random_steps.test.{ts,tsx}`, the files Vitest's include can
    run) builds its cases as `.each(withExtraSeeds(<fixed list>))("... seed %i", ...)`
    from `web/src/testing/randomSteps.ts`, so each case title ends with its seed;
@@ -246,7 +260,8 @@ of daily work.
    `web/src/testing/wholePage.ts` lists the words about the checks that an
    answer can make false. Other words there aren't checked.
    `web/src/s367_random_steps.test.tsx` does the same for the whole approval page of a
-   change, with its rows in `web/src/testing/changeModel.ts`.
+   change, with its rows in `web/src/testing/changeModel.ts` and its kinds of reader in
+   `web/src/testing/readers.ts`.
    `web/src/testing/ruleChanges.json` has a rules change for every field a policy can have;
    after adding a field, write it again with
    `go test ./internal/policydiff -run TestS_367_2 -update-web`.

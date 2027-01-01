@@ -12,6 +12,7 @@
  * ignores one that could, say why beside it.
  */
 import { PERSON_ID } from "./gate";
+import type { ReaderName } from "./readers";
 import {
   peopleIn,
   personOf,
@@ -87,6 +88,8 @@ export interface Context {
   };
   /** The line on screen that it is part of. */
   whole: string;
+  /** Who is reading the page. */
+  reader: ReaderName;
 }
 
 const PLACES = {
@@ -676,6 +679,31 @@ const SIGNS = "It comes from what is signed, which never changes while it is on 
 export const SENTENCES: Sentence[] = [
   // The banner and the box: what the page itself has read.
   { text: "Your decision", in: "panel", falseWhen: canRelease },
+  {
+    text: "You can't release yet",
+    in: "panel",
+    falseWhen: notOnReleaseList,
+  },
+  {
+    text: "Ask an admin to add you on People.",
+    in: "panel",
+    falseWhen: notOnReleaseList,
+  },
+  {
+    text: "You can't release your own work",
+    in: "panel",
+    falseWhen: workedOnIt,
+  },
+  {
+    text: "You worked on this pull request. Someone else on the release list has to release it.",
+    in: "panel",
+    falseWhen: workedOnIt,
+  },
+  {
+    text: "Open a request for someone else",
+    in: "panel",
+    falseWhen: openForSomeoneElse,
+  },
   { text: "One person needs to release it. You can.", in: "panel", falseWhen: (c) => canRelease(c) ?? needs(c, 1) },
   {
     text: "{count} people need to release it. You can be one of them.",
@@ -940,6 +968,17 @@ export const SENTENCES: Sentence[] = [
   { text: "The key prompt was cancelled or timed out. Try again when you're ready.", in: "dialogs", falseWhen: nothingHappened },
   { text: "Nothing was released. You're not allowed to release this.", in: "both", falseWhen: nothingHappened },
   {
+    text: "You're not on the list of people who can release.",
+    in: "both",
+    // The reason that the refusal appends, from the explainHold read for it.
+    falseWhen: (c) => refusedBecause(c, "not_on_release_list", "not on release list"),
+  },
+  {
+    text: "You worked on this pull request, so someone else has to release it.",
+    in: "both",
+    falseWhen: (c) => refusedBecause(c, "worked_on_pr", "worked on it"),
+  },
+  {
     text: "We couldn't confirm that your signature arrived.",
     in: "both",
     // The confirmation keeps it beside what the request says by now (S-364-T12).
@@ -1079,6 +1118,12 @@ export const SENTENCES: Sentence[] = [
     // again. Or the reader signed it, and an explainHold that overlaps that found no open request.
     falseWhen: (c) => {
       const mine = blocked(c);
+      const expired = known(c).find(
+        (fact) => fact.kind === "request" && fact.id === mine.id && fact !== mine && fact.status === "expired",
+      );
+      if (expired) {
+        return told(expired, "the request ran out");
+      }
       const signatures = known(c).filter((fact) => signs(fact) && requestOf(fact) === mine.id);
       const others = known(c).filter((fact) =>
         requestOf(fact) === null
@@ -1357,6 +1402,53 @@ function canRelease(c: Context): Reason {
       : unless(hintNow(c) && canSign(hintNow(c)!), NEVER) ??
         // Behind the confirmation the box is told when the attempt is over.
         unless(c.dialog || hintNow(c)!.read > c.doubt, "an attempt has failed since that was read"))
+  );
+}
+
+/**
+ * A box that says why the reader can't release it themselves, even when it is denied.
+ * Only current, decided, complete answers show that box, and the hint says which one.
+ */
+function pageViewerBox(c: Context, viewers: string[]): Reason {
+  const shown =
+    unread(c) ??
+    waitsForRelease(c) ??
+    unless(c.page.pr.current, MOVED) ??
+    unless(c.page.pr.decided && c.page.pr.complete, "the page hasn't a finished result") ??
+    unless(!c.page.pr.approved || denied(c) !== null, "the gate lets it merge");
+  const viewer = hintNow(c)?.viewer;
+  return shown ?? unless(viewer !== null && viewer !== undefined && viewers.includes(viewer), NEVER);
+}
+
+function notOnReleaseList(c: Context): Reason {
+  if (c.reader !== "not on release list") {
+    return "the reader is on the release list or isn't a pull request reader";
+  }
+  return pageViewerBox(c, ["not_on_release_list"]);
+}
+
+function workedOnIt(c: Context): Reason {
+  if (c.reader !== "worked on it") {
+    return "the reader isn't a pull request reader who worked on it";
+  }
+  return pageViewerBox(c, ["worked_on_pr"]);
+}
+
+function openForSomeoneElse(c: Context): Reason {
+  return pageViewerBox(c, ["not_on_release_list", "worked_on_pr"]);
+}
+
+/** The refusal line's reason: the page was told why the reader can't release it. */
+function refusedBecause(c: Context, viewer: string, reader: ReaderName): Reason {
+  const said = newest(known(c).filter((fact): fact is HintFact => fact.kind === "hint" && fact.viewer !== null));
+  return (
+    nothingHappened(c) ??
+    unless(c.reader === reader, "the reader is another kind") ??
+    (said?.viewer === viewer
+      ? null
+      : said
+        ? told(said, "the page says what the reader can do")
+        : NEVER)
   );
 }
 

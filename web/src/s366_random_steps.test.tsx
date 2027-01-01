@@ -23,6 +23,8 @@ import {
 import { prSummary } from "./testing/prSummary";
 import { withExtraSeeds } from "./testing/randomSteps";
 
+// readers: one kind — the list rows say nothing about what the reader may release or deny
+
 const HASH_A = "a".repeat(64);
 const ALICE = PERSON_ID;
 const BOB = "per_" + "b".repeat(32);
@@ -1296,6 +1298,7 @@ describe("S-366 random steps", () => {
       ["this test", own],
       ["testing/prSummary.ts", readFileSync(new URL("./testing/prSummary.ts", import.meta.url), "utf8")],
       ["testing/randomSteps.ts", readFileSync(new URL("./testing/randomSteps.ts", import.meta.url), "utf8")],
+      ["testing/readers.ts", readFileSync(new URL("./testing/readers.ts", import.meta.url), "utf8")],
     ] as const) {
       for (const specifier of importedSpecifiers(source)) {
         for (const module of rowModules) {
