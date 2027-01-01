@@ -1488,7 +1488,7 @@ describe("S-364-4 closing never makes the panel say something older", () => {
     },
     released: {
       answers: { detail: RELEASED_PR, viewer: "" },
-      text: "Released\nSigned with a key.\nGitHub hasn't been updated yet.",
+      text: "Released\nSigned with a key.\nGitHub may not show it as passed.",
     },
     // A Refresh shows the new one at once; a live reread asks the reader first.
     "new decision": { answers: { detail: PUSHED, viewer: null }, text: NOT_CHECKED, live: CHANGED_BOX },

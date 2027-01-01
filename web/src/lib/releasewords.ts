@@ -1,4 +1,4 @@
-import type { PRDetail, ReleaseAction, ReleaseRequest } from "../api/client";
+import type { DenyAction, PRDetail, ReleaseAction, ReleaseRequest } from "../api/client";
 import type { SignedFieldRow } from "../components/SignedFields";
 import { checkContextFor } from "./checkname";
 import { decisionState } from "./decisionbox";
@@ -25,7 +25,8 @@ export function formatExpiresUnix(unixSeconds: number): string {
   return `${unixSeconds} (${date.toISOString().replace(".000Z", "Z")})`;
 }
 
-export function releaseActionRows(action: ReleaseAction): SignedFieldRow[] {
+/** The fields that a release and a deny both name. */
+function actionRows(action: ReleaseAction | DenyAction): SignedFieldRow[] {
   return [
     { label: "action", value: action.action },
     { label: "org", value: action.org },
@@ -42,8 +43,22 @@ export function releaseActionRows(action: ReleaseAction): SignedFieldRow[] {
     },
     { label: "decision", value: action.decision, mono: true },
     { label: "policy_hash", value: action.policy_hash, mono: true },
-    { label: "nonce", value: action.nonce, mono: true },
-    { label: "expires", value: formatExpiresUnix(action.expires), mono: true },
+  ];
+}
+
+const endRows = ({ nonce, expires }: ReleaseAction | DenyAction): SignedFieldRow[] => [
+  { label: "nonce", value: nonce, mono: true },
+  { label: "expires", value: formatExpiresUnix(expires), mono: true },
+];
+
+export function denyActionRows(action: DenyAction): SignedFieldRow[] {
+  return [...actionRows(action), { label: "reason", value: action.reason }, ...endRows(action)];
+}
+
+export function releaseActionRows(action: ReleaseAction): SignedFieldRow[] {
+  return [
+    ...actionRows(action),
+    ...endRows(action),
     // An ordinary release signs no such field.
     ...overruledIds(action).map((id) => ({ label: "overrules", value: id, mono: true })),
   ];

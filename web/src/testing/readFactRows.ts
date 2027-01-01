@@ -321,6 +321,12 @@ const DENIED_DETAIL: PRDetail = {
   denies: DENIED,
   decision: { ...HELD_DECISION, denies: DENIED },
 };
+/** Passed, and the reader can deny it. */
+const PASSED_DETAIL: PRDetail = {
+  ...DETAIL,
+  decision: { ...HELD_DECISION, status: "approved", passes: true },
+  viewer_deny: { state: "can_deny" },
+};
 /** What a release that overrules that deny asks a key for. */
 export const OVERRULING: ReleaseRequest = {
   ...RELEASE_REQUEST,
@@ -507,6 +513,29 @@ const OVERRULED = `${UNNAMED_BOB} denied it at 2026-12-27 09:30 UTC: “It logs 
 /** What the decision box says, and offers, once explainHold has answered. */
 const MAY_RELEASE = "One person needs to release it. You can.";
 const MAY_OVERRULE = "You can overrule the deny and release it.";
+
+/** Passed: everything that the page says about it, and that the reader can deny it, is getPR's. */
+const passedReads = (): Record<string, ReadFacts> => {
+  const reads = prReads([]);
+  const explain = reads["/prs/acme/app/7/explain"]!;
+  return {
+    ...reads,
+    "/prs/acme/app/7": {
+      answer: PASSED_DETAIL,
+      needs: [...PR_EMPTY, "The gate lets it merge.", "You can still deny it."],
+    },
+    "/prs/acme/app/7/explain": {
+      answer: { ...EXPLAIN, outcome: "approved", held: false, passes: true, requires_person: false, viewer: undefined, summary: "Passed." },
+      needs: [],
+      noNeeds: "on a pull request that passed, it adds nothing to getPR",
+      stands: [
+        ...explain.stands!.filter((line) => !["held", "Held", "You'll need your release key."].includes(line)),
+        ...["approved", "Passed", "The gate lets it merge.", "You can still deny it."],
+      ],
+      quiet: "web-ui.md: explainHold only adds who can release it",
+    },
+  };
+};
 
 /** The pull request page's reads; `dialog` is what stands on it from its own request. */
 const prReads = (dialog: string[], detail = DETAIL): Record<string, ReadFacts> => ({
@@ -856,6 +885,7 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
           ...CONFIRMED,
         ]),
       },
+      { name: "passed, and the reader can deny it", reads: passedReads() },
       { name: "denied", reads: prReads([], DENIED_DETAIL) },
       {
         name: "denied, release confirmation open",

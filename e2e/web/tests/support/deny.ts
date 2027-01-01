@@ -1,24 +1,30 @@
 import { expect } from "playwright/test";
 
-import { post, sign, type SignOptions } from "./keycalls";
 import type { M2Human } from "./ui";
 
-interface DenyBegin {
-  deny_id: string;
-  display: string;
-  options: SignOptions;
-}
-
 /**
- * Denies a pull request with the person's key through the two calls, from the page
- * that is open. Returns the deny's id. There is no button for it yet (#365).
+ * Denies the pull request on screen with the person's key, by its Deny button. Returns the
+ * deny's id once the page shows the deny.
  */
-export async function denyPR(human: M2Human, path: string, reason: string): Promise<string> {
-  const begun = (await post(human, `/v1${path}/deny/begin`, { reason })) as DenyBegin;
-  expect(begun.display).toContain(`reason: ${JSON.stringify(reason)}`);
-  const done = (await post(human, `/v1${path}/deny/finish`, {
-    assertion: await sign(human, begun.options),
-  })) as { deny_id: string };
-  expect(done.deny_id).toBe(begun.deny_id);
-  return done.deny_id;
+export async function denyPR({ page }: M2Human, path: string, reason: string): Promise<string> {
+  expect(new URL(page.url()).pathname).toBe(path);
+  await page.getByTestId("deny-start-button").click();
+  const first = page.getByTestId("deny-dialog");
+  // Until the title has the focus, the dialog can still take it from the field.
+  await expect(first.getByRole("heading", { level: 2 })).toBeFocused();
+  await page.getByTestId("deny-reason").fill(reason);
+  const [begun] = await Promise.all([
+    page.waitForResponse((response) => new URL(response.url()).pathname === `/v1${path}/deny/begin`),
+    page.getByTestId("deny-continue").click(),
+  ]);
+  const { deny_id: id, display } = (await begun.json()) as { deny_id: string; display: string };
+  expect(display).toContain(`reason: ${JSON.stringify(reason)}`);
+
+  const second = page.getByTestId("key-confirmation");
+  await expect(second.getByRole("heading", { level: 2 })).toBeFocused();
+  await expect(second).toContainText(`“${reason}”`);
+  await page.getByTestId("key-confirmation-confirm").click();
+  await expect(second).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.getByTestId("pr-denies")).toContainText(reason, { timeout: 15_000 });
+  return id;
 }

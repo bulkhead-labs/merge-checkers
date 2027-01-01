@@ -34,6 +34,8 @@ export interface KeyPrompt {
   digest: string;
   /** The one key that may answer, when the page named it. */
   credentialId?: string | undefined;
+  /** Every key that may answer, when the page named several. */
+  credentialIds?: readonly string[] | undefined;
   /** The page closed this prompt itself. */
   readonly aborted: boolean;
   /** A new key gets this credential id. */
@@ -187,13 +189,21 @@ export class FakeGate {
 
   private readonly webauthn = {
     signIn: () => Promise.resolve({ signed: "sign-in" } as unknown as WebAuthnAssertion),
-    freshAssertion: (options: { digest: string; credentialId?: string; signal?: AbortSignal }) =>
+    freshAssertion: (options: {
+      digest: string;
+      credentialId?: string;
+      credentialIds?: readonly string[];
+      signal?: AbortSignal;
+    }) =>
       this.prompt<WebAuthnAssertion>(
         options.digest,
         options.signal,
         () => ({ signed: options.digest }),
         // Assigned, because a copy would freeze `aborted`.
-        (prompt) => this.prompts.push(Object.assign(prompt, { credentialId: options.credentialId })),
+        (prompt) =>
+          this.prompts.push(
+            Object.assign(prompt, { credentialId: options.credentialId, credentialIds: options.credentialIds }),
+          ),
       ),
     createEnrollment: (options: WebAuthnCreationOptions, signal?: AbortSignal) =>
       this.prompt<WebAuthnAttestation>(

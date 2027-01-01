@@ -10,7 +10,7 @@ type IconKind = "check" | "key" | "clock" | "alert" | "dot";
 
 const GOOD_STATUSES = new Set(["approved", "applied", "released", "pass", "active", "ok", "success"]);
 const WARNING_STATUSES = new Set(["held", "pending", "open", "warning", "checking"]);
-const BAD_STATUSES = new Set(["denied", "deny", "rejected", "error", "failed", "revoked", "bad", "failure"]);
+const BAD_STATUSES = new Set(["denied", "deny", "deny_recorded", "rejected", "error", "failed", "revoked", "bad", "failure"]);
 
 export function statusTone(status: string): Tone {
   if (GOOD_STATUSES.has(status)) {

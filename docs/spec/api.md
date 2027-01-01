@@ -845,8 +845,9 @@ format. Neither says whether the PR has merged: the gate doesn't know.
 A deny **stands** while no counted release overrules it on the decision for the
 PR's latest commit, base and policy. A release on another base or under other
 rules doesn't count there, so an overruled deny can stand again after either
-changes. The `detail` of each refusal is a sentence for the person, in the past
-tense, so a page can keep showing it:
+changes. The `detail` of a refusal is a sentence for the person, in the past
+tense, so a page can keep showing it, except where the table says "the general
+one":
 
 | Answer | When | `detail` |
 | --- | --- | --- |
@@ -856,8 +857,8 @@ tense, so a page can keep showing it:
 | `404 not_found` | another org, or the gate has never seen the PR | the general one |
 | `409 invalid_state` | begin: the only accepted keys are still waiting | Every key you could deny with was still waiting before it could be used. My keys shows until when. |
 | `409 invalid_state` | the caller's own deny of this PR still stands | You had already denied this pull request, and that deny still stood for its latest commit. |
-| `409 invalid_state` | at least 64 of the caller's denies for this commit from other PRs still stand (other people's never count) | You had already signed at least 64 denies for this commit from other pull requests, and they still stood. |
-| `409 invalid_state` | begin: the PR's base branch isn't stored | The gate didn't know this pull request's base branch. If it is open, try again after the next push. |
+| `409 invalid_state` | at least 64 of the caller's denies for the PR's latest commit from other PRs still stand (other people's never count) | You had already signed at least 64 denies from other pull requests for this one's latest commit, and they still stood. |
+| `409 invalid_state` | begin: the PR's base branch isn't stored | The gate didn't know this pull request's base branch. If it is open, try again later. |
 | `409 invalid_state` | finish without a begun deny for this PR in this session: it ran out, was used, was replaced, or was lost in a restart | The gate had no open deny of this pull request from this sign-in. It may have run out, been used or replaced, or the gate may have restarted. Start again. |
 | `409 conflict` | finish: the rules changed since begin | The rules changed after you started. Read them, then start again. |
 | `500 chain_invalid` | the PR, the rules, a key or a deny on the commit can't be verified | the general one |
@@ -1361,13 +1362,16 @@ paths.
   also when the gate has no decision for it yet; the one in `decision` is for
   that decision's commit. A deny that can't be verified is `500 chain_invalid`,
   never "no deny".
-- `ViewerDeny = {state, key_usable_at?}`: what `beginDeny` would answer the
-  signed-in person now. `state` is the first that applies, in the order
+- `ViewerDeny = {state, key_usable_at?}`: whether the signed-in person could deny
+  the PR now, by the same checks as `beginDeny`. The two can still differ when the
+  gate's record of its sign-in address is missing or damaged, because only
+  `beginDeny` reads that. `state` is the first that applies, in the order
   `beginDeny` checks: `not_on_release_list`, `key_waiting`, `key_refused`,
   `already_denied`, `deny_limit`, `no_base_branch`, else `can_deny`.
   `key_usable_at` comes only with `key_waiting`: the earliest `usable_after` of
-  their keys that the policy accepts. It is null for a bearer token, for a PR
-  without a snapshot and without a policy. It is a hint: `beginDeny` and
+  their keys that aren't revoked and that the policy accepts. `viewer_deny` is
+  null for a bearer token, for a PR without a snapshot and without a policy. It is a
+  hint: `beginDeny` and
   `finishDeny` never read it. One of the person's own keys that can't be verified
   is `500 chain_invalid`.
 - `snapshot` and `input` come from the latest verified `pr.snapshot` and

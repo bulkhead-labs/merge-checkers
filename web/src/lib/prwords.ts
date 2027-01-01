@@ -6,7 +6,7 @@ import type {
 import type { Sentence } from "./decisionbox";
 import type { MatchedContent } from "./prcontent";
 import { classifyRow } from "./prlist";
-import { checksState, decisionDenyState, isDenied, showsReleased, type Known } from "./releasefacts";
+import { checksState, decisionDenyState, denyNotRead, isDenied, showsReleased, type Known } from "./releasefacts";
 import { textHasHiddenCharacters } from "./text";
 
 /** How many non-passing check phrases a list row shows before "and N more". */
@@ -467,6 +467,9 @@ export function historyBadgeStatus({
 
 export function prBadgeStatus(known: Known): string {
   const decision = known.detail?.decision;
+  if (known.detail && denyNotRead(known)) {
+    return "deny_recorded";
+  }
   if (isDenied(known)) {
     return "denied";
   }
@@ -497,6 +500,9 @@ export function prBadgeStatus(known: Known): string {
  */
 export function decisionStateWords(known: Known, decision: NonNullable<PRDetail["decision"]>): string {
   const checks = checksState(known);
+  if (denyNotRead(known)) {
+    return "a newer deny isn't loaded";
+  }
   if (checks === "checking") {
     return "Deciding";
   }

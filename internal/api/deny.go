@@ -22,10 +22,12 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
 
-// maxStandingDenies is how many denies one person may sign for one commit, from
-// all the PRs on it, before a release overrules them. It counts only that
-// person's own, so nobody can use up another person's. At the limit their denies
-// already count on the commit, so the refusal never takes their say away.
+// maxStandingDenies is how many of one person's denies may stand on one commit,
+// from all the PRs on it, before they can't sign another. More can stand later:
+// a release on another base or under other rules doesn't count, so denies it had
+// overruled stand again. It counts only that person's own, so nobody can use up
+// another person's. At the limit their denies already count on the commit, so the
+// refusal never takes their say away.
 const maxStandingDenies = 64
 
 // BeginDeny starts denying a PR: it builds the action for the PR's latest commit
@@ -202,7 +204,9 @@ type denyStanding struct {
 }
 
 // loadDenyStanding decides whether the caller may deny the PR at snap now, under
-// policy. BeginDeny and the viewer_deny hint both ask it, so they can't differ.
+// policy. BeginDeny and the viewer_deny hint both ask it, so they agree on these
+// checks. Only BeginDeny reads gate.rp_configured, so it can still fail when the
+// hint says that the caller can deny.
 // Each refusal is its own ErrDeny error. views is nil when the caller has none.
 func loadDenyStanding(ctx context.Context, tx pgx.Tx, p Principal, views *denyViews, snap facts.PRSnapshot, policy engine.Policy, policyHash string, now time.Time) (denyStanding, error) {
 	// The initiator rule doesn't apply to a deny, because it only stops a change.
@@ -229,8 +233,8 @@ func loadDenyStanding(ctx context.Context, tx pgx.Tx, p Principal, views *denyVi
 	return denyStanding{credentialIDs: ids, needed: needed}, nil
 }
 
-// viewerDeny is getPR's hint for the signed-in person: what BeginDeny would answer
-// now. It is nil for a bearer token and for a PR without a snapshot. Neither
+// viewerDeny is getPR's hint for the signed-in person: whether they could deny the PR
+// now, by loadDenyStanding. It is nil for a bearer token and for a PR without a snapshot. Neither
 // BeginDeny nor FinishDeny reads it. It loads the snapshot as BeginDeny does.
 func viewerDeny(ctx context.Context, tx pgx.Tx, p Principal, params GetPRParams, views *denyViews, policy engine.Policy, policyHash string, now time.Time) (*apigen.ViewerDeny, error) {
 	if p.Kind != KindSession {

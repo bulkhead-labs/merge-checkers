@@ -11,8 +11,8 @@ const (
 	// In the past tense, because the page shows them for as long as its dialog is
 	// open. Each says only what the refusal proves, for whoever gets it.
 	denyRepeatedMessage     = "You had already denied this pull request, and that deny still stood for its latest commit."
-	denyLimitMessage        = "You had already signed at least 64 denies for this commit from other pull requests, and they still stood."
-	denyNotReadyMessage     = "The gate didn't know this pull request's base branch. If it is open, try again after the next push."
+	denyLimitMessage        = "You had already signed at least 64 denies from other pull requests for this one's latest commit, and they still stood."
+	denyNotReadyMessage     = "The gate didn't know this pull request's base branch. If it is open, try again later."
 	denyRestartMessage      = "The gate had no open deny of this pull request from this sign-in. It may have run out, been used or replaced, or the gate may have restarted. Start again."
 	denyRulesChangedMessage = "The rules changed after you started. Read them, then start again."
 	denyKeyWaitingMessage   = "Every key you could deny with was still waiting before it could be used. My keys shows until when."

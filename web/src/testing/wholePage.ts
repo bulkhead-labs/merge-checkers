@@ -46,6 +46,7 @@ const BESIDE: Record<string, RegExp> = {
   behind: /Deciding|releasable|can't be released|No (check|verdict)s? |no verdict/i,
   finished: /Deciding|releasable|can't be released|No (check|verdict)s? |no verdict/i,
   can_sign: /Deciding|no verdict|newer result|; passes/i,
+  deny_recorded: /Decision state(?:complete|a check)|; passes|does not pass|releasable/i,
   released: /Deciding|no verdict|does not pass|denied by a person/i,
   approved: /Deciding|no verdict|does not pass|denied by a person|newer result/i,
 };

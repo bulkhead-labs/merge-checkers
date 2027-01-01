@@ -10,6 +10,8 @@ import { BOB, DECISION, DENY, DETAIL, EXPLAIN, RELEASE, RELEASE_REQUEST } from "
 import { decisionBox, decisionState, plain, stateBanners } from "./decisionbox";
 import { prBadgeStatus } from "./prwords";
 import {
+  canDeny,
+  denyNotRead,
   hasSignedPage,
   isDenied,
   isOver,
@@ -18,6 +20,7 @@ import {
   learn,
   nothingKnown,
   pageDenies,
+  readerDenied,
   requestFacts,
   startOver,
   type Answer,
@@ -577,7 +580,7 @@ describe("facts-pair: getPR and explainHold of one read disagree, each way round
   ])("about a deny that only %s knows", (_, detail, explain) => {
     const known = together(NOTHING, read(detail, explain));
     expect(prBadgeStatus(known)).toBe("denied");
-    expect(decisionBox(known).button?.label).toBe("Overrule and release");
+    expect(decisionBox(known).buttons[0]?.label).toBe("Overrule and release");
     expect(banner(known)).toBe("Denied by bob");
     expect(pageDenies(known).items).toHaveLength(1);
     expect(block(known)?.text).toContain("Someone denied this pull request");
@@ -655,4 +658,44 @@ it("facts-deny: a deny blocks a request that doesn't list it, whichever answer n
 
 it("one read on its own says the same without a reader", () => {
   expect(decisionState(knownFrom(page(), hint())).state).toBe("can_sign");
+});
+
+describe("own deny: what the page knows once the gate recorded the reader's deny", () => {
+  const MINE = { ...DENY, deny_id: "9".repeat(64), person_id: PERSON_ID, pr: 7 };
+  const PASSED = { status: "approved", passes: true } as const;
+  const recorded: Answer = { kind: "deny recorded", deny: { ...MINE, overruled: false } };
+  const open = after(NOTHING, read(page(NONE, PASSED)), recorded);
+
+  it("only a read that names it says what it did, whenever the read was asked for", () => {
+    for (const older of [read(page(NONE, PASSED)), read(RELEASED, RELEASED_HINT), alone(hint())]) {
+      expect(denyNotRead(together(open, older))).toBe(true);
+      expect(denyNotRead(after(open, older))).toBe(true);
+    }
+    expect(denyNotRead(after(open, read(page(view("stops", MINE)))))).toBe(false);
+    expect(denyNotRead(after(open, alone(hint({ denies: view("stops", MINE) }))))).toBe(false);
+  });
+
+  it("doesn't say that the pull request is denied: the gate didn't either", () => {
+    expect(isDenied(open)).toBe(false);
+  });
+
+  it("a request that doesn't list it gets no key, and one that does can be signed", () => {
+    const held = after(NOTHING, read(page(), hint({}, RELEASE)), about(request()));
+    expect(block(held)).toBeNull();
+    const denied = after(held, recorded);
+    expect(block(denied)).not.toBeNull();
+    // An explainHold from before the deny names the same request, and changes nothing.
+    expect(block(after(denied, alone(hint({}, RELEASE))))).not.toBeNull();
+  });
+
+  it("the reader can't deny it again until a release overrules theirs", () => {
+    const can = { viewer_deny: { state: "can_deny" as const } };
+    expect(canDeny(after(NOTHING, read({ ...page(), ...can })))).toBe(true);
+    expect(canDeny(after(NOTHING, read({ ...page(), ...can }), recorded))).toBe(false);
+    const overruled: DenyView = { state: "overruled", needed: 1, people: 1, items: [{ ...MINE, head_sha: DETAIL.decision!.head_sha, overruled: true }] };
+    const released = { ...page(overruled, { passes: true }), ...can };
+    expect(canDeny(after(NOTHING, read(released, { ...RELEASED_HINT, denies: overruled })))).toBe(true);
+    // On a newer version that release doesn't count, and the deny stands again.
+    expect(readerDenied(after(NOTHING, read({ ...released, current: false })))).toBe(true);
+  });
 });

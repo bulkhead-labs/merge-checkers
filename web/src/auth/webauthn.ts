@@ -136,6 +136,8 @@ export interface FreshAssertionOptions {
   rpId: string;
   /** The session credential id, when remembered; omitted = discoverable. */
   credentialId?: string;
+  /** Every key that may answer, when the gate named them. It replaces credentialId. */
+  credentialIds?: readonly string[];
   timeoutMs?: number;
   /** Closes the key prompt when aborted; the call then fails as cancelled. */
   signal?: AbortSignal;
@@ -144,9 +146,8 @@ export interface FreshAssertionOptions {
 export function buildFreshAssertionOptions(
   options: FreshAssertionOptions,
 ): PublicKeyCredentialRequestOptions {
-  const allowCredentials = options.credentialId
-    ? [{ type: "public-key" as const, id: bufferFromBase64Url(options.credentialId) }]
-    : undefined;
+  const ids = options.credentialIds ?? (options.credentialId ? [options.credentialId] : null);
+  const allowCredentials = ids?.map((id) => ({ type: "public-key" as const, id: bufferFromBase64Url(id) }));
   return {
     challenge: bufferFromBase64Url(options.digest),
     rpId: options.rpId,

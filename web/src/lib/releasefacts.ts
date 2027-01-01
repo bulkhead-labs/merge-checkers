@@ -32,6 +32,8 @@ export interface Known {
   readonly newerAt: number;
   readonly decisions: Readonly<Record<string, DecisionFacts>>;
   readonly requests: Readonly<Record<string, RequestFacts>>;
+  /** The reader's own denies that the gate recorded from this page. */
+  readonly ownDenies: readonly DenyItem[];
 }
 
 /** `head_sha` is missing until a DenyView names the deny: a request only lists it. */
@@ -121,6 +123,8 @@ export type Answer =
   /** A 409 to a signature, and one to a start. */
   | { kind: "signature refused"; request: ReleaseRequest }
   | { kind: "start refused"; decision: string }
+  /** The gate recorded the reader's deny. It doesn't say what that did to the pull request. */
+  | { kind: "deny recorded"; deny: DenyItem }
   /** An attempt failed, or a read did as the confirmation closed. */
   | { kind: "doubt" };
 
@@ -152,12 +156,13 @@ export function nothingKnown(personId: string): Known {
     newerAt: 0,
     decisions: {},
     requests: {},
+    ownDenies: [],
   };
 }
 
-/** What a good Refresh starts from: only what belongs to a request stays. */
-export function startOver({ personId, time, requests }: Known): Known {
-  return { ...nothingKnown(personId), time, requests };
+/** What a good Refresh starts from: only what belongs to a request, and the reader's own denies, stay. */
+export function startOver({ personId, time, requests, ownDenies }: Known): Known {
+  return { ...nothingKnown(personId), time, requests, ownDenies };
 }
 
 /** One read of the page on its own. */
@@ -196,6 +201,8 @@ export function learn(known: Known, answer: Answer, asked: number): Known {
       return changeRequest(next, answer.request, { refused: at });
     case "start refused":
       return changeDecision(next, answer.decision, (facts) => ({ ...facts, startRefused: at }));
+    case "deny recorded":
+      return { ...next, ownDenies: [...next.ownDenies, answer.deny] };
     case "doubt":
       return { ...next, doubt: at };
   }
@@ -632,6 +639,7 @@ function allDenies(known: Known): DenyItem[] {
     ...shown(known).denies,
     ...(known.detail?.denies.items ?? []),
     ...factsOf(known, known.newer).denies,
+    ...known.ownDenies,
   ]) {
     const seen = byId.get(item.deny_id);
     byId.set(item.deny_id, seen ? { ...seen, head_sha: seen.head_sha ?? item.head_sha } : item);
@@ -670,6 +678,43 @@ export function pageDenies(known: Known): KnownDenies {
     people: new Set(items.map((item) => item.person_id)).size,
     items: items.map((item) => ({ ...item, overruled: item.overruled && released !== null })),
   };
+}
+
+/** True when a DenyView for what is on screen names this deny, so the page can say what it did. */
+export function namesDeny(known: Known, id: string): boolean {
+  return allDenies(known).some((deny) => deny.deny_id === id && deny.head_sha !== undefined);
+}
+
+/**
+ * True while the gate has recorded a deny by the reader and no DenyView names it. An answer
+ * without it is an older one, whenever it was asked for: a deny never goes away. Until one
+ * names it, nothing on the page can say whether the pull request passes or is denied.
+ */
+export function denyNotRead(known: Known): boolean {
+  return known.ownDenies.some((deny) => !namesDeny(known, deny.deny_id));
+}
+
+/**
+ * The denies that no release overrules now. A release covers one commit and a deny covers them
+ * all, so on a newer version every deny stands again, also the ones that a release of the
+ * decision on screen overruled.
+ */
+export function standingDenies(known: Known): KnownDenies["items"] {
+  const newer = known.newer !== null || noReleaseNow(known) || !isCurrent(known);
+  return pageDenies(known).items.filter((deny) => newer || !deny.overruled);
+}
+
+/** True when the page knows a standing deny of this pull request by the reader. */
+export function readerDenied(known: Known): boolean {
+  return standingDenies(known).some((deny) => deny.person_id === known.personId && deny.pr === known.detail?.number);
+}
+
+/**
+ * Whether the reader can deny the pull request, as the last good getPR says. `viewer_deny` is
+ * a hint: the gate checks again.
+ */
+export function canDeny(known: Known): boolean {
+  return known.detail?.viewer_deny?.state === "can_deny" && !isDenied(known) && !readerDenied(known);
 }
 
 /** True when a deny undid the release and no answer has named that deny yet. */

@@ -190,7 +190,7 @@ export interface paths {
          *     begun deny belongs to this session and this PR and is used up by the
          *     first attempt, right or wrong. A valid one records one
          *     `credential.asserted` and one `deny.recorded` in one transaction, and
-         *     the GitHub check follows a moment later. It covers every commit the PR
+         *     the gate then updates the GitHub check if the deny changes it. It covers every commit the PR
          *     has had or gets, so a push since beginDeny doesn't matter. No open deny
          *     (ran out, used, another session or PR, or a server restart) is 409
          *     invalid_state: call beginDeny again. So is a deny that would now be a
@@ -1422,7 +1422,7 @@ export interface components {
             /**
              * Format: date-time
              * @description Present only with `key_waiting`: the earliest `usable_after` of the
-             *     person's keys that the policy accepts.
+             *     person's keys that aren't revoked and that the policy accepts.
              */
             key_usable_at?: string;
         };

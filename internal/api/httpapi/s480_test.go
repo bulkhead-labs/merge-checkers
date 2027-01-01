@@ -64,7 +64,7 @@ func TestS480_2_EachRefusalSaysWhich(t *testing.T) {
 		"The gate had no open deny of this pull request from this sign-in. It may have run out, been used or replaced, or the gate may have restarted. Start again.")
 	snapshot("")
 	refused("no base branch", "begin", begin, alice, http.StatusConflict, invalidState,
-		"The gate didn't know this pull request's base branch. If it is open, try again after the next push.")
+		"The gate didn't know this pull request's base branch. If it is open, try again later.")
 	snapshot("main")
 
 	setPolicy(func(r *engine.ReleaseRule) { r.AAGUIDs = []string{strings.Repeat("61", 16)} })
