@@ -36,6 +36,7 @@ import {
   type Told,
   valuesOf,
 } from "./testing/changeModel";
+import { KEY_WAITING, OWN_REMOVAL, RESTART } from "./testing/gateTexts";
 import { withExtraSeeds } from "./testing/randomSteps";
 import { CHANGE_READERS } from "./testing/readers";
 import { randomNumbers } from "./testing/releaseWalk";
@@ -59,10 +60,9 @@ const LINK = {
   person: { person_id: BOB, github_login: "the invited person" },
 };
 
-/** The gate's words (internal/api/httpapi/reject.go and sse.go). */
-const RESTART = "The gate had no open reject of this change from this sign-in. It may have run out, been used or replaced, or the gate may have restarted. Start again.";
-const OWN_REMOVAL = "This change removes your own key or your place on the admin list, so another admin has to reject it.";
+/** The gate's general words (internal/api/httpapi/sse.go and server.go). */
 const NOT_ALLOWED = "caller is not allowed to perform this operation";
+const WRONG_ORIGIN = "origin does not match";
 const CLOSED = "resource state does not allow this operation";
 
 /** A read of the change: what the gate had when it was asked, and which Refresh it belongs to. */
@@ -307,6 +307,16 @@ async function walk(seed: number): Promise<string[]> {
         attempt = status === 409 ? "was closed" : own ? "own removal" : "not let";
         return status === 409 ? starts.problem(409, "invalid_state", CLOSED) : starts.problem(403, "forbidden", own ? OWN_REMOVAL : NOT_ALLOWED);
       };
+      can["the reject: from a wrong address"] = async () => {
+        attempt = "not let";
+        await starts.problem(403, "forbidden", WRONG_ORIGIN);
+      };
+      if (model.rejecting() === 200) {
+        can["the reject: every key waits"] = async () => {
+          attempt = "key waiting";
+          await starts.problem(409, "invalid_state", KEY_WAITING);
+        };
+      }
       can["the reject: no usable answer"] = async () => {
         attempt = "no answer";
         await fail(starts);

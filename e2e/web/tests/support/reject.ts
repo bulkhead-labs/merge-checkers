@@ -28,6 +28,7 @@ export async function startReject({ page }: M2Human): Promise<RejectBegin> {
   expect(begun.status()).toBe(200);
   const dialog = page.getByTestId("key-confirmation");
   await expect(dialog.getByRole("heading", { level: 2 })).toBeFocused();
+  // S-379-5: said before the key is asked for anything.
   await expect(dialog).toContainText("Your key rejects this change. It doesn't approve it.");
   return (await begun.json()) as RejectBegin;
 }

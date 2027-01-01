@@ -74,7 +74,7 @@ var (
 	ErrRejectKeyWaiting = fmt.Errorf("%w: the person's key is still waiting", ErrInvalidState)
 	// ErrRejectOwnRemoval wraps ErrForbidden when the proposal revokes one of the
 	// person's own keys or takes them off the admin list.
-	ErrRejectOwnRemoval = fmt.Errorf("%w: another admin has to reject this change", ErrForbidden)
+	ErrRejectOwnRemoval = fmt.Errorf("%w: nobody can reject their own removal", ErrForbidden)
 	// ErrSyncedKeyNotAllowed and ErrKeyModelNotAllowed wrap ErrForbidden when
 	// the current policy refuses the kind of key being added.
 	ErrSyncedKeyNotAllowed = fmt.Errorf("%w: synced passkey is not allowed by the policy", ErrForbidden)

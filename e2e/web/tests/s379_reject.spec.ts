@@ -16,7 +16,7 @@ async function rulesHash(page: Page): Promise<string> {
   return ((await response.json()) as { policy_hash: string }).policy_hash;
 }
 
-// S-379-1: Safari's engine wants a click of its own for the key prompt, so it runs this too.
+// S-379-1 to S-379-5, one step or more each. Safari's engine wants a click of its own for the key prompt, so it runs this too.
 test("S-379-1 reject suggested changes from their page", async ({ browser }) => {
   const alice = await newHuman(browser);
   const bob = await newHuman(browser);
@@ -27,7 +27,7 @@ test("S-379-1 reject suggested changes from their page", async ({ browser }) => 
   try {
     await setUpGate(alice, "alice");
 
-    await test.step("a rule change that waits for approval", async () => {
+    await test.step("S-379-1 S-379-5 a rule change that waits for approval", async () => {
       const before = await rulesHash(page);
       const change = await createProposal({ type: "policy.change", allow_initiators: true });
       await open(page, change.approve_url);
@@ -38,7 +38,7 @@ test("S-379-1 reject suggested changes from their page", async ({ browser }) => 
       await expectScreenFits(page, { screen: "rules with a rejected change", loaded: page.getByTestId("policy-proposals-table") });
     });
 
-    await test.step("the removal of the reader's own key has no Reject, and says why", async () => {
+    await test.step("S-379-3 the removal of the reader's own key has no Reject, and says why", async () => {
       await open(page, "/keys");
       await page.getByTestId("keys-revoke-button").click();
       await page.getByTestId("revoke-key-confirm").click();
@@ -69,7 +69,7 @@ test("S-379-1 reject suggested changes from their page", async ({ browser }) => 
       await signChange(page);
     });
 
-    await test.step("bob rejects it while alice's dialog is open", async () => {
+    await test.step("S-379-4 bob rejects it while alice's dialog is open", async () => {
       const change = await createProposal({ type: "person.add", github_login: "carol", roles: ["member"] });
       await open(page, change.approve_url);
       await startReject(alice);
@@ -81,7 +81,7 @@ test("S-379-1 reject suggested changes from their page", async ({ browser }) => 
       await expect(reject).toHaveCount(0);
     });
 
-    await test.step("an approved change that still waits for its time", async () => {
+    await test.step("S-379-2 an approved change that still waits for its time", async () => {
       const before = await rulesHash(page);
       const change = await createProposal({ type: "policy.change", allow_initiators: true });
       await open(page, change.approve_url);

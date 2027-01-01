@@ -7,9 +7,9 @@ import (
 	"testing"
 )
 
-// TestS379_6_DocsSayAnAdminCanReject: the page of a suggested change has a Reject button, so
+// TestS379_DocsSayAnAdminCanReject: the page of a suggested change has a Reject button, so
 // no doc still says that a reject needs the API.
-func TestS379_6_DocsSayAnAdminCanReject(t *testing.T) {
+func TestS379_DocsSayAnAdminCanReject(t *testing.T) {
 	gone := []string{
 		"no button yet",
 		"there is no button for it yet",

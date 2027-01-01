@@ -233,8 +233,8 @@ of daily work.
    file and row, when a row has neither a `falseWhen` nor a `stands` reason of at least
    10 non-space characters, when a `FIXED` entry has no reason of that length, or when a
    row has both. `web/src/testing/readers.ts` holds the kinds of reader each walk covers,
-   what the server lets each do, and the words that claim the reader may approve, start,
-   release or deny. Every random-step test imports it and uses one of its exports, or
+   what the server lets each do, and the words that claim the reader may approve, reject,
+   start, release or deny. Every random-step test imports it and uses one of its exports, or
    has one line comment `// readers: one kind — <reason>` (at least 20 non-space
    characters) saying why its page has one kind of reader; an `internal/repotest` test
    in `make check` fails naming any discovered random-step test without one, and fails
@@ -262,7 +262,9 @@ of daily work.
    answer can make false. Other words there aren't checked.
    `web/src/s367_random_steps.test.tsx` does the same for the whole approval page of a
    change, with its rows in `web/src/testing/changeModel.ts` and its kinds of reader in
-   `web/src/testing/readers.ts`.
+   `web/src/testing/readers.ts`. It fails on any sentence that says somebody else can or has to reject the
+   change. It takes the gate's refusals of a reject from the Go source (`web/src/testing/gateTexts.ts`), so
+   new words there are checked too.
    `web/src/testing/ruleChanges.json` has a rules change for every field a policy can have;
    after adding a field, write it again with
    `go test ./internal/policydiff -run TestS_367_2 -update-web`.

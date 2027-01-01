@@ -8,8 +8,9 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 )
 
-// Three changes are rejected by the button on their page: one that waited for approval, one
-// while another admin was about to reject it, and one that was approved but not in effect.
+// Three changes are rejected by the button on their page: one that waited for approval
+// (S-379-1), one while another admin was about to reject it (S-379-4), and one that was
+// approved but not in effect (S-379-2). The spec's steps have the ids of all five scenarios.
 func TestS_379_1_RejectFromThePage(t *testing.T) {
 	fx := newBrowserM2Fixture(t)
 	runM2Playwright(t, fx, "s379_reject.spec.ts", "S-379-1")

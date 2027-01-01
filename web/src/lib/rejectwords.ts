@@ -53,6 +53,10 @@ const GENERAL = new Set([
   "resource state does not allow this operation",
   "resource conflict",
   "not found",
+  // The sign-in checks, which every call goes through (server.go).
+  "session does not allow this operation",
+  "cross-origin request refused",
+  "origin does not match",
 ]);
 
 /** A failed request. The gate's own refusals have a code; without one, the text isn't the gate's. */

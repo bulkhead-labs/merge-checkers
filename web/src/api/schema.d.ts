@@ -865,8 +865,8 @@ export interface paths {
          *     minutes, and each call replaces the one that was open in this session.
          *     Someone who isn't an admin of the base policy, or has no key it accepts,
          *     is 403. So is an admin whose own key the proposal revokes or whom it
-         *     takes off the admin list, whichever key they use: another admin has to
-         *     reject it. A proposal that is applied, superseded, rejected, expired or
+         *     takes off the admin list, whichever key they use: nobody can reject
+         *     that for themselves. A proposal that is applied, superseded, rejected, expired or
          *     based on an old policy is 409 invalid_state, and so is a person whose
          *     only accepted keys are still in their waiting time.
          */

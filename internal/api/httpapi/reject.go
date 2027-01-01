@@ -11,7 +11,7 @@ const (
 	// open. Each says only what the refusal proves, for whoever gets it.
 	rejectRestartMessage    = "The gate had no open reject of this change from this sign-in. It may have run out, been used or replaced, or the gate may have restarted. Start again."
 	rejectKeyWaitingMessage = "Every key you could reject with was still waiting before it could be used. My keys shows until when."
-	rejectOwnRemovalMessage = "This change removes your own key or your place on the admin list, so another admin has to reject it."
+	rejectOwnRemovalMessage = "This change removes your own key or your place on the admin list, and nobody can reject that for themselves."
 )
 
 // BeginRejectProposal serves POST /v1/proposals/{proposal_id}/reject/begin.

@@ -1222,7 +1222,7 @@ own key.
 | Answer | When |
 | --- | --- |
 | `403 forbidden` | not an admin of the base policy, no key it accepts, or a wrong key or signature |
-| `403 forbidden`, "another admin has to reject it" | the proposal revokes one of the caller's own keys or takes them off the admin list, whichever key they use |
+| `403 forbidden`, "nobody can reject that for themselves" | the proposal revokes one of the caller's own keys or takes them off the admin list, whichever key they use |
 | `404 not_found` | no such proposal in this org |
 | `409 invalid_state` | applied, superseded, rejected, expired, or based on an old policy |
 | `409 invalid_state`, "Every key you could reject with was still waiting" | the only accepted keys are still waiting |

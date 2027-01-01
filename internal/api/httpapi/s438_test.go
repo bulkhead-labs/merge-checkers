@@ -92,7 +92,8 @@ func TestS438_HTTPSessionAndOriginOnly(t *testing.T) {
 	refused("begin of an unknown change", "prp_"+strings.Repeat("0", 32), "begin", nil, alice, nil, http.StatusNotFound, apigen.ProblemCodeNotFound, "")
 	refused("begin with a waiting key", change.ProposalId, "begin", nil, bob, nil, http.StatusConflict, apigen.ProblemCodeInvalidState,
 		"Every key you could reject with was still waiting before it could be used. My keys shows until when.")
-	refused("begin of the own key's revocation", own.ProposalId, "begin", nil, alice, nil, http.StatusForbidden, apigen.ProblemCodeForbidden, "another admin has to reject it")
+	refused("begin of the own key's revocation", own.ProposalId, "begin", nil, alice, nil, http.StatusForbidden, apigen.ProblemCodeForbidden,
+		"This change removes your own key or your place on the admin list, and nobody can reject that for themselves.")
 	refused("finish in another session", change.ProposalId, "finish", finish, otherSession, nil, http.StatusConflict, apigen.ProblemCodeInvalidState,
 		"The gate had no open reject of this change from this sign-in. It may have run out, been used or replaced, or the gate may have restarted. Start again.")
 

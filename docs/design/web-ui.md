@@ -1722,7 +1722,9 @@ no answer or another 5xx.
 When a reject can't start, nothing was signed and the box says why: the gate's own sentence for a
 403 or 409 that has one, "The change was no longer open.", "The gate didn't let you reject this
 change. Only admins can, with a key that the rules accept.", or the same words as a deny for
-`chain_invalid` and for an answer that isn't the gate's.
+`chain_invalid` and for an answer that isn't the gate's. None of them says that another admin can or has
+to reject it: on a gate with one admin nobody can, and someone who became an admin after the change was
+suggested can't either.
 
 When a page can't load:
 

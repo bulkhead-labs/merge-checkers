@@ -5,7 +5,7 @@
  */
 import type { CredentialSummary, PolicyDocument, Proposal, ProposalPolicy, RejectBeginResponse } from "../api/client";
 import { PERSON_ID } from "./gate";
-import { readerProblem, type ReaderName } from "./readers";
+import { LOSING, MAY, readerProblem, type ReaderName } from "./readers";
 
 export const NOW = Date.UTC(2026, 11, 27);
 export const BOB = "per_" + "b".repeat(32);
@@ -245,10 +245,15 @@ export class ChangeModel {
     return true;
   }
 
+  /** Who the reader is once it counts what the change takes from them. */
+  get standing(): ReaderName {
+    return this.reader === "listed admin" && this.takes !== "nothing" ? LOSING[this.takes] : this.reader;
+  }
+
   /** What beginRejectProposal and finishRejectProposal check; 200 when the reader may reject it now. */
   rejecting(): 200 | 403 | 409 {
     if (!this.open && this.change.status !== "approved") return 409;
-    return this.reader !== "listed admin" || this.takes !== "nothing" ? 403 : 200;
+    return MAY[this.standing].reject ? 200 : 403;
   }
 
   reject(person: string): void {
@@ -304,7 +309,7 @@ const firstKey = ({ action }: Proposal) => action.action === "person.add" && act
 export interface Known {
   reader: ReaderName;
   /** What is so on the gate, though no answer says it: no sentence may be false because of it. */
-  gate: Pick<ChangeModel, "link" | "twoRounds" | "givesLink" | "takes">;
+  gate: Pick<ChangeModel, "link" | "twoRounds" | "givesLink" | "takes" | "standing">;
   /** How the reader's last try to make the link stands. */
   invite: "none" | "busy" | "shown" | "refused" | "409" | "failed";
   change: Proposal;
@@ -314,7 +319,7 @@ export interface Known {
   /** How the reader's last try ended. */
   attempt: "none" | "prompt" | "sent" | "cancelled" | "key error" | "refused" | "conflict" | "invalid_state" | "lost"
     // Only when rejecting.
-    | "starting" | "not let" | "own removal" | "was closed" | "no answer" | "wrong answer" | "too late" | "restarted";
+    | "starting" | "key waiting" | "not let" | "own removal" | "was closed" | "no answer" | "wrong answer" | "too late" | "restarted";
   /** What that try was for. */
   trying?: "approve" | "reject";
   /** How the newest read of the change ended; null while one is running. */
@@ -355,6 +360,21 @@ const hasButton = ({ gate }: Known) => gate.link === "not made";
 const lastKey = (known: Known) => pending(known) && known.keys.other === false;
 
 /**
+ * Words that somebody other than the reader can or has to reject it. "Only admins can" and
+ * "nobody can" aren't: they don't say that there is one who can.
+ */
+const OTHERS_REJECT = new RegExp(
+  [
+    String.raw`(?:(?<!\bonly )\badmins?|\b(?:another|others?|else|person|people|members?|(?:some|any|every)(?:one|body)|bob|carol))` +
+      String.raw`(?: (?:still|also|then|now))? (?:can|could|may|might|must|should|will|would|ha(?:s|ve) to|needs? to|(?:is|are) able to)(?: \w+){0,2} reject`,
+    String.raw`\b(?:another|an|any|other) admins? to reject`,
+    String.raw`\b(?:ask|tell|get)\b[^.]*\breject`,
+    String.raw`\b(?:can|could|may|must|should|ha(?:s|ve) to|needs? to) (?:still )?be rejected by\b`,
+  ].join("|"),
+  "i",
+);
+
+/**
  * What a sentence can claim in any words, and when that is so on the gate. These come before
  * the rows, because the page can't be told any of it.
  */
@@ -368,7 +388,8 @@ const CLAIMS: Array<[claim: RegExp, isTrue: (known: Known) => boolean]> = [
   [/\byour (?:last|only active|other) keys?\b|\bone of your keys\b|^This removes your own key\b/, ({ gate }) => gate.takes === "key"],
   [/\bleaves you off\b/, ({ gate }) => gate.takes === "place"],
   [/^bob rejected this change/, ({ change }) => change.rejection?.person_id === BOB],
-  [/\b(?:another|an|any|every|bob|carol)(?: other)? (?:admin )?can reject/i, () => false],
+  // Nobody else may be able to: there can be one admin, or none from when it was suggested.
+  [OTHERS_REJECT, () => false],
 ];
 
 /** Each sentence about the change's state, the keys, a try or a read, and when it is true. */
@@ -491,8 +512,9 @@ export const SENTENCES: Row[] = [
   [/^Reject with your key$/, (known) => rejecting(known) && live(known)],
   // The last try to reject it.
   [/^The gate didn't let you reject this change\. Only admins can, with a key that the rules accept\.$/, rejectEnded("not let")],
-  [/^This change removes your own key or your place on the admin list, so another admin has to reject it\.$/, (known) =>
+  [/^This change removes your own key or your place on the admin list, and nobody can reject that for themselves\.$/, (known) =>
     rejectEnded("own removal")(known) && known.gate.takes !== "nothing"],
+  [/^Every key you could reject with was still waiting before it could be used\. My keys shows until when\.$/, rejectEnded("key waiting")],
   [/^The change was no longer open\.(.*)$/, ({ attempt, read }, end) => attempt === "was closed" && endIsTrue(end!, read)],
   [/^The gate gave no usable answer, so nothing was signed\. Try again\.$/, rejectEnded("no answer")],
   [/^The gate's answer isn't for what you asked, so nothing was signed\.$/, rejectEnded("wrong answer")],
@@ -564,12 +586,12 @@ export function falseLine(lines: readonly string[], known: Known, values: Return
     const asked = /^Reject “(.+)”\?$/.exec(line);
     const stopped = asked ?? /^(You approved this|Approved, not in effect yet|Applied|This ran out|Out of date|Rejected)\. (.+)$/.exec(line);
     for (const part of stopped ? stopped.slice(1) : [line]) {
-      const reader = readerProblem(part, known.reader, "change");
+      const reader = readerProblem(part, known.gate.standing, "change");
       if (reader) {
         return reader;
       }
       if (CLAIMS.some(([claim, isTrue]) => claim.test(part) && !isTrue(known))) {
-        return `"${part}" isn't so on the gate: the link is ${known.gate.link}, the reader a ${known.reader}`;
+        return `"${part}" isn't so on the gate: the link is ${known.gate.link}, the reader a ${known.gate.standing}`;
       }
       const row = SENTENCES.find(([words]) => words.test(part));
       if (row) {

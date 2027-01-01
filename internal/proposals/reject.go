@@ -11,8 +11,8 @@ import (
 )
 
 // ErrOwnRemoval means a person tried to reject a change that revokes one of
-// their own keys or takes them off the admin list. Another admin has to do it:
-// otherwise a stolen key could keep blocking its own removal.
+// their own keys or takes them off the admin list. Nobody can reject
+// that for themselves: otherwise a stolen key could keep blocking its own removal.
 var ErrOwnRemoval = errors.New("proposals: change removes the rejecter's own key or admin place")
 
 // CheckRejecter reports whether personID may reject v, on top of CheckApprover
