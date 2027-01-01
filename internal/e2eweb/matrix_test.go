@@ -93,7 +93,8 @@ func TestS_358_2_BrowserMatrixSelectsListedTests(t *testing.T) {
 		{
 			browser: BrowserWebKit,
 			// WebKit runs the passkey-free screens, the main passkey path
-			// (S-201-9), adding a key (S-369-1) and denying (S-436-1) through Playwright's test
+			// (S-201-9), adding a key (S-369-1), denying (S-436-1) and
+			// rejecting a change (S-379-1) through Playwright's test
 			// passkeys over the HTTPS gate. The S-54-4 enrollment contract stays out because it
 			// checks the http://localhost origin itself.
 			files: []string{
@@ -104,6 +105,7 @@ func TestS_358_2_BrowserMatrixSelectsListedTests(t *testing.T) {
 				"s367_states.spec.ts",
 				"s369_add_key.spec.ts",
 				"s369_states.spec.ts",
+				"s379_reject.spec.ts",
 				"s436_deny.spec.ts",
 				"s52_1_harness.spec.ts",
 			},
@@ -117,6 +119,7 @@ func TestS_358_2_BrowserMatrixSelectsListedTests(t *testing.T) {
 				"TestS_367_2_ChangeStates",
 				"TestS_369_1_AddAnotherKey",
 				"TestS_369_2_AddKeyStates",
+				"TestS_379_1_RejectFromThePage",
 				"TestS_436_1_DenyFromThePage",
 				"TestS_52_1_PlaywrightHarnessRealStack",
 			},
