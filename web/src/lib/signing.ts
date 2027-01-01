@@ -26,6 +26,8 @@ export interface SigningFailureLine {
   message: string;
   /** Missing when the failure needed no reload, or when a later read failed. */
   reloaded?: ReloadResult;
+  /** It is about a reject of a change, and not about an approval. */
+  reject?: true;
 }
 
 /** True for the lines that say nothing was signed or released. */
@@ -47,16 +49,16 @@ export function failureAfterRead(
   if (!failure) {
     return null;
   }
-  const { kind, message, reloaded } = failure;
-  if (settled && claimsNothing(kind)) {
+  const { reloaded, ...line } = failure;
+  if (settled && claimsNothing(line.kind)) {
     return null;
   }
   if (!reloaded) {
     return failure;
   }
   if (found !== "failed") {
-    return { kind, message, reloaded: found };
+    return { ...line, reloaded: found };
   }
   // The state on screen may be old by now, so don't call it the latest.
-  return reloaded === "shown" ? { kind, message } : failure;
+  return reloaded === "shown" ? line : failure;
 }

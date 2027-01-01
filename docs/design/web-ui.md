@@ -991,19 +991,42 @@ returns)
   repeats the sentence, every warning and the state, and has the signed fields, text and
   digest one click away. Once the change can't be approved any more, it says why and
   the key button goes away.
+- Reject stands beside Approve while the change waits for approval or is approved and not in
+  effect yet, for everyone with the Admin role (`canBeRejected` in `lib/rejectwords.ts`). Nothing
+  that turns Approve off because the change can't be read turns Reject off: not being able to read a
+  change is no reason to let it stand.
+- Two changes can't be rejected by the person they are about, and the box says so instead of
+  showing the button: one that removes the reader's own key (from `listKeys`), and one that leaves
+  them off the admin list (from `getProposalPolicy`; an empty list counts every admin). Both are
+  fixed in the change, so the line stays. The button is off while that is being read. When the read
+  fails the button is on, and the gate decides.
+- Reject calls `beginRejectProposal` first and opens its key confirmation (`RejectConfirmation`,
+  `useRejectSigning`) only when the answer rejects this exact change, names at least one key, and its
+  challenge isn't the change's own digest, which would approve it. Otherwise the box says "The gate's
+  answer isn't for what you asked, so nothing was signed." The key button calls
+  `finishRejectProposal` with only the assertion. Any key that the gate named can sign.
+- That confirmation says "Your key rejects this change. It doesn't approve it.", that one admin's
+  reject is enough, that it changes no rules, people or keys, and that anyone can suggest the same
+  again. The signed fields, text and digest are the reject's own. An approval by somebody else doesn't
+  stop it. A change that is closed meanwhile does, and the dialog says how it stands.
+- A reject runs out five minutes after the gate's answer arrived, by elapsed time. The dialog then
+  closes and the box says so. After any answer to a signature it closes too, because the gate takes
+  each started reject once.
+- Approve and Reject share the page's refresh gate and its one line about the last try, so
+  only one of them can run at a time.
 - Warnings are on the page and in the key confirmation, never in a closed section:
   a loosening change, an added admin, code or keys sent to a new destination, hidden
   characters in the rules, and somebody's last key. None of them turns Approve off.
 - Approve is off:
   - while the text to approve is missing (for a rule change, the list of changes or the
-    two rules documents, with Retry beside it) or doesn't match the signed hashes;
+    two rules documents, with Retry in the same line) or doesn't match the signed hashes;
   - when the action has a field, a kind or a role that this page doesn't know. Then the page
     says "We can't put this change in plain words" and shows the whole signed action
     outside Technical details;
   - after a read that would sign something else, until the page is loaded again;
   - while a try is running, and after a lost answer until the next read that succeeds.
 - No answer says whether this reader may approve, and an Admin whom the rules leave out of
-  their admin list may not. So the page says "Only admins can approve", never that the
+  their admin list may not. So the page says "Only admins can approve or reject", never that the
   reader, or whoever started the change, may.
 - The page is shown for good, long after the change was applied too. So its sentences say
   what is in the change, not what will happen next or what somebody can do now. No answer it
@@ -1049,7 +1072,7 @@ returns)
   rereads it just after `expires_at` and `applies_at`, and every 30 seconds while the
   gate still has to catch up.
 - `web/src/s367_random_steps.test.tsx` takes the page through random steps, with lost,
-  late and old answers, other admins and a reader who signs, makes the invite link, cancels
+  late and old answers, other admins and a reader who approves, rejects, makes the invite link, cancels
   or fails. The reader is an admin that the rules list, an Admin that they don't, or a Member
   (the kinds in `web/src/testing/readers.ts`), and sometimes the person the key is for. The change may have been applied before the page
   opens, with its link not made, made or used. It fails when a sentence on the page or in the
@@ -1178,7 +1201,8 @@ returns)
 
 - **Rules:** `/policy` (menu link, all policy sections with prompts
   and base URLs as plain text, thresholds with effective ranges, defaults for
-  omitted governance/release fields, proposals list with an Effect column and cursor Load more
+  omitted governance/release fields, proposals list with an Effect column, who rejected a
+  rejected one and when ("by an admin" while no name has loaded), and cursor Load more
   linking to `/proposals/{id}`, loading/empty/error states, stable testids).
   Admins and approvers show by name: only a count while no names have loaded,
   and "Unknown person (per_aaaa…)" (the first 8 characters of the id and "…")
@@ -1533,8 +1557,8 @@ returns)
   required and active exclusions; fresh release/proposal assertions sign the
   server digest with user verification required, binding the session
   credential id remembered in non-secret `sessionStorage` when available and
-  falling back to discoverable; a deny instead allows each of the credential ids that the
-  gate named. Sign-in, the dedicated Create organization
+  falling back to discoverable; a deny and a reject instead allow each of the credential ids that
+  the gate named. Sign-in, the dedicated Create organization
   screen (code typed or from the stripped fragment, org confirmation, GitHub
   link, code and GitHub-done marker in `sessionStorage`, reload redeem-first
   fallback, error copies, key creation then sign-in on `/setup`; synced-key
@@ -1669,6 +1693,7 @@ What a failed signature says:
 | 403 on a release | "Nothing was released. You're not allowed to release this." and the viewer reason, when the PR's latest decision is the one being signed |
 | 409, replay or changed state | What the server said, then a reload |
 | 403 or 409 on a deny | What the server said, in the past tense, or "The gate refused your signature. Start again." when it gave no reason. Never that nothing was recorded |
+| 403 or 409 on a reject | What the gate said when it has a sentence for the case, "The change was no longer open." for its general 409, and else "The gate refused your signature. Start again." Never that nothing was recorded. It goes once the change shows the reader's own reject |
 | No answer, an unreadable one or 5xx after a deny's prompt | "We can't tell if that went through" on the page, until an answer names the deny or a Refresh works |
 | No answer, an unreadable one or 5xx after the prompt | "We couldn't confirm that your signature arrived.", then a reload; it never retries by itself |
 
@@ -1694,6 +1719,13 @@ again." for a 400, "The gate's event log failed its check, so it couldn't start 
 for `chain_invalid`, and "The gate gave no usable answer, so nothing was signed. Try again." for
 no answer or another 5xx.
 
+When a reject can't start, nothing was signed and the box says why: the gate's own sentence for a
+403 or 409 that has one, "The change was no longer open.", "The gate didn't let you reject this
+change. Only admins can, with a key that the rules accept.", or the same words as a deny for
+`chain_invalid` and for an answer that isn't the gate's. None of them says that another admin can or has
+to reject it: on a gate with one admin nobody can, and someone who became an admin after the change was
+suggested can't either.
+
 When a page can't load:
 
 - `chain_invalid`: "The gate's event log failed its check. Don't release
@@ -1713,7 +1745,6 @@ When a page can't load:
   revoke a key the gate can't do without (#198).
 - Grouped sections on Edit rules and the accessibility pass on the other screens (#325).
 - A count badge on the menu items (#374).
-- A button to reject a suggested change (#379).
 - Host doctor findings and jurisdiction facts on Status, and Status checks of branches other than the default one (#127).
 - Showing price, limits and capability of added or removed models in the policy diff (#254).
 - A link from the GitHub check to the gate (#266).

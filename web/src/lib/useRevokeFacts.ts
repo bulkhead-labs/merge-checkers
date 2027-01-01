@@ -75,6 +75,8 @@ export function useRevokeFacts(
     return () => {
       stopped = true;
       readRef.current = null;
+      // So that the next change, or a Refresh, doesn't begin with this answer.
+      setKeyContext({ kind: "idle" });
     };
   }, [client, active]);
 

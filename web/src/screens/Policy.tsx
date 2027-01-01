@@ -16,6 +16,8 @@ import { StatusBadge } from "../components/StatusBadge";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { TextBlock } from "../components/TextBlock";
 import { overviewErrorMessage } from "../lib/overview";
+import { lookup } from "../lib/activity";
+import { formatWhen } from "../lib/keystate";
 import { peopleLine } from "../lib/prwords";
 import { usePeopleNames } from "../lib/usePeopleNames";
 import {
@@ -460,8 +462,15 @@ function LoadedPolicy({ view, names }: { view: PolicyView; names: Record<string,
   );
 }
 
+/** Who rejected a change and when; the login only once the names have loaded. */
+function rejectedBy({ rejection }: ProposalSummary, names: Record<string, string> | null): string {
+  const who = (rejection && lookup(names, rejection.person_id)) ?? "an admin";
+  return `by ${who}${rejection ? `, ${formatWhen(rejection.signed_at)}` : ""}`;
+}
+
 function ProposalsSection({
   proposals,
+  names,
   nextCursor,
   loading,
   loadingMore,
@@ -469,6 +478,7 @@ function ProposalsSection({
   onLoadMore,
 }: {
   proposals: ProposalSummary[] | null;
+  names: Record<string, string> | null;
   nextCursor: string | null;
   loading: boolean;
   loadingMore: boolean;
@@ -483,8 +493,8 @@ function ProposalsSection({
     >
       <h3 id="policy-proposals-title">Proposals</h3>
       <p className="hint">
-        Settings and key-change proposals, newest first. Open one to read its exact signed action
-        and approve it with keys.
+        Changes to the rules, people and keys, newest first. Open one to read its exact signed
+        action and how it stands.
       </p>
       <ProblemBanner message={error} />
       {error ? <p className="hint">Choose Refresh to try again.</p> : null}
@@ -511,7 +521,7 @@ function ProposalsSection({
                   <th scope="col">Effect</th>
                   <th scope="col">Status</th>
                   <th scope="col">Created (UTC)</th>
-                  <th scope="col">Applies at (UTC)</th>
+                  <th scope="col">Not before (UTC)</th>
                 </tr>
               </thead>
               <tbody>
@@ -529,6 +539,11 @@ function ProposalsSection({
                     </td>
                     <td>
                       <StatusBadge status={proposal.status} />
+                      {proposal.status === "rejected" ? (
+                        <div className="hint" data-testid={TEST_IDS.policyProposalRejectedBy}>
+                          {rejectedBy(proposal, names)}
+                        </div>
+                      ) : null}
                     </td>
                     <td>{formatTimestamp(proposal.created_at)}</td>
                     <td>{formatTimestamp(proposal.applies_at)}</td>
@@ -617,6 +632,7 @@ export function PolicyScreen({
 
       <ProposalsSection
         proposals={proposals}
+        names={names}
         nextCursor={proposalsNextCursor}
         loading={proposalsLoading}
         loadingMore={proposalsLoadingMore}

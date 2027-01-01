@@ -8,7 +8,9 @@
  * - all of it fits one single answer about the change, never older than the one before, and
  *   not older than the newest read once that has succeeded;
  * - the box, the button and the dialog agree;
- * - the key is asked for this change only, and only while it still takes the approval.
+ * - the key is asked for this change only, and only while it still takes the approval;
+ * - a reject is offered until the change takes effect, to an Admin whose own key or place it
+ *   doesn't take, and its key prompt is never the approval's, nor the other way round (#379).
  */
 import { byTestId, buttonNamed, click, findAll, visibleText } from "./testing/miniDom";
 import { FakeGate, PERSON_ID, type PendingRequest, SESSION } from "./testing/gate";
@@ -20,6 +22,9 @@ import {
   ChangeModel,
   DIGEST,
   falseLine,
+  OFF_THE_LIST,
+  REJECT_CHALLENGE,
+  rejectOf,
   keyOf,
   type KeysTold,
   type Known,
@@ -31,6 +36,7 @@ import {
   type Told,
   valuesOf,
 } from "./testing/changeModel";
+import { KEY_WAITING, OWN_REMOVAL, RESTART } from "./testing/gateTexts";
 import { withExtraSeeds } from "./testing/randomSteps";
 import { CHANGE_READERS } from "./testing/readers";
 import { randomNumbers } from "./testing/releaseWalk";
@@ -54,6 +60,11 @@ const LINK = {
   person: { person_id: BOB, github_login: "the invited person" },
 };
 
+/** The gate's general words (internal/api/httpapi/sse.go and server.go). */
+const NOT_ALLOWED = "caller is not allowed to perform this operation";
+const WRONG_ORIGIN = "origin does not match";
+const CLOSED = "resource state does not allow this operation";
+
 /** A read of the change: what the gate had when it was asked, and which Refresh it belongs to. */
 interface Read {
   request: PendingRequest;
@@ -65,22 +76,35 @@ interface Read {
 
 /** How often a step is taken: what ends a change early, or says little, is rarer. */
 const WEIGHTS: Array<[step: RegExp, weight: number]> = [
+  [/^the reader rejects it/, 0.2],
+  [/^(?:five minutes pass|another tab starts a reject)$/, 0.6],
   [/^(?:open|sign|touch the key|the signature counts|it runs out)$/, 8],
   [/^(?:cancel the key|the key fails|time passes)$/, 2.5],
   [/another tab/, 1],
   [/superseded|rejects/, 0.3],
   [/restarts|refresh|gains or loses|lost|no event/, 0.6],
-  [/refused|used before/, 1.5],
+  [/refused|used before/, 4],
   [/^make the link$/, 4],
   [/makes the link|used for a key/, 0.1],
   [/: answered$/, 4],
 ];
-const weightOf = (name: string) => WEIGHTS.find(([words]) => words.test(name))?.[1] ?? 1;
+/** In half of the walks the reader is there to reject it, and more reads fail. */
+const TO_REJECT: typeof WEIGHTS = [
+  [/^(?:reject|the reject: answered)$/, 20],
+  [/^(?:sign|touch the key)$/, 20],
+  [/^the reject: (?:counts|refused)$/, 12],
+  [/^the (?:keys|full rules): fail$/, 5],
+  [/^(?:five minutes pass|another tab starts a reject)$/, 4],
+  [/^open$/, 1],
+];
 
 async function walk(seed: number): Promise<string[]> {
   vi.setSystemTime(NOW);
   const random = randomNumbers(seed);
   const chance = (part: number) => random() < part;
+  const toReject = seed % 2 === 0;
+  const weights = toReject ? [...TO_REJECT, ...WEIGHTS] : WEIGHTS;
+  const weightOf = (name: string) => weights.find(([words]) => words.test(name))?.[1] ?? 1;
   const pick = <T,>(items: Array<[string, T]>): [string, T] => {
     let left = random() * items.reduce((sum, [name]) => sum + weightOf(name), 0);
     return items.find(([name]) => (left -= weightOf(name)) < 0) ?? items.at(-1)!;
@@ -90,10 +114,16 @@ async function walk(seed: number): Promise<string[]> {
   const own = kind === "key.enroll" && chance(0.5) ? { person_id: PERSON_ID } : {};
   const first = kind === "person.add" && chance(0.7) ? { first_key: true } : {};
   const model = new ChangeModel(kind, chance(0.35) ? 1 : 2, chance(0.5), chance(0.4), among(Object.keys(RULE_CHANGES)), { ...own, ...first });
-  const reader = CHANGE_READERS[seed % 3]!;
+  const reader = toReject && seed % 8 !== 2 ? "listed admin" : CHANGE_READERS[seed % 3]!;
   model.reader = reader;
+  // It can take the reader's own key, or their place among the admins.
+  if (kind === "key.revoke" && chance(toReject ? 0.6 : 0.3)) model.takes = "key";
+  if (kind === "policy.change" && reader === "listed admin" && chance(0.3)) {
+    [model.takes, model.rules] = ["place", OFF_THE_LIST];
+    model.change = { ...model.change, policy_diff: OFF_THE_LIST.diff };
+  }
   // The page is shown for good, so it can also be opened long after the change was applied.
-  if ((kind === "key.enroll" || kind === "person.add") && chance(0.5)) {
+  if (!toReject && (kind === "key.enroll" || kind === "person.add") && chance(0.5)) {
     model.appliedBefore(among(["not made", "made", "used"] as const), chance(0.3));
   }
   const roles: Array<"admin" | "member"> = [reader === "member" ? "member" : "admin"];
@@ -101,6 +131,7 @@ async function walk(seed: number): Promise<string[]> {
   const governance = { admins: reader === "listed admin" ? [PERSON_ID, BOB, CAROL] : [BOB, CAROL], admin_quorum: 1 };
   const today = { ...TODAY, policy: { ...TODAY.policy, governance } };
   const values = valuesOf(model);
+  const owner = model.takes === "key" ? PERSON_ID : BOB;
   const gate = new FakeGate();
   gate.holdPeople = true;
   gate.ignoreAbort = chance(0.5);
@@ -123,6 +154,14 @@ async function walk(seed: number): Promise<string[]> {
   /** A signature was lost and no read has succeeded since. */
   let unsure = false;
   let invite = "none" as Known["invite"];
+  let trying = "approve" as NonNullable<Known["trying"]>;
+  /** What the last key prompt was asked for. */
+  let promptFor = "approve" as typeof trying;
+  /** When the gate answered the reject that it still has, or null. */
+  let begun: number | null = null;
+  /** When the page's own 5 minutes for it began. */
+  let since = 0;
+  let ownerKnown = false;
 
   const el = (id: string) => byTestId(gate.page, id);
   const press = (id: string) => gate.act(() => click(el(id)));
@@ -152,7 +191,7 @@ async function walk(seed: number): Promise<string[]> {
       if (next.path === "/people") {
         await next.json(people);
       } else {
-        const good = chance(0.8);
+        const good = chance(toReject ? 0.5 : 0.8);
         for (const [request, read] of keyReads) {
           if (read.load === load && gate.pending.includes(request)) read.rules = good;
         }
@@ -169,6 +208,7 @@ async function walk(seed: number): Promise<string[]> {
   };
   /** Null when the answer is for a page from before a Refresh. */
   const keysEnded = (request: PendingRequest, other: KeysTold["other"] | null) => {
+    if (typeof other === "boolean") ownerKnown = true;
     if (other !== null) keys = { other, rules: keyReads.get(request)!.rules };
     keyReads.delete(request);
   };
@@ -199,7 +239,7 @@ async function walk(seed: number): Promise<string[]> {
     const details = findAll(page, (one) => one.tagName === "DETAILS" && one.textContent.startsWith("Technical details"))
       .map((one) => visibleText(one, { closed: true }))
       .join("\n");
-    const known = (one: Told): Known => ({ reader, gate: model, invite, change: one.change, keys, full, now: Date.now(), attempt, read, details });
+    const known = (one: Told): Known => ({ reader, gate: model, invite, change: one.change, keys, full, now: Date.now(), attempt, trying, read, details });
     const floor = Math.max(shownAtLeast, read === "ok" ? last!.askedAt : 0);
     const problems = told
       .filter(({ version }) => version >= floor)
@@ -213,16 +253,28 @@ async function walk(seed: number): Promise<string[]> {
     const isOpen = change.status === "pending" && !change.approvals.some(({ person_id }) => person_id === PERSON_ID);
     const count = lines.filter((line) => /^(?:alice \(You\)|bob|carol), \d/.test(line)).length;
     const readable = model.kind !== "policy.change" || full === "loaded";
+    const live = change.status === "pending" || change.status === "approved";
+    const loading = model.kind === "policy.change" ? full === "loading" : model.kind === "key.revoke" && !ownerKnown && keys.other === "loading";
+    const own = model.takes === "key" ? ownerKnown : model.takes === "place" && full === "loaded";
+    const offered = live && reader !== "member" && !own;
+    const starting = attempt === "starting";
+    const rejecting = el(TEST_IDS.keyConfirmation)?.textContent.includes("rejects this change") === true;
     const rows: Array<[string, boolean]> = [
+      ["Reject is there, or missing, wrongly", (el(TEST_IDS.proposalRejectButton) !== null) === offered],
+      ["it doesn't say why there is no Reject", (el(TEST_IDS.proposalRejectBlocked) !== null) === (live && reader !== "member" && own)],
+      ["Reject works too early", !enabled(TEST_IDS.proposalRejectButton) || !(loading || unsure || locked || starting)],
+      ["Reject is off for no reason", !offered || loading || unsure || locked || starting || read === null || enabled(TEST_IDS.proposalRejectButton)],
+      ["two dialogs are open", findAll(gate.page, (one) => one.getAttribute("data-testid") === TEST_IDS.keyConfirmation).length <= 1],
+      ["the dialog is for something else", !el(TEST_IDS.keyConfirmation) || rejecting === (trying === "reject")],
       ["the state is not the one of the box", el(TEST_IDS.proposalState)!.getAttribute("data-state") === change.status],
       [`${count} approvals are listed`, count === change.approvals.length],
       ["the page's button is wrong", (el(TEST_IDS.proposalApproveButton) !== null) === isOpen],
       ["the page's button works without all of the change", !enabled(TEST_IDS.proposalApproveButton) || (readable && !unsure)],
-      ["the page's button is off for no reason", !isOpen || !readable || unsure || locked || read === null || enabled(TEST_IDS.proposalApproveButton)],
-      ["the dialog can sign a closed change", !el(TEST_IDS.keyConfirmationConfirm) || (isOpen && readable)],
+      ["the page's button is off for no reason", !isOpen || !readable || unsure || locked || starting || read === null || enabled(TEST_IDS.proposalApproveButton)],
+      ["the dialog can sign a closed change", !el(TEST_IDS.keyConfirmationConfirm) || (rejecting ? live : isOpen && readable)],
       ["the dialog can sign after a lost answer", !enabled(TEST_IDS.keyConfirmationConfirm) || !unsure],
       ["nothing says that the last read failed", read !== "failed" || el(TEST_IDS.staleNote) !== null || attempt !== "none"],
-      ["the key signs something else", !prompt || prompt.digest === DIGEST],
+      ["the key signs something else", !prompt || prompt.digest === (promptFor === "reject" ? REJECT_CHALLENGE : DIGEST)],
     ];
     return rows.find(([, good]) => !good)?.[0] ?? null;
   };
@@ -233,15 +285,54 @@ async function walk(seed: number): Promise<string[]> {
     const prompt = gate.prompts.at(-1);
     if (enabled(TEST_IDS.proposalApproveButton) && !el(TEST_IDS.keyConfirmation)) {
       can.open = async () => {
-        attempt = "none";
+        [attempt, trying] = ["none", "approve"];
         await press(TEST_IDS.proposalApproveButton);
+      };
+    }
+    if (enabled(TEST_IDS.proposalRejectButton) && !el(TEST_IDS.keyConfirmation)) {
+      can.reject = async () => {
+        [attempt, trying] = ["starting", "reject"];
+        await press(TEST_IDS.proposalRejectButton);
+      };
+    }
+    const starts = post(`${CHANGE}/reject/begin`);
+    if (starts) {
+      can["the reject: answered"] = async () => {
+        const status = model.rejecting();
+        if (status === 200) {
+          [attempt, begun, since] = ["none", Date.now(), Date.now()];
+          return starts.json(rejectOf(model.change));
+        }
+        const own = reader === "listed admin" && model.takes !== "nothing";
+        attempt = status === 409 ? "was closed" : own ? "own removal" : "not let";
+        return status === 409 ? starts.problem(409, "invalid_state", CLOSED) : starts.problem(403, "forbidden", own ? OWN_REMOVAL : NOT_ALLOWED);
+      };
+      can["the reject: from a wrong address"] = async () => {
+        attempt = "not let";
+        await starts.problem(403, "forbidden", WRONG_ORIGIN);
+      };
+      if (model.rejecting() === 200) {
+        can["the reject: every key waits"] = async () => {
+          attempt = "key waiting";
+          await starts.problem(409, "invalid_state", KEY_WAITING);
+        };
+      }
+      can["the reject: no usable answer"] = async () => {
+        attempt = "no answer";
+        await fail(starts);
+      };
+      can["the reject: an answer that approves"] = async () => {
+        attempt = "wrong answer";
+        const right = rejectOf(model.change);
+        await starts.json({ ...right, options: { ...right.options, challenge: DIGEST } });
       };
     }
     if (enabled(TEST_IDS.keyConfirmationConfirm)) {
       can.sign = async () => {
-        const asked = gate.prompts.length;
+        const before = gate.prompts.length;
+        promptFor = trying;
         await press(TEST_IDS.keyConfirmationConfirm);
-        if (gate.prompts.length !== asked + 1) throw new Error("the confirmation asked for no key");
+        if (gate.prompts.length !== before + 1) throw new Error("the confirmation asked for no key");
         attempt = "prompt";
       };
     }
@@ -273,6 +364,7 @@ async function walk(seed: number): Promise<string[]> {
         load += 1;
         [told, last, shownAtLeast, unsure] = [[], null, 0, false];
         [keys, full, attempt, invite] = [{ other: "loading", rules: true }, "loading", "none", "none"];
+        ownerKnown = false;
         await gate.act(() => click(refresh));
       };
     }
@@ -303,7 +395,7 @@ async function walk(seed: number): Promise<string[]> {
       const current = read.load === load;
       can["the keys: answered"] = async () => {
         keysEnded(request, current ? model.otherKey : null);
-        await request.json({ items: [keyOf("K1"), keyOf("K2", model.otherKey)] });
+        await request.json({ items: [keyOf("K1", true, owner), keyOf("K2", model.otherKey, owner)] });
       };
       can["the keys: fail"] = async () => {
         keysEnded(request, current ? "failed" : null);
@@ -374,6 +466,36 @@ async function walk(seed: number): Promise<string[]> {
         delete can["the signature was used before"];
       }
     }
+    const rejects = post(`${CHANGE}/reject/finish`);
+    if (rejects) {
+      if (JSON.stringify(rejects.body) !== JSON.stringify({ assertion: { signed: REJECT_CHALLENGE } })) {
+        throw new Error("something else was sent than the signature of this reject");
+      }
+      /** What FinishRejectProposal does: the change first, then the reject that was begun. */
+      const finish = (): Known["attempt"] => {
+        const has = begun !== null && Date.now() - begun < 300_000;
+        begun = null;
+        if (model.rejecting() === 409) return "was closed";
+        if (!has) return "restarted";
+        model.reject(PERSON_ID);
+        return "none";
+      };
+      can["the reject: counts"] = async () => {
+        attempt = finish();
+        if (attempt !== "none") return rejects.problem(409, "invalid_state", attempt === "was closed" ? CLOSED : RESTART);
+        told.push(model.told());
+        return rejects.json(model.change);
+      };
+      can["the reject: counts, answer lost"] = async () => {
+        finish();
+        [attempt, unsure] = ["lost", true];
+        await fail(rejects);
+      };
+      can["the reject: refused"] = async () => {
+        [attempt, begun] = ["refused", null];
+        await rejects.problem(403, "forbidden", NOT_ALLOWED);
+      };
+    }
     for (const [name, happen] of Object.entries(model.events())) {
       can[name] = async () => {
         happen();
@@ -381,10 +503,22 @@ async function walk(seed: number): Promise<string[]> {
       };
       can[`${name}, no event`] = async () => happen();
     }
-    can["time passes"] = () => gate.act(() => void vi.advanceTimersByTime(15_000));
+    if (begun !== null && el(TEST_IDS.keyConfirmation)) {
+      // The gate keeps one for each sign-in, and the last one counts.
+      can["another tab starts a reject"] = async () => void (begun = null);
+    }
+    const pass = async (ms: number) => {
+      const ready = trying === "reject" && /^(?:Reject with|Waiting for) your key/.test(el(TEST_IDS.keyConfirmationConfirm)?.textContent ?? "");
+      await gate.act(() => void vi.advanceTimersByTime(ms));
+      if (ready && Date.now() - since >= 300_000) attempt = "too late";
+    };
+    can["time passes"] = () => pass(15_000);
+    if (el(TEST_IDS.keyConfirmation) && trying === "reject") can["five minutes pass"] = () => pass(300_000);
     can["the gate restarts"] = async () => {
       for (const read of reads) ended(read, null);
       if (attempt === "sent") [attempt, unsure] = ["lost", true];
+      if (attempt === "starting") attempt = "no answer";
+      begun = null;
       if (invite === "busy") invite = "failed";
       for (const request of [...gate.pending]) {
         if (request.path === "/keys") keysEnded(request, keyReads.get(request)!.load === load ? "failed" : null);
@@ -420,7 +554,7 @@ async function walk(seed: number): Promise<string[]> {
     if (invite === "shown") await step("dismiss the link", options()["dismiss the link"]!);
     await step("an event", event);
     for (let count = 0; count < 20; count++) {
-      const [next] = Object.entries(options()).filter(([name]) => /^the (?!link).*: (?:answered|a late answer)$|^the signature counts$|^the signature is refused$/.test(name));
+      const [next] = Object.entries(options()).filter(([name]) => /^the (?!link).*: (?:answered|a late answer)$|^the reject: counts$|^the signature counts$|^the signature is refused$/.test(name));
       if (!next) break;
       await step(...next);
     }

@@ -128,7 +128,7 @@ Every release, approval and settings change is a WebAuthn signature over the exa
   backup flags set to exercise both policies. Chromium (and Brave, by
   executable path) covers the passkey flows through the CDP virtual
   authenticator; WebKit (Safari's engine) runs the main passkey path (S-201-9),
-  adding another key (S-369-1) and denying a pull request (S-436-1) through Playwright's own test passkeys over an HTTPS gate, which report a
+  adding another key (S-369-1), denying a pull request (S-436-1) and rejecting a suggested change (S-379-1) through Playwright's own test passkeys over an HTTPS gate, which report a
   hardware or device key with an all-zero AAGUID and no synced backup;
   Firefox, which has no CDP virtual authenticator and no test passkey, runs
   the passkey-free screens only. The harness pins

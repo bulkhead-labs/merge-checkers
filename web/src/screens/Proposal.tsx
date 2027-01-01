@@ -33,6 +33,7 @@ import { FieldList } from "../components/FieldList";
 import { Link } from "../components/Link";
 import { LIVE_UNHEALTHY_MESSAGE, LiveStatus } from "../components/LiveStatus";
 import { ProblemBanner } from "../components/ProblemBanner";
+import { RejectConfirmation } from "../components/RejectConfirmation";
 import { SignedFields } from "../components/SignedFields";
 import { StaleNote } from "../components/StaleNote";
 import { StarterSummary } from "../components/StarterSummary";
@@ -40,9 +41,16 @@ import { TechnicalDetails } from "../components/TechnicalDetails";
 import { TextBlock } from "../components/TextBlock";
 import { matchStarterChange } from "../policy/setup";
 import { changeState, signedBy } from "../lib/changestate";
-import { changeWords, knowsAction, proposalActionRows, type ChangeWords } from "../lib/changewords";
+import { changeWords, knowsAction, proposalActionRows, revokedKey, type ChangeWords } from "../lib/changewords";
 import { formatTimestamp, formatWhen } from "../lib/keystate";
 import { unlistedChanges } from "../lib/policyleaves";
+import {
+  canBeRejected,
+  leavesOffAdmins,
+  OWN_KEY_GOES,
+  OWN_PLACE_GOES,
+  rejectLineAfterRead,
+} from "../lib/rejectwords";
 import { failureAfterRead, sameSigning, type SigningFailureLine } from "../lib/signing";
 import { textHasHiddenCharacters } from "../lib/text";
 import {
@@ -52,6 +60,7 @@ import {
   type LiveFeedStatus,
 } from "../lib/useEvents";
 import { usePeopleNames } from "../lib/usePeopleNames";
+import { useRejectSigning, type RejectState } from "../lib/useRejectSigning";
 import type { SigningStage } from "../lib/useReleaseSigning";
 import { useRevokeFacts, type KeyContext } from "../lib/useRevokeFacts";
 import { screenTestId, TEST_IDS } from "../testids";
@@ -298,6 +307,35 @@ export function proposalApproveBlock(
       return "Loading the full change… Approve stays off until all of it has loaded.";
   }
 }
+
+/**
+ * Whether the change takes away this admin's own key or admin place, so that the gate would
+ * refuse their reject. "can't tell": a read failed, and then the gate decides. `keyOwner` is
+ * whose key a key.revoke removes, once that is known; an owner never changes.
+ */
+export type OwnRemoval = "key" | "place" | "none" | "checking" | "can't tell";
+
+export function ownRemoval(
+  { action }: Pick<Proposal, "action">,
+  policy: ProposalPolicy | null,
+  policyState: ProposalPolicyState,
+  keyContext: KeyContext,
+  keyOwner: string | null,
+  adminId: string,
+): OwnRemoval {
+  const unread = ({ kind }: ProposalPolicyState | KeyContext) =>
+    kind === "idle" || kind === "loading" ? "checking" : "can't tell";
+  switch (action.action) {
+    case "policy.change":
+      return policy ? (leavesOffAdmins(policy, adminId) ? "place" : "none") : unread(policyState);
+    case "key.revoke":
+      return keyOwner ? (keyOwner === adminId ? "key" : "none") : unread(keyContext);
+    default:
+      return "none";
+  }
+}
+
+const OWN_REMOVAL_WORDS: Partial<Record<OwnRemoval, string>> = { key: OWN_KEY_GOES, place: OWN_PLACE_GOES };
 
 export type ProposalView =
   | { kind: "loading" }
@@ -625,6 +663,8 @@ export interface ProposalScreenProps {
   failure?: SigningFailureLine | null;
   /** The key confirmation is open. */
   confirming?: boolean;
+  /** How far the reader is with rejecting it. */
+  reject?: RejectState;
   changed?: boolean;
   /** An answer was lost and the proposal hasn't been read since. */
   unconfirmed?: boolean;
@@ -638,6 +678,9 @@ export interface ProposalScreenProps {
   onApprove?: () => void;
   onConfirm?: () => void;
   onCloseConfirmation?: () => void;
+  onReject?: () => void;
+  onConfirmReject?: () => void;
+  onCloseReject?: () => void;
   onCreateInvite?: () => void;
   onDismissInvite?: () => void;
   onRetry?: () => void;
@@ -647,7 +690,10 @@ export interface ProposalScreenProps {
 
 export function ProposalScreen(props: ProposalScreenProps) {
   const { view, session, names = null, live = "connecting", reread = "ok", onRefresh } = props;
-  const locked = Boolean(props.stage) || proposalInviteBusy(props.inviteState ?? { kind: "idle" });
+  const locked =
+    Boolean(props.stage) ||
+    Boolean(props.reject?.stage) ||
+    proposalInviteBusy(props.inviteState ?? { kind: "idle" });
   const policy =
     view.kind === "loaded" &&
     props.policyState?.kind === "loaded" &&
@@ -739,6 +785,7 @@ function LoadedProposal({
   stage = null,
   failure = null,
   confirming = false,
+  reject = { stage: null, begun: null },
   changed = false,
   unconfirmed = false,
   inviteState = { kind: "idle" },
@@ -747,6 +794,9 @@ function LoadedProposal({
   onApprove,
   onConfirm,
   onCloseConfirmation,
+  onReject,
+  onConfirmReject,
+  onCloseReject,
   onCreateInvite,
   onDismissInvite,
   onRetry,
@@ -764,14 +814,25 @@ function LoadedProposal({
   const { action } = proposal;
   const { person } = session;
   const approveRef = useRef<HTMLButtonElement>(null);
+  const rejectRef = useRef<HTMLButtonElement>(null);
   const boxRef = useRef<HTMLElement>(null);
-  const state = changeState(proposal, person.person_id, names, now);
+  // The reader's own name needs no answer.
+  const state = changeState(proposal, person.person_id, { [person.person_id]: person.github_login, ...names }, now);
   const block = proposalApproveBlock(proposal, policyState);
   const starterChoices = policy
     ? matchStarterChange(policy.base, policy.proposed, person.person_id)
     : null;
   const diff = proposalPolicyDiffLoaded(proposal);
   const known = knowsAction(action);
+  // Kept after a failed read of the keys: an owner never changes.
+  const [keyOwner, setKeyOwner] = useState<string | null>(null);
+  const owner = revokedKey(action, keyContext)?.person.person_id ?? keyOwner;
+  if (owner !== keyOwner) {
+    setKeyOwner(owner);
+  }
+  const mayReject = state.rejectable && person.roles.includes("admin");
+  const removal = ownRemoval(proposal, policy, policyState, keyContext, owner, person.person_id);
+  const rejectBlock = mayReject ? (OWN_REMOVAL_WORDS[removal] ?? null) : null;
   const buttons: ChangeButton[] = [];
   if (state.open && onApprove) {
     buttons.push({
@@ -785,17 +846,28 @@ function LoadedProposal({
       testId: TEST_IDS.proposalApproveButton,
       buttonRef: approveRef,
       onClick: onApprove,
-      disabled: stage !== null || block !== null || changed || unconfirmed,
+      disabled: stage !== null || reject.stage !== null || block !== null || changed || unconfirmed,
     });
-    if (block && known) {
-      buttons.push({
-        label: "Retry",
-        variant: "secondary",
-        testId: TEST_IDS.proposalRetryButton,
-        onClick: onRetry,
-      });
-    }
   }
+  // Not being able to read or approve all of it is no reason to let it stand.
+  if (mayReject && !rejectBlock && onReject) {
+    buttons.push({
+      label:
+        reject.stage === null || reject.begun
+          ? "Reject"
+          : reject.stage === "starting"
+            ? "Starting…"
+            : reject.stage === "checking"
+              ? "Checking the latest state…"
+              : "Sending your signature…",
+      variant: "secondary",
+      testId: TEST_IDS.proposalRejectButton,
+      buttonRef: rejectRef,
+      onClick: onReject,
+      disabled: stage !== null || reject.stage !== null || removal === "checking" || changed || unconfirmed,
+    });
+  }
+  const failureText = failure ? withReloadResult(failure.message, failure.reloaded) : null;
   const signedText = (
     <>
       <TextBlock text={proposal.display} label="What a key signs" testId={TEST_IDS.proposalDisplay} />
@@ -821,10 +893,11 @@ function LoadedProposal({
           names={names}
           personId={person.person_id}
           block={block}
+          // Reading the rules again would hold up what the gate is asked about them.
+          onRetry={known && !locked ? onRetry : undefined}
+          rejectBlock={rejectBlock}
           changed={changed}
-          error={
-            failure && !confirming ? withReloadResult(failure.message, failure.reloaded) : null
-          }
+          error={confirming || reject.begun ? null : failureText}
           buttons={buttons}
           onSwitchKey={locked ? undefined : onSignOut}
           boxRef={boxRef}
@@ -919,6 +992,25 @@ function LoadedProposal({
           onClose={() => onCloseConfirmation?.()}
           returnFocus={() =>
             approveRef.current?.disabled === false ? approveRef.current : boxRef.current
+          }
+        />
+      ) : null}
+      {reject.begun ? (
+        <RejectConfirmation
+          proposal={proposal}
+          words={words}
+          state={state}
+          begun={reject.begun}
+          stage={reject.stage}
+          login={person.github_login}
+          changed={changed}
+          reread={reread}
+          live={live}
+          error={failureText}
+          onConfirm={() => onConfirmReject?.()}
+          onClose={() => onCloseReject?.()}
+          returnFocus={() =>
+            rejectRef.current?.disabled === false ? rejectRef.current : boxRef.current
           }
         />
       ) : null}
@@ -1184,15 +1276,19 @@ export function ProposalPage({
         next.status !== "pending" || (signedBy(next, personId) && !signedBy(before, personId));
       applyProposal(next);
       setUnconfirmed(false);
-      setFailure((line) => failureAfterRead(line, "shown", settled));
+      setFailure((line) =>
+        line?.reject ? rejectLineAfterRead(line, next, personId) : failureAfterRead(line, "shown", settled),
+      );
     },
     [applyProposal, personId],
   );
 
+  const resetRejectRef = useRef<() => void>(() => undefined);
   const load = useCallback(async () => {
     if (gate.isLocked()) {
       return;
     }
+    resetRejectRef.current();
     const seq = ++loadSeq.current;
     gate.invalidate();
     proposalRef.current = null;
@@ -1347,6 +1443,24 @@ export function ProposalPage({
     [client, proposalId, onUnauthorized, applyRead],
   );
 
+  const reject = useRejectSigning({
+    client,
+    webauthn,
+    personId,
+    gate,
+    shown: () => proposalRef.current,
+    latest: () => {
+      const current = proposalRef.current;
+      return current && canBeRejected(current.status) && !changed && !unconfirmed ? current : null;
+    },
+    take: (before, after) => (sameSigning(before, after) ? applyRead(before, after) : setChanged(true)),
+    reread: reloadAfterFailure,
+    say: setFailure,
+    onLost: () => setUnconfirmed(true),
+    onUnauthorized,
+  });
+  resetRejectRef.current = reject.reset;
+
   const onConfirm = async () => {
     const current = proposalRef.current;
     if (
@@ -1357,6 +1471,7 @@ export function ProposalPage({
       attemptRef.current ||
       changed ||
       unconfirmed ||
+      reject.stage !== null ||
       gate.isLocked() ||
       !changeState(current, personId, null, Date.now()).open ||
       proposalApproveBlock(current, policyState) !== null
@@ -1504,12 +1619,13 @@ export function ProposalPage({
     void gate.refresh();
   }, [dispatchInvite, gate]);
 
+  const busy = stage !== null || reject.stage !== null;
   const onRefresh = useCallback(async () => {
-    if (stage !== null || proposalInviteBusy(invite) || inviteInFlight.current) {
+    if (busy || proposalInviteBusy(invite) || inviteInFlight.current) {
       return;
     }
     await load();
-  }, [stage, invite, load]);
+  }, [busy, invite, load]);
 
   const onRetry = useCallback(async () => {
     if (view.kind !== "loaded") {
@@ -1527,11 +1643,11 @@ export function ProposalPage({
   }, [view, load, loadPolicy]);
 
   const onSignOutGuarded = useCallback(() => {
-    if (stage !== null || proposalInviteBusy(invite) || inviteInFlight.current) {
+    if (busy || proposalInviteBusy(invite) || inviteInFlight.current) {
       return;
     }
     onSignOut?.();
-  }, [stage, invite, onSignOut]);
+  }, [busy, invite, onSignOut]);
 
   return (
     <ProposalScreen
@@ -1541,6 +1657,7 @@ export function ProposalPage({
       stage={stage}
       failure={failure}
       confirming={confirming}
+      reject={reject}
       changed={changed}
       unconfirmed={unconfirmed}
       reread={reread}
@@ -1549,11 +1666,17 @@ export function ProposalPage({
       policyState={policyState}
       keyContext={keyContext}
       onApprove={() => {
+        if (reject.stage || reject.begun) {
+          return;
+        }
         setFailure(null);
         setConfirming(true);
       }}
       onConfirm={() => void onConfirm()}
       onCloseConfirmation={onCloseConfirmation}
+      onReject={() => void (confirming || stage ? undefined : reject.start())}
+      onConfirmReject={() => void reject.confirm()}
+      onCloseReject={reject.close}
       onCreateInvite={() => void onCreateInvite()}
       onDismissInvite={onDismissInvite}
       onRetry={() => void onRetry()}

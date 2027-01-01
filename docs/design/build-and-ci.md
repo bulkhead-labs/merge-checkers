@@ -149,6 +149,7 @@ every spec passed by a runner is in the matrix.
 | `s365_page` (S-365-5) | runs | out | out | runs | mocked API and no key prompt |
 | `s369_add_key` (S-369-1) | runs | out | runs | runs | two key prompts, each from its own click, which Safari's engine is strict about |
 | `s436_deny` (S-436-1) | runs | out | runs | runs | denies from the page; the key prompt comes after a call to the gate and needs a click of its own |
+| `s379_reject` (S-379-1) | runs | out | runs | runs | rejects from the page; the key prompt comes after a call to the gate and needs a click of its own |
 | `s369_states` (S-369-2) | runs | runs | runs | runs | mocked API; both key prompts are stand-ins |
 | `s386_denied` (S-386-9) | runs | out | out | runs | mocked API and no key prompt; the dialog's focus rules are already checked in every browser by `s364_dialog` |
 | all other S-60/S-125/S-195/S-201/S-258/S-259/S-260/S-276/S-277/S-304/S-305/S-307/S-363/S-364 specs, `s369_approval` (S-369-3), `s386_deny` (S-386-11) and `s438_reject` (S-377-1) | runs | out | out | runs | passkey sign-in, approval or release through the CDP virtual authenticator |
@@ -157,7 +158,7 @@ Firefox has no CDP virtual authenticator and no test passkey, so its list
 holds only the passkey-free specs; the S-54-4 contract half stays in
 `s54_enroll.spec.ts` and the virtual-authenticator half in
 `s54_enroll_register.spec.ts`. WebKit lists the passkey-free screens plus
-`s201_9_people` (S-201-9), `s369_add_key` (S-369-1) and `s436_deny` (S-436-1) through the HTTPS gate
+`s201_9_people` (S-201-9), `s369_add_key` (S-369-1), `s436_deny` (S-436-1) and `s379_reject` (S-379-1) through the HTTPS gate
 and Playwright's test passkeys; `s54_enroll` stays out because it checks the `http://localhost`
 origin itself and S-201-9 covers the same steps over HTTPS. A missing
 Firefox or WebKit binary fails at the first browser spec with Playwright's own
@@ -232,8 +233,8 @@ of daily work.
    file and row, when a row has neither a `falseWhen` nor a `stands` reason of at least
    10 non-space characters, when a `FIXED` entry has no reason of that length, or when a
    row has both. `web/src/testing/readers.ts` holds the kinds of reader each walk covers,
-   what the server lets each do, and the words that claim the reader may approve, start,
-   release or deny. Every random-step test imports it and uses one of its exports, or
+   what the server lets each do, and the words that claim the reader may approve, reject,
+   start, release or deny. Every random-step test imports it and uses one of its exports, or
    has one line comment `// readers: one kind — <reason>` (at least 20 non-space
    characters) saying why its page has one kind of reader; an `internal/repotest` test
    in `make check` fails naming any discovered random-step test without one, and fails
@@ -261,7 +262,9 @@ of daily work.
    answer can make false. Other words there aren't checked.
    `web/src/s367_random_steps.test.tsx` does the same for the whole approval page of a
    change, with its rows in `web/src/testing/changeModel.ts` and its kinds of reader in
-   `web/src/testing/readers.ts`.
+   `web/src/testing/readers.ts`. It fails on any sentence that says somebody else can or has to reject the
+   change. It takes the gate's refusals of a reject from the Go source (`web/src/testing/gateTexts.ts`), so
+   new words there are checked too.
    `web/src/testing/ruleChanges.json` has a rules change for every field a policy can have;
    after adding a field, write it again with
    `go test ./internal/policydiff -run TestS_367_2 -update-web`.

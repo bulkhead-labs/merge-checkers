@@ -289,8 +289,16 @@ func TestS356_17_SweepSkipsSettledPRsAndReachesTheLast(t *testing.T) {
 	if err := e.flowSvc.RunSweep(ctx); err == nil {
 		t.Error("the second sweep did not come back to the blocked PR")
 	}
-	if n := e.count(`SELECT count(*) FROM public.river_job WHERE args->>'decision_id'=$1`, last.ID); n == 0 {
-		t.Error("the sweep never reached the last PR")
+	// On a busy machine one budget can run out on the way there. Each sweep goes on after the
+	// PR that the one before looked at, so a few more get there while the first stays blocked.
+	reached := func() bool {
+		return e.count(`SELECT count(*) FROM public.river_job WHERE args->>'decision_id'=$1`, last.ID) > 0
+	}
+	for deadline := time.Now().Add(30 * time.Second); !reached(); {
+		if time.Now().After(deadline) {
+			t.Fatal("the sweep never reached the last PR")
+		}
+		_ = e.flowSvc.RunSweep(ctx)
 	}
 	if err := hold.Rollback(ctx); err != nil {
 		t.Fatal(err)

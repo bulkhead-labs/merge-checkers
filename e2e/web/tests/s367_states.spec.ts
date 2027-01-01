@@ -40,11 +40,11 @@ const approval = (person_id: string) => ({
   seq: 7,
 });
 
-/** Every state: how the box begins, and whether the reader can approve. */
+/** Every state: how the box begins, and whether the reader can approve or reject. */
 const STATES = {
-  "not signed": { status: "pending", approvals: [BOB], title: "Waiting for approval", opens: true },
-  "signed by the reader": { status: "pending", approvals: [ALICE], title: "You approved this" },
-  approved: { status: "approved", approvals: [ALICE, BOB], title: "Approved, not in effect yet" },
+  "not signed": { status: "pending", approvals: [BOB], title: "Waiting for approval", opens: true, rejects: true },
+  "signed by the reader": { status: "pending", approvals: [ALICE], title: "You approved this", rejects: true },
+  approved: { status: "approved", approvals: [ALICE, BOB], title: "Approved, not in effect yet", rejects: true },
   applied: { status: "applied", approvals: [ALICE, BOB], title: "Applied" },
   "ran out": { status: "expired", approvals: [], title: "This ran out" },
   replaced: { status: "superseded", approvals: [BOB], title: "Out of date" },
@@ -132,6 +132,27 @@ const key = (credential_id: string, person_id: string) => ({
 /** What goes wrong: the full rules don't load, the text to sign changes, or the key is refused. */
 type Trouble = "no full rules" | "another digest" | "key refused";
 
+/** What the gate answers to Reject: an answer about this change, with a digest of its own. */
+const rejectBegin = (proposal_digest: string) => ({
+  action: {
+    action: "proposal.reject",
+    org: "acme",
+    proposal_id: CHANGE.slice("/proposals/".length),
+    proposal_digest,
+    nonce: "n".repeat(43),
+    expires: 4_070_908_800,
+  },
+  display: "Reject a suggested change.\nExactly this text is signed.",
+  expires_at: LATER,
+  options: {
+    challenge: "B".repeat(42) + "A",
+    rp_id: "localhost",
+    timeout_ms: 60_000,
+    user_verification: "required",
+    allow_credential_ids: ["AQID"],
+  },
+});
+
 /** The page of one change, with its gate played here. The result puts it in another state. */
 async function openChange(
   page: Page,
@@ -150,7 +171,12 @@ async function openChange(
     (url) => url.pathname.startsWith("/v1/"),
     async (route) => {
       const { pathname } = new URL(route.request().url());
-      const answer = (json: unknown, status = 200) => route.fulfill({ status, json });
+      const answer = (json: unknown, status = 200) =>
+        route.fulfill({
+          status,
+          contentType: status < 400 ? "application/json" : "application/problem+json",
+          body: JSON.stringify(json),
+        });
       const base = rules(2, "Look for mistakes.");
       switch (pathname) {
         case "/v1/session":
@@ -178,8 +204,20 @@ async function openChange(
           return answer({ events: [], head: 5, next_after: 5 });
         case `/v1${CHANGE}`:
           return answer({ ...changeIn(kind, state), digest });
+        case `/v1${CHANGE}/reject/begin`:
+          return answer(rejectBegin(digest));
+        case `/v1${CHANGE}/reject/finish`:
         case `/v1${CHANGE}/approve`:
-          return answer({ type: "about:blank", title: "forbidden", status: 403, code: "forbidden" }, 403);
+          return answer(
+            {
+              type: "about:blank",
+              title: "Forbidden",
+              status: 403,
+              code: "forbidden",
+              detail: "caller is not allowed to perform this operation",
+            },
+            403,
+          );
         case `/v1${CHANGE}/policy`:
           if (trouble === "no full rules") {
             return answer({ type: "about:blank", title: "internal", status: 500, code: "internal" }, 500);
@@ -251,6 +289,7 @@ test("S-367-2 every kind of change in every state, by keyboard and at both width
   try {
     const page = await context.newPage();
     const approve = page.getByTestId("proposal-approve-button");
+    const reject = page.getByTestId("proposal-reject-button");
     const box = page.getByTestId("proposal-state");
     const dialog = page.getByTestId("key-confirmation");
     const close = page.getByTestId("key-confirmation-close");
@@ -271,13 +310,22 @@ test("S-367-2 every kind of change in every state, by keyboard and at both width
       await page.keyboard.press("Escape");
       await expect(dialog).toHaveCount(0);
       await expect(approve).toBeFocused();
-      // From the button on: the other way to sign, then what changes, then the details.
+      // From the button on: Reject, the other way to sign, what changes, then the details.
       const after = await tabStops(page);
-      expect(after.slice(0, 2)).toEqual([
+      expect(after.slice(0, 3)).toEqual([
+        "Reject",
         "Sign out and sign in with a different key",
         "View today's rules",
       ]);
       expect(after).toContain("Technical details");
+
+      await reject.focus();
+      await page.keyboard.press("Enter");
+      await expect(dialog.getByRole("heading", { level: 2 })).toBeFocused();
+      await expect(dialog).toHaveAccessibleName("Reject “Change the rules”?");
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await expect(reject).toBeFocused();
 
       await approve.focus();
       await page.keyboard.press("Enter");
@@ -331,6 +379,36 @@ test("S-367-2 every kind of change in every state, by keyboard and at both width
         await expect(dialog).toContainText("not allowed to approve", { timeout: 15_000 });
         await close.click();
         await inView(page.locator("aside").getByTestId("error-banner"), "not allowed to approve");
+        await reject.click();
+        await page.getByTestId("key-confirmation-confirm").click();
+        await expect(dialog).toHaveCount(0, { timeout: 15_000 });
+        await inView(page.locator("aside").getByTestId("error-banner"), "The gate refused your signature. Start again.");
+
+        // The box takes at most 40% of the window, with both buttons in it, and no warning stays under it.
+        for (const [kind, state, count] of [
+          ["policy.change", "not signed", 2],
+          ["policy.change", "approved", 2],
+          ["person.add", "not signed", 2],
+          ["person.add", "approved", 2],
+          ["key.revoke", "not signed", 1],
+        ] as const) {
+          const where = `${kind}, ${state}, ${width}x${height}`;
+          await openChange(page, kind, state);
+          const warnings = page.locator(".proposal-screen > .callout");
+          await expect(warnings, where).toHaveCount(count, { timeout: 15_000 });
+          await expect(reject).toBeEnabled({ timeout: 15_000 });
+          await expect(reject).toBeInViewport({ ratio: 1 });
+          if (state === "not signed") {
+            await expect(approve).toBeInViewport({ ratio: 1 });
+          }
+          const aside = (await page.locator("aside.decision-box").boundingBox())!;
+          expect(aside.height, where).toBeLessThanOrEqual(height * 0.4 + 1);
+          for (const warning of await warnings.all()) {
+            await warning.evaluate((el) => el.scrollIntoView({ block: "start" }));
+            const shown = (await warning.boundingBox())!;
+            expect(shown.y + shown.height, where).toBeLessThanOrEqual(aside.y);
+          }
+        }
       }
     });
 
@@ -343,6 +421,7 @@ test("S-367-2 every kind of change in every state, by keyboard and at both width
           await expect(box).toHaveAttribute("data-state", want.status);
           await expect(box).toContainText(`${want.approvals.length} of 2 approvals so far`);
           await expect(approve).toHaveCount("opens" in want ? 1 : 0);
+          await expect(reject).toHaveCount("rejects" in want ? 1 : 0);
           // Whose last key it is only matters, and is only said, while it can be approved.
           await expect(page.locator("#proposal-title")).toHaveText(
             kind === "key.revoke" && want.status !== "pending" ? "Remove a key of bob" : KINDS[kind].title,
@@ -354,6 +433,14 @@ test("S-367-2 every kind of change in every state, by keyboard and at both width
               await page.emulateMedia({ colorScheme });
               const name = `${kind}, ${state}, ${width}x${height} ${colorScheme}`;
               await expectScreenFits(page, { screen: name, loaded: box });
+              if ("rejects" in want) {
+                await expect(reject).toBeInViewport({ ratio: 1 });
+                await reject.click();
+                await expectScreenFits(page, { screen: `${name}, reject`, loaded: dialog });
+                await expect(page.getByTestId("key-confirmation-confirm")).toBeInViewport({ ratio: 1 });
+                await close.click();
+                await expect(dialog).toHaveCount(0);
+              }
               if (!("opens" in want)) {
                 continue;
               }
